@@ -279,7 +279,8 @@ impl<'a> Inspect<'a> {
 
     /// The 3D engine: DISP3DCNT, the geometry engine (its FIFO, matrices and stacks, the polygon
     /// RAM the last swap handed on), GXSTAT and the rendering registers.
-    // No panel shows them yet: the debugger's 3D panels (#53) will.
+    // The 3D command and wireframe panels show the command log and outlines; the rest (FIFO,
+    // matrices and stacks) has no panel yet.
     pub fn gpu3d(&self) -> &'a Gpu3d {
         self.machine.io.gpu3d()
     }

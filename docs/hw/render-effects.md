@@ -218,6 +218,18 @@ fogs the edge colour too.
   per-pixel depth the border does not use), and whether the marking reads the translucent pixels'
   IDs and depths (the model: yes). —
   `gpu3d/raster/resolve.rs` — verify by a test ROM.
+- GBATEK words the condition two ways: the new polygon's ID differs from the old ID in the
+  attribute buffer when it is drawn, and (when the pass runs) a neighbour has another ID and a
+  greater depth. The model uses only the second, from the finished buffer. — `gpu3d/raster/resolve.rs`
+  — verify by a test ROM where a polygon is drawn over another of its ID after a different one.
+- GBATEK flags "the wire-frame region" of a polygon. The model flags the ends of each span and the
+  first and last line, so a gently sloped edge can leave pixels between its flagged ends unflagged;
+  a flagged region the width of the whole outline line would not. — `gpu3d/raster/span.rs` — verify
+  by a test ROM with a long shallow edge.
+- A translucent polygon that writes no depth (POLYGON_ATTR bit 11 clear) still overwrites the
+  pixel's polygon ID in the model, so it changes the neighbours edge marking compares; GBATEK says
+  only that such polygons spoil the depth comparison when they do write it. — `gpu3d/raster/span.rs`
+  — verify by a test ROM.
 - Whether edge marking keeps a translucent pixel's alpha (the model: yes) and overwrites its
   colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.
 - How the 24-bit depth meets the 15-bit boundaries (the model: its low 9 bits are dropped, which

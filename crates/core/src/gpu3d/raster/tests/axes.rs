@@ -5,6 +5,8 @@
 //! expected value is that choice, not a hardware fact.
 
 use super::*;
+use crate::gpu3d::raster::setup::{ColorMode, Pass, Shape, color_mode_of, pass_of, shape_of};
+use crate::gpu3d::raster::texture::Tex;
 
 /// POLYGON_ATTR bit 13: a one-dot polygon draws behind DISP_1DOT_DEPTH too.
 const ONE_DOT: u32 = 1 << 13;
@@ -74,4 +76,167 @@ fn given_a_wire_shadow_polygon_drawn_after_the_floor_when_drawn_then_its_edge_is
         (pixel(&lines, 10, 12), pixel(&lines, 12, 12)),
         ((0, 31), (RED, 31))
     );
+}
+
+// TEXIMAGE_PARAM format field (bits 26-28) and POLYGON_ATTR bits used by the classification tables.
+const A3I5: u32 = 1 << 26;
+const COLORS256: u32 = 4 << 26;
+const UPDATE_DEPTH: u32 = 1 << 11;
+const DECAL_MODE: u32 = 1 << 4;
+const TOON_MODE: u32 = 2 << 4;
+const HIGHLIGHT: u16 = 1 << 1;
+
+/// POLYGON_ATTR with alpha `alpha` and ID `id`, plus `bits`.
+fn attr(alpha: u32, id: u32, bits: u32) -> u32 {
+    alpha << 16 | id << 24 | bits
+}
+
+/// The cases of `pass_of` that differ from the wanted pass, as `(index, got)`.
+fn pass_mismatches() -> Vec<(usize, Pass)> {
+    // (POLYGON_ATTR, TEXIMAGE_PARAM, wanted): `textures.md` for the texture rows, `rasterizer.md`,
+    // "Shadow polygons" for the shadow rows.
+    let cases: [(u32, u32, Pass); 14] = [
+        (attr(31, 1, 0), 0, Pass::Opaque),
+        (attr(0, 1, 0), 0, Pass::Opaque),
+        (
+            attr(15, 1, 0),
+            0,
+            Pass::Translucent {
+                update_depth: false,
+            },
+        ),
+        (
+            attr(15, 1, UPDATE_DEPTH),
+            0,
+            Pass::Translucent { update_depth: true },
+        ),
+        (attr(31, 1, 0), COLORS256, Pass::Opaque),
+        (
+            attr(31, 1, 0),
+            A3I5,
+            Pass::Translucent {
+                update_depth: false,
+            },
+        ),
+        (attr(31, 1, DECAL_MODE), A3I5, Pass::Opaque),
+        (
+            attr(31, 0, SHADOW_MODE),
+            0,
+            Pass::ShadowMask {
+                new_volume: false,
+                translucent: true,
+            },
+        ),
+        (
+            attr(15, 0, SHADOW_MODE),
+            0,
+            Pass::ShadowMask {
+                new_volume: false,
+                translucent: true,
+            },
+        ),
+        (
+            attr(0, 0, SHADOW_MODE),
+            0,
+            Pass::ShadowMask {
+                new_volume: false,
+                translucent: false,
+            },
+        ),
+        (
+            attr(15, 2, SHADOW_MODE),
+            0,
+            Pass::ShadowDraw { translucent: true },
+        ),
+        (
+            attr(0, 2, SHADOW_MODE),
+            0,
+            Pass::ShadowDraw { translucent: false },
+        ),
+        (
+            attr(31, 2, SHADOW_MODE),
+            0,
+            Pass::ShadowDraw { translucent: true },
+        ),
+        // A shadow polygon takes no texture, so a texture changes nothing.
+        (
+            attr(15, 2, SHADOW_MODE),
+            A3I5,
+            Pass::ShadowDraw { translucent: true },
+        ),
+    ];
+    cases
+        .iter()
+        .enumerate()
+        .map(|(i, &(a, tex, want))| {
+            // The caller parses no texture for a shadow polygon.
+            let tex = Tex::parse(tex, 0).filter(|_| a & SHADOW_MODE != SHADOW_MODE);
+            (i, pass_of(a, color_mode_of(a, 0), tex), want)
+        })
+        .filter(|(_, got, want)| got != want)
+        .map(|(i, got, _)| (i, got))
+        .collect()
+}
+
+#[test]
+fn given_polygon_attributes_and_textures_when_classified_then_each_has_the_wanted_pass() {
+    assert_eq!(pass_mismatches(), vec![]);
+}
+
+/// The cases of `color_mode_of` that differ from the wanted mode, as `(index, got)`.
+fn color_mode_mismatches() -> Vec<(usize, ColorMode)> {
+    let cases: [(u32, u16, ColorMode); 8] = [
+        (0, 0, ColorMode::Modulate),
+        (0, HIGHLIGHT, ColorMode::Modulate),
+        (DECAL_MODE, 0, ColorMode::Decal),
+        (DECAL_MODE, HIGHLIGHT, ColorMode::Decal),
+        (TOON_MODE, 0, ColorMode::Toon),
+        (TOON_MODE, HIGHLIGHT, ColorMode::Highlight),
+        (SHADOW_MODE, 0, ColorMode::Modulate),
+        (SHADOW_MODE, HIGHLIGHT, ColorMode::Modulate),
+    ];
+    cases
+        .iter()
+        .enumerate()
+        .map(|(i, &(a, disp3dcnt, want))| (i, color_mode_of(a, disp3dcnt), want))
+        .filter(|(_, got, want)| got != want)
+        .map(|(i, got, _)| (i, got))
+        .collect()
+}
+
+#[test]
+fn given_polygon_modes_and_the_highlight_bit_when_classified_then_each_has_the_wanted_colour_mode()
+{
+    assert_eq!(color_mode_mismatches(), vec![]);
+}
+
+/// Where a polygon that rounds to one dot is, in whole pixels.
+type Dot = Option<(i64, i64)>;
+
+/// The cases of `shape_of` that differ from the wanted shape, as `(index, got)`.
+fn shape_mismatches() -> Vec<(usize, Shape)> {
+    let dot = Some((3, 4));
+    // (dot, wire, level, wanted).
+    let cases: [(Dot, bool, bool, Shape); 8] = [
+        (None, false, false, Shape::Fill),
+        (None, false, true, Shape::FlatRow),
+        (None, true, false, Shape::Wire),
+        (None, true, true, Shape::Wire),
+        (dot, false, false, Shape::Dot { x: 3, y: 4 }),
+        (dot, true, false, Shape::Dot { x: 3, y: 4 }),
+        (dot, false, true, Shape::Dot { x: 3, y: 4 }),
+        (dot, true, true, Shape::Dot { x: 3, y: 4 }),
+    ];
+    cases
+        .iter()
+        .enumerate()
+        .map(|(i, &(d, wire, flat, want))| (i, shape_of(d, wire, flat), want))
+        .filter(|(_, got, want)| got != want)
+        .map(|(i, got, _)| (i, got))
+        .collect()
+}
+
+#[test]
+fn given_every_dot_wire_and_level_combination_when_classified_then_dot_beats_wire_beats_level() {
+    assert_eq!(shape_mismatches(), vec![]);
 }

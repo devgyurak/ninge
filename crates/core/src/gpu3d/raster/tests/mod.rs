@@ -5,6 +5,7 @@
 
 mod alpha;
 mod depth;
+mod edge;
 mod fill;
 mod interp;
 mod passes;
@@ -144,7 +145,7 @@ pub(super) fn draw_plain(ram: &Ram, disp3dcnt: u16, regs: &RenderRegs) -> Vec<Li
     lines
         .iter_mut()
         .enumerate()
-        .for_each(|(y, line)| resolve_line(y, &work, line));
+        .for_each(|(y, line)| resolve_line(y, &work, &frame.resolve, line));
     lines
 }
 

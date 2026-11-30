@@ -18,6 +18,9 @@ pub(super) struct WorkPixel {
     pub(super) depth: u32,
     /// The polygon ID, 6 bits.
     pub(super) id: u8,
+    /// The pixel is a possible edge: an opaque polygon drew it on its outline with edge marking on
+    /// (`docs/hw/render-effects.md`, "Edge marking").
+    pub(super) edge: bool,
 }
 
 /// One line of work pixels.

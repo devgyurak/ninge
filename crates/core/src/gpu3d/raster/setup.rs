@@ -112,8 +112,9 @@ pub(super) struct PolyDraw {
     pub(super) decal: bool,
     /// Anti-aliasing is on and the polygon is one it applies to: opaque, not a wire frame, not a
     /// shadow polygon (`render-effects.md`, "Anti-aliasing"). TODO(hw-unverified): these
-    /// exclusions are the model's; GBATEK says wire frames and dots are affected by accident
-    /// (`render-effects.md`, "Unverified").
+    /// exclusions are the model's; GBATEK says wire frames and dots are affected by accident, and
+    /// that edge-marked edges are not smoothed (the model smooths them like any other and lets edge
+    /// marking keep the partial alpha; `render-effects.md`, "Unverified").
     pub(super) antialias: bool,
     /// Edge marking is on: an opaque pixel on this polygon's outline is flagged as a possible edge.
     pub(super) flag_edges: bool,

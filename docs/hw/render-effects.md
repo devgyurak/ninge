@@ -249,6 +249,11 @@ fogs the edge colour too.
   it reads no neighbours, how it blends, and what it does to wire frames and 1-dot polygons. —
   `gpu3d/raster/span.rs` — verify by a test ROM drawing slanted opaque edges over a known
   background, read back through capture.
+- Two opaque polygons that share a sloped edge both draw a partial pixel along it, each blending
+  with what is behind it at the time (the nearer one over the farther one's edge pixel, the farther
+  one over the rear plane), so a mesh shows a seam of the rear plane's colour along shared diagonal
+  edges that a hardware anti-aliaser may close. — `gpu3d/raster/span.rs` — verify by a test ROM
+  with a strip of triangles over a contrasting rear plane.
 - The sliver, alpha test, right-pixel-drop, vertical-right-edge and edge-flag rules listed under
   "The model" of anti-aliasing, and that GBATEK's "correctly not applied to edge-marked edges" is
   not modelled (the model smooths every opaque polygon alike). — `gpu3d/raster/span.rs` and

@@ -60,6 +60,13 @@ fn resolved<E: ScanlineExecutor>(frame: &Frame, work: &[WorkLine], executor: &E)
     lines
 }
 
+/// All lines of `frame` through `executor`.
+fn render<E: ScanlineExecutor>(frame: &Frame, executor: &E) -> Vec<Line3d> {
+    let mut lines = vec![[Pixel3d::default(); SCREEN_WIDTH]; crate::SCREEN_HEIGHT];
+    frame.draw(executor, &no_textures(), &mut lines);
+    lines
+}
+
 /// The work lines as comparable values: colour, alpha, depth and ID of every pixel.
 fn flat(work: &[WorkLine]) -> Vec<(u8, u8, u8, u8, u32, u8)> {
     work.iter()
@@ -112,4 +119,34 @@ fn given_a_drawn_frame_when_the_work_buffer_is_read_then_each_line_holds_its_own
     let work = drawn(&frame, &SequentialExecutor);
     assert_eq!(work[10][20].id, 1);
     assert_eq!(work[5][20].id, 0);
+}
+
+#[test]
+fn given_edge_marking_fog_and_anti_aliasing_on_when_the_lines_are_visited_in_reverse_then_the_frame_is_the_same()
+ {
+    // DISP3DCNT: blending (3), anti-aliasing (4), edge marking (5), fog (7).
+    let disp3dcnt = 0b1011_1000;
+    let fog_bit = 1 << 15;
+    let ram = scene(&[
+        (opaque(1) | fog_bit, quad(10, 10, 90, 80, 0, RED)),
+        (opaque(9) | fog_bit, quad(50, 40, 130, 120, -500, GREEN)),
+        (
+            (15 << 16) | FRONT_BACK | (3 << 24) | fog_bit,
+            quad(30, 60, 160, 150, -900, 0x7C00),
+        ),
+    ]);
+    let mut regs = regs();
+    regs.clear_color |= fog_bit;
+    regs.fog_table = [64; 32];
+    regs.fog_color = 0x1F << 16 | 0x03FF;
+    regs.edge_color = [0x1234; 8];
+    let frame = Frame::new(
+        Scene {
+            ram: &ram,
+            swap_bits: 0,
+        },
+        &regs,
+        disp3dcnt,
+    );
+    assert!(render(&frame, &ReverseExecutor) == render(&frame, &SequentialExecutor));
 }

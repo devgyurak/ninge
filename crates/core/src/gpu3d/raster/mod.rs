@@ -12,7 +12,6 @@
 //! call, never on the pixel path. The snapshot and the buffer are pure functions of the scene, the
 //! registers and the texture memory, so they are never saved; only the finished output is
 //! (`Machine::frame3d`).
-// TODO(phase7): anti-aliasing is #51.
 
 mod fog;
 mod rear;

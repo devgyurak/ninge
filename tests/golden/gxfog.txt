@@ -1,2 +1,2 @@
 # Golden frames for testroms/gxfog. Format and review flow: tests/golden/README.md.
-frames=4 top=fb54bab037080d25 bottom=1a0564b2e8de2325
+frames=4 top=28ee0e8d82c5fea5 bottom=1a0564b2e8de2325

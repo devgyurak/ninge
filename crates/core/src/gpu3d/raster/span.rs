@@ -380,7 +380,9 @@ fn fill(
     let last = last.max(first);
     // The outline: the first and last pixel of the span, and every pixel of the polygon's first and
     // last row (`render-effects.md`, "Edge marking"). TODO(hw-unverified): which pixels are flagged.
-    let outline_row = row - ONE / 2 <= poly.y_min || row + ONE / 2 > poly.y_max;
+    // The first row the polygon fills is the first whole row at or below its top, the last the last
+    // whole row at or above its bottom, whatever fraction the vertices have.
+    let outline_row = row - ONE < poly.y_min || row + ONE > poly.y_max;
     let start = first - i64::from(partial_left.is_some());
     (start.max(0)..=last.min(SCREEN_WIDTH as i64 - 1)).for_each(|x| {
         let coverage = match (x < first, x == right.x >> FRAC) {

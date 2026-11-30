@@ -9,6 +9,7 @@
 
 use super::lighting::{Lighting, direction, unpack};
 use super::matrix::{Matrix, ONE};
+use super::render::SWAP_MASK;
 use serde::{Deserialize, Serialize};
 
 /// Polygons one set of Polygon RAM holds (`geometry-engine.md`).
@@ -108,8 +109,30 @@ struct Held {
     stored: Option<u16>,
 }
 
-/// POLYGON_ATTR bit 12: render a polygon that crosses the far plane.
+// POLYGON_ATTR fields (`docs/hw/geometry-engine.md`); the rasterizer reads them from here.
+/// Bits 4-5: the polygon mode (`MODE_*`).
+pub(super) const ATTR_MODE_SHIFT: u32 = 4;
+pub(super) const MODE_DECAL: u32 = 1;
+pub(super) const MODE_TOON: u32 = 2;
+pub(super) const MODE_SHADOW: u32 = 3;
+/// Bit 6: draw the back face.
+pub(super) const ATTR_BACK: u32 = 1 << 6;
+/// Bit 7: draw the front face.
+pub(super) const ATTR_FRONT: u32 = 1 << 7;
+/// Bit 11: a translucent pixel writes its depth.
+pub(super) const ATTR_UPDATE_DEPTH: u32 = 1 << 11;
+/// Bit 12: render a polygon that crosses the far plane.
 const ATTR_FAR_PLANE: u32 = 1 << 12;
+/// Bit 13: draw a 1-dot polygon behind DISP_1DOT_DEPTH too.
+pub(super) const ATTR_ONE_DOT: u32 = 1 << 13;
+/// Bit 14: the depth test passes on equal depth, not less.
+pub(super) const ATTR_DEPTH_EQUAL: u32 = 1 << 14;
+/// Bit 15: the polygon's pixels take part in fog.
+pub(super) const ATTR_FOG: u32 = 1 << 15;
+/// Bits 16-20: the alpha.
+pub(super) const ATTR_ALPHA_SHIFT: u32 = 16;
+/// Bits 24-29: the polygon ID.
+pub(super) const ATTR_ID_SHIFT: u32 = 24;
 /// Texture coordinates and colour as a channel triple, for interpolation.
 const CHANNELS: usize = 3;
 
@@ -558,7 +581,7 @@ impl Geometry {
         let fill = usize::from(self.fill & 1);
         self.ram[fill].clear();
         self.held.iter_mut().for_each(|held| held.stored = None);
-        self.swap_bits = (param & 3) as u8;
+        self.swap_bits = (param & SWAP_MASK) as u8;
     }
 
     /// Whether the buffers and the list hold only values that exist, for a savestate load.

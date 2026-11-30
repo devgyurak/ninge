@@ -334,8 +334,9 @@ of rounding; how is the rasterizer's (#49).
 DISP3DCNT (`0400_0060h`) and `0400_0320h`-`0400_03BFh` are the rendering engine's own registers.
 SWAP_BUFFERS does not copy them (GBATEK: they must be kept intact during rendering), so the model
 reads them live while a frame is drawn. What
-each one does stays with #49-#51; the geometry model stores them so a write is not lost and a read
-returns what the hardware does. All are write-only except RDLINES_COUNT and DISP3DCNT.
+each one does is in `rasterizer.md`, `textures.md` and `render-effects.md`; the geometry model
+stores them so a write is not lost and a read returns what the hardware does. All are write-only
+except RDLINES_COUNT and DISP3DCNT.
 
 | Address | Register | Width | Stored bits |
 | --- | --- | --- | --- |

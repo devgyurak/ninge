@@ -8,7 +8,7 @@ Used by: `crates/core/src/gpu3d/raster/`, `crates/core/src/bus/memory/vram.rs` (
 Phase: 7 (#50). The coordinate transformation modes are the geometry engine's and already done
 (`geometry-engine.md`, #48); this note is the rasterizer's side: what a texel is, how a pixel finds
 one, and how it joins the vertex colour. Toon and highlight shading (polygon mode 2), edge marking,
-fog and anti-aliasing are #51.
+fog and anti-aliasing are in `render-effects.md` (#51).
 
 ## Registers
 
@@ -133,7 +133,7 @@ colour and alpha (*Rv, Gv, Bv, Av*). For a format with no alpha GBATEK says to t
 - **Decal** (polygon mode 1): *R = (Rt x At + Rv x (63 - At)) / 64*, likewise G and B, except that
   *At = 0* gives the vertex colour and *At = 31* (the opaque value) gives the texel colour; the
   alpha is *Av*. *At* is only the ratio of texture to vertex colour.
-- **Toon and highlight** (mode 2) are #51.
+- **Toon and highlight** (mode 2) are in `render-effects.md`.
 - **No texture** (format 0), or DISP3DCNT bit 0 clear: the vertex colour and the polygon alpha,
   untouched.
 
@@ -170,7 +170,7 @@ a whole 128 KiB slot: the **colour** bitmap in texture slot 2 (image offset 0x40
 
 - Colour entry: bits 0-14 colour, bit 15 alpha (0 transparent, 1 solid; 0 and 31 as a 5-bit alpha).
 - Depth entry: bits 0-14 depth, expanded to 24 bits as for CLEAR_DEPTH (`rasterizer.md`, "Depth");
-  bit 15 is the fog flag the pixel starts with (the model does not keep it until fog, #51).
+  bit 15 is the fog flag the pixel starts with (the fog flag is in `render-effects.md`).
 - The polygon ID of every rear pixel still comes from CLEAR_COLOR bits 24-29.
 - Screen pixel (*x*, *line*) reads entry (*(x + X offset) mod 256*, *(line + Y offset) mod 256*),
   row-major, 2 bytes per entry. The visible part is 256x192; the bottom 64 rows are off screen

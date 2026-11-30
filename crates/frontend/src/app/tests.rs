@@ -1036,6 +1036,31 @@ fn given_the_command_panel_when_filled_then_only_its_view_is_filled_and_not_the_
     assert_eq!(snapshot.debug.disasm.lines.len(), 0);
 }
 
+#[test]
+fn given_the_cycle_lower_action_applied_three_times_when_filled_then_the_disassembly_is_back() {
+    let mut app = App::new(size());
+    app.apply(Action::CycleLower);
+    app.apply(Action::CycleLower);
+    app.apply(Action::CycleLower);
+    assert_eq!(app.panel().lower, crate::debugger::Panel::Disassembly);
+}
+
+#[test]
+fn given_the_wireframe_when_filled_then_the_disassembly_and_the_commands_are_not() {
+    let mut app = App::new(size());
+    app.apply(Action::CycleLower);
+    app.apply(Action::CycleLower);
+    let mut snapshot = Snapshot::default();
+    app.fill(&mut snapshot);
+    assert_eq!(
+        (
+            snapshot.debug.disasm.lines.len(),
+            snapshot.debug.gx_commands.lines.len()
+        ),
+        (0, 0)
+    );
+}
+
 /// An app on the `gxpoly` ROM after 4 frames, with the focus on the command list.
 fn gx_list_app() -> App {
     let rom = std::fs::read(

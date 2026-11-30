@@ -11,6 +11,7 @@ use crate::kitty;
 use crate::layout::Areas;
 use crate::placeholder::ScreenImage;
 use crate::transfer::{NoShm, ShmSink, Transfer};
+use crate::wireframe::Wireframe;
 use anyhow::anyhow;
 use ninge_core::debug::command_name;
 use ratatui::Frame;
@@ -263,19 +264,32 @@ impl<S: ShmSink> Renderer<S> {
             areas.registers,
         );
         let width = usize::from(areas.disasm.width.saturating_sub(2));
-        let (title_text, body) = match debug.panel.lower {
-            Panel::GxCommands => (gx_title(debug), gx_text(debug, width)),
-            _ => ("Disassembly".to_string(), disasm_text(debug)),
-        };
-        frame.render_widget(
-            Paragraph::new(body).block(
-                Block::new()
-                    .borders(Borders::ALL)
-                    .title(title(debug.panel.lower, &title_text))
-                    .title_bottom(HELP),
+        let lower = debug.panel.lower;
+        match lower {
+            Panel::Wireframe => frame.render_widget(
+                Wireframe {
+                    view: &debug.wireframe,
+                    title: title(lower, "Wireframe"),
+                    help: HELP,
+                },
+                areas.disasm,
             ),
-            areas.disasm,
-        );
+            _ => {
+                let (title_text, body) = match lower {
+                    Panel::GxCommands => (gx_title(debug), gx_text(debug, width)),
+                    _ => ("Disassembly".to_string(), disasm_text(debug)),
+                };
+                frame.render_widget(
+                    Paragraph::new(body).block(
+                        Block::new()
+                            .borders(Borders::ALL)
+                            .title(title(lower, &title_text))
+                            .title_bottom(HELP),
+                    ),
+                    areas.disasm,
+                );
+            }
+        }
     }
 
     /// One tick: write the graphics to `gfx`, then draw with ratatui.

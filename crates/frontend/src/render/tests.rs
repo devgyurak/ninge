@@ -509,6 +509,52 @@ fn given_no_machine_when_drawing_the_command_panel_then_it_is_empty_but_titled()
     assert!(panel_of(app).contains("3D commands 0"));
 }
 
+// ------------------------------------------------------------------- the wireframe panel
+
+fn wireframe_app() -> App {
+    let mut app = gx_app();
+    // The commands, then the wireframe.
+    app.apply(Action::CycleLower);
+    app
+}
+
+fn braille_in(text: &str) -> usize {
+    text.chars()
+        .filter(|c| ('\u{2801}'..='\u{28FF}').contains(c))
+        .count()
+}
+
+#[test]
+fn given_the_wireframe_in_the_lower_slot_when_drawing_then_its_title_shows_and_the_commands_do_not()
+{
+    let text = panel_of(wireframe_app());
+    assert_eq!(
+        (text.contains("Wireframe"), text.contains("3D commands")),
+        (true, false)
+    );
+}
+
+#[test]
+fn given_a_3d_frame_when_drawing_the_wireframe_then_braille_dots_are_on_screen() {
+    assert!(braille_in(&panel_of(wireframe_app())) > 0);
+}
+
+#[test]
+fn given_no_machine_when_drawing_the_wireframe_then_the_note_says_there_is_no_frame() {
+    let mut app = App::new(size());
+    app.apply(Action::CycleLower);
+    app.apply(Action::CycleLower);
+    let text = panel_of(app);
+    assert_eq!((text.contains("no 3D frame"), braille_in(&text)), (true, 0));
+}
+
+#[test]
+fn given_the_wireframe_focus_when_drawing_then_its_title_is_marked() {
+    let mut app = wireframe_app();
+    app.apply(Action::NextPanel);
+    assert!(panel_of(app).contains("Wireframe *"));
+}
+
 #[test]
 fn given_a_locked_up_engine_when_the_title_is_made_then_it_says_so() {
     let mut debug = DebugView::default();

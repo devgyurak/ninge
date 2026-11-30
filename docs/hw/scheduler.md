@@ -271,15 +271,15 @@ fires events keeps going, since the ARM9 may run on afterwards. This is the mode
 hardware behavior. Expressing a step as a run with
 a per-CPU instruction limit would make it one more stop of the same run, with no extra instruction;
 it would change what every stepping test sees (a step would no longer settle the other CPU and the
-events), so it is left to the work that moves the debugger onto `run_until` (#53).
+events), so it is left to the work that moves the debugger onto `run_until` (#56).
 
-That leaves a side effect a debugger would see, so #53 must remove it before it binds a step key:
+That leaves a side effect a debugger would see, so #56 must remove it before it binds a step key:
 a step taken at a breakpoint first finishes the round the stop interrupted, which is up to one
 slice (64 master cycles, so up to about 64 ARM9 instructions) of the ARM9 running before the one
 instruction the user asked for. It is the same run an uninterrupted one makes up to the round's
 end, but it is not one step to the user. The per-CPU instruction limit is what removes it. The address of
 the instruction about to run is the fetch address (`r15`) less 8 in ARM state or 4 in Thumb state,
-for both CPUs. The debugger's CPU panel and breakpoint list (#53, #56) read and set these through
+for both CPUs. The debugger's CPU panel and breakpoint list (#56) read and set these through
 the same calls.
 
 ## Edge cases

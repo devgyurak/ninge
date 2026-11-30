@@ -110,6 +110,12 @@ pub(super) struct PolyDraw {
     pub(super) tex: Option<Tex>,
     /// Polygon mode 1: the texture blends by its alpha instead of multiplying the vertex colour.
     pub(super) decal: bool,
+    /// Anti-aliasing is on and the polygon is one it applies to: opaque, not a wire frame, not a
+    /// shadow polygon (`render-effects.md`, "Anti-aliasing"). TODO(hw-unverified): these
+    /// exclusions are the model's; GBATEK says wire frames and dots are affected by accident, and
+    /// that edge-marked edges are not smoothed (the model smooths them like any other and lets edge
+    /// marking keep the partial alpha; `render-effects.md`, "Unverified").
+    pub(super) antialias: bool,
     /// Edge marking is on: an opaque pixel on this polygon's outline is flagged as a possible edge.
     pub(super) flag_edges: bool,
     /// Polygon mode 2: the colour comes from the toon table, indexed by the vertex red.
@@ -361,6 +367,7 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
             decal,
             shade,
             flag_edges: disp3dcnt & DISP3DCNT_EDGE_MARKING != 0,
+            antialias: disp3dcnt & DISP3DCNT_ANTIALIAS != 0 && !wire && !translucent && !shadow,
             id: ((p.attr >> ATTR_ID_SHIFT) & 0x3F) as u8,
             // TODO(hw-unverified): a wire frame (alpha 31 here) goes through the alpha test like
             // any pixel (`rasterizer.md`, "Unverified").

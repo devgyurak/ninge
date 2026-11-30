@@ -3,6 +3,7 @@
 //! scene in clip space with the viewport that covers the screen and a W of 3.0, where one screen
 //! pixel is 96 clip units across and 128 down, so every expected pixel is exact.
 
+mod aa;
 mod alpha;
 mod depth;
 mod edge;

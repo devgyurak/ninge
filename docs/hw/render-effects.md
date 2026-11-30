@@ -157,15 +157,25 @@ All of the following is a choice of the model (see "Unverified"):
 
 - Anti-aliasing is applied where the pixel is drawn, not in the second pass, and reads no
   neighbours.
-- Only the first and last pixel of an opaque, non-wire polygon's span on a line can be partial. Their
-  coverage is the part of the pixel's width the span covers at the line's sample height (a 1/256 pixel
-  count), and the alpha is that coverage in 1/32 steps (at most 30; a pixel with a coverage of 1/32 or
-  less is not anti-aliased, since alpha 0 would hide it).
-  A fully covered pixel stays opaque. Level (horizontal) edges are not smoothed.
+- Only the two pixels at the ends of an opaque, non-wire, non-shadow polygon's span on a line can
+  be partial: the pixel that holds the left crossing of the polygon's edge with the line's sample
+  height (when the crossing is not on a pixel boundary; this pixel is one the polygon would not
+  draw without anti-aliasing), and the pixel that holds the right crossing (when the polygon draws
+  its right edge, so not for a vertical one). The coverage is the part of the pixel's width the
+  span covers, in 1/256 of a pixel: *256 - f* on the left and *f* on the right, *f* being the
+  crossing's fraction of a pixel. The alpha is the coverage shifted right by 3, so in 1/32. An
+  alpha of 0 draws nothing there, an alpha of 31 (248/256 and more) is an opaque pixel, and 1 to
+  30 make a translucent one. Level (horizontal) edges are not smoothed.
 - A partial pixel is written as a translucent pixel of that alpha: it blends with the colour
   buffer (when blending is on and the buffer's alpha is not 0) and the buffer keeps the larger
   alpha. It writes its depth and ID like an opaque pixel, so what draws behind it later still
   tests against it. As an opaque polygon draws first, what it blends with is what was there.
+- A sliver whose two crossings fall in one pixel uses only the left crossing's coverage there; the
+  pixel the width rule widens to is drawn opaque. The alpha test (DISP3DCNT bit 2) sees the
+  polygon's alpha, not the coverage. The right pixel is dropped when the right crossing is on a
+  pixel boundary (coverage 0), which a polygon without anti-aliasing would have drawn. A vertical
+  right edge is not smoothed even when the left one is. The partial pixel at either end carries
+  the edge flag of the outline, in place of the whole pixel next to it.
 - The 1-dot polygons, line segments and wire frames are unaffected, so the accident GBATEK
   describes does not occur. (The model does not reproduce that glitch.)
 - The edge marking colours a pixel and keeps its alpha, so a partial edge pixel marked as an edge
@@ -239,5 +249,14 @@ fogs the edge colour too.
   it reads no neighbours, how it blends, and what it does to wire frames and 1-dot polygons. —
   `gpu3d/raster/span.rs` — verify by a test ROM drawing slanted opaque edges over a known
   background, read back through capture.
+- Two opaque polygons that share a sloped edge both draw a partial pixel along it, each blending
+  with what is behind it at the time (the nearer one over the farther one's edge pixel, the farther
+  one over the rear plane), so a mesh shows a seam of the rear plane's colour along shared diagonal
+  edges that a hardware anti-aliaser may close. — `gpu3d/raster/span.rs` — verify by a test ROM
+  with a strip of triangles over a contrasting rear plane.
+- The sliver, alpha test, right-pixel-drop, vertical-right-edge and edge-flag rules listed under
+  "The model" of anti-aliasing, and that GBATEK's "correctly not applied to edge-marked edges" is
+  not modelled (the model smooths every opaque polygon alike). — `gpu3d/raster/span.rs` and
+  `setup.rs` — verify by a test ROM.
 - How anti-aliasing and edge marking combine (the model: the marked pixel keeps its partial alpha
   and takes the edge colour, no double blending). — `gpu3d/raster/` — verify by a test ROM.

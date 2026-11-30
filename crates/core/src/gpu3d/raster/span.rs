@@ -332,7 +332,9 @@ fn fill(
     let span = right.x - left.x;
     // The outline: the first and last pixel of the span, and every pixel of the polygon's first and
     // last row (`render-effects.md`, "Edge marking"). TODO(hw-unverified): which pixels are flagged.
-    let outline_row = row - ONE / 2 <= poly.y_min || row + ONE / 2 > poly.y_max;
+    // The first row the polygon fills is the first whole row at or below its top, the last the last
+    // whole row at or above its bottom, whatever fraction the vertices have.
+    let outline_row = row - ONE < poly.y_min || row + ONE > poly.y_max;
     (first.max(0)..=last.min(SCREEN_WIDTH as i64 - 1)).for_each(|x| {
         let on_edge = outline_row || x == first || x == last;
         let t = if span == 0 {

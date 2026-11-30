@@ -10,6 +10,7 @@
 
 use super::Machine;
 use super::events::Running;
+use crate::gpu3d::{ScanlineExecutor, SequentialExecutor};
 use crate::input::Input;
 use crate::scheduler;
 
@@ -158,6 +159,18 @@ impl Machine {
     /// [`Machine::step_arm9`] and [`Machine::step_arm7`] first finish the interrupted round, so the
     /// step lands on a round boundary.
     pub fn run_until(&mut self, input: Input, stops: &StopSet) -> StopReason {
+        self.run_until_with(input, stops, &SequentialExecutor)
+    }
+
+    /// Like [`Machine::run_until`], with the 3D frame's lines drawn by `executor`. The executor is
+    /// passed per call and is not state, so the frames, the audio and the savestate bytes are the
+    /// same for every executor, and a run may switch executors between calls.
+    pub fn run_until_with<E: ScanlineExecutor>(
+        &mut self,
+        input: Input,
+        stops: &StopSet,
+        executor: &E,
+    ) -> StopReason {
         let resuming = self.round.is_some();
         if !resuming {
             self.io.latch_input(input);
@@ -182,6 +195,7 @@ impl Machine {
         let mut running = Running {
             machine: self,
             control,
+            executor,
         };
         loop {
             let mut round = running

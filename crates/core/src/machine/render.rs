@@ -6,7 +6,7 @@
 use super::{Machine, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::bus::Memory;
 use crate::gpu2d::{EngineId, Gpu2d, Line3d, Pixel3d, TRANSPARENT_LINE, expand_line};
-use crate::gpu3d::{Frame3d, SequentialExecutor};
+use crate::gpu3d::{Frame3d, ScanlineExecutor};
 
 /// The display capture stage: it sees engine A's composed graphics screen for the line, in the
 /// colour the hardware has and before the master brightness, and stores it in the VRAM block
@@ -42,12 +42,12 @@ impl Machine {
     /// Draws the whole 3D frame into `frame3d` from the scene the last SWAP_BUFFERS handed on and
     /// the rendering registers as they are now (`docs/hw/rasterizer.md`, "When the hardware
     /// draws"). The snapshot and the line buffers are rebuilt each time and never saved: the output
-    /// is a pure function of saved state.
-    pub(crate) fn render_3d(&mut self) {
+    /// is a pure function of saved state, whichever `executor` runs the lines.
+    pub(crate) fn render_3d<E: ScanlineExecutor>(&mut self, executor: &E) {
         let gpu = self.io.gpu3d();
         let frame = Frame3d::new(gpu.scene(), gpu.render_regs(), gpu.disp3dcnt());
         let mut lines = vec![[Pixel3d::default(); SCREEN_WIDTH]; SCREEN_HEIGHT];
-        frame.draw(&SequentialExecutor, &self.memory.textures(), &mut lines);
+        frame.draw(executor, &self.memory.textures(), &mut lines);
         self.frame3d.clear();
         self.frame3d.extend(lines.iter().flatten());
     }

@@ -156,3 +156,77 @@ fn given_a_state_saved_at_an_instruction_stop_beside_line_214_when_loaded_and_ru
         (StopReason::InstructionLimit, true, true)
     );
 }
+
+/// An executor that visits the lines from the last to the first.
+struct ReverseExecutor;
+
+impl crate::gpu3d::ScanlineExecutor for ReverseExecutor {
+    fn for_each_line<T, F>(&self, lines: &mut [T], draw: F)
+    where
+        T: Send,
+        F: Fn(usize, &mut T) + Sync,
+    {
+        lines
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .for_each(|(y, line)| draw(y, line));
+    }
+}
+
+/// An executor that draws no line at all: it shows that the machine uses the one it is given.
+struct IdleExecutor;
+
+impl crate::gpu3d::ScanlineExecutor for IdleExecutor {
+    fn for_each_line<T, F>(&self, _lines: &mut [T], _draw: F)
+    where
+        T: Send,
+        F: Fn(usize, &mut T) + Sync,
+    {
+    }
+}
+
+/// A machine with CLEAR_COLOR set in VBlank, as the frame tests above do.
+fn machine_with_clear() -> Machine {
+    let mut m = machine();
+    run_to(&mut m, line_start(200));
+    set_clear(&mut m, RED);
+    m
+}
+
+/// Runs `frames` frames of `m` through `executor`.
+fn run_frames<E: crate::gpu3d::ScanlineExecutor>(m: &mut Machine, frames: usize, executor: &E) {
+    (0..frames).for_each(|_| m.run_frame_with(Input::new(), executor));
+}
+
+#[test]
+fn given_a_custom_executor_when_frames_run_then_the_picture_and_savestate_equal_run_frame() {
+    let mut plain = machine_with_clear();
+    let mut custom = machine_with_clear();
+    run_frames(&mut plain, 3, &crate::gpu3d::SequentialExecutor);
+    run_frames(&mut custom, 3, &ReverseExecutor);
+    assert_eq!(
+        (
+            custom.frame3d == plain.frame3d,
+            custom.save_state() == plain.save_state()
+        ),
+        (true, true)
+    );
+}
+
+#[test]
+fn given_an_executor_that_draws_no_line_when_a_frame_runs_then_the_picture_is_left_empty() {
+    let mut m = machine_with_clear();
+    m.run_frame_with(Input::new(), &IdleExecutor);
+    assert_eq!(pixel(&m), Pixel3d::default());
+}
+
+#[test]
+fn given_two_frames_run_with_different_executors_when_they_end_then_the_state_equals_run_frame() {
+    let mut whole = machine_with_clear();
+    run_frames(&mut whole, 2, &crate::gpu3d::SequentialExecutor);
+    let mut mixed = machine_with_clear();
+    mixed.run_frame_with(Input::new(), &ReverseExecutor);
+    mixed.run_frame(Input::new());
+    assert_eq!(mixed.save_state(), whole.save_state());
+}

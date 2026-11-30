@@ -5,6 +5,7 @@ use crate::bus::{Arm7View, Arm9View, Memory, TcmConfig};
 use crate::cart::{Header, SaveError, SaveType};
 use crate::cpu::{ARM7_INSTRUCTION_COST, ARM9_INSTRUCTION_COST, Cpu};
 use crate::gpu2d::Pixel3d;
+use crate::gpu3d::{ScanlineExecutor, SequentialExecutor};
 use crate::hle::{BiosState, SwiRecord};
 use crate::input::Input;
 use crate::io::Io;
@@ -331,7 +332,15 @@ impl Machine {
     // TODO(hw-unverified): a button change reaches the registers at the frame boundary only
     // (`docs/hw/keypad.md`, "Unverified").
     pub fn run_frame(&mut self, input: Input) {
-        self.run_until(input, &StopSet::frame_end());
+        self.run_frame_with(input, &SequentialExecutor);
+    }
+
+    /// Like [`Machine::run_frame`], with the 3D frame's lines drawn by `executor` instead of in
+    /// order on this thread. The executor only decides how the lines are scheduled: the frames,
+    /// the audio and the savestate bytes are the same for every executor
+    /// (`docs/contributing/device-kinds.md`, "Why `rayon` is on the forbidden list").
+    pub fn run_frame_with<E: ScanlineExecutor>(&mut self, input: Input, executor: &E) {
+        self.run_until_with(input, &StopSet::frame_end(), executor);
     }
 
     /// Whether all four frame buffers have the size `new` allocates; a savestate that decodes
@@ -365,7 +374,7 @@ impl Machine {
     pub(crate) fn render_frame(&mut self) {
         // A frame starts from the registers, as VBlank leaves it.
         self.io.gpu2d_mut().vblank_started();
-        self.render_3d();
+        self.render_3d(&SequentialExecutor);
         (0..SCREEN_HEIGHT).for_each(|y| self.render_line(y));
         self.present_frame();
     }

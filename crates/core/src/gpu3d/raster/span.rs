@@ -131,9 +131,24 @@ pub(super) struct Env<'a> {
     pub(super) toon: &'a Toon,
 }
 
-/// Writes one pixel of attributes `attrs` at `x` if it passes the depth test: closer than what the
-/// line holds, or equal to it within [`EQUAL_TOLERANCE`] for a polygon that asks for that
-/// (`rasterizer.md`, "Depth").
+/// The colour stage's result: the pixel's own colour and alpha, before any buffer is consulted.
+struct Shaded {
+    color6: [u8; 3],
+    alpha: u8,
+}
+
+/// A pixel that passed every test, as the write stage takes it.
+struct Passed {
+    x: usize,
+    depth: u32,
+    shaded: Shaded,
+    /// Translucent by its own alpha (not its polygon's), or a shadow polygon's.
+    translucent: bool,
+}
+
+/// Draws one pixel of attributes `attrs` at `x`, in three stages: the depth test and the polygon's
+/// alpha test come first because they need no colour, then the colour ([`shade`]), the alpha, ID and
+/// stencil tests ([`test_buffers`]) and last the write ([`write`]).
 fn plot(
     x: i64,
     attrs: &Attrs,
@@ -143,7 +158,6 @@ fn plot(
     state: &mut LineState,
     out: &mut WorkLine,
 ) {
-    let Env { textures, toon } = *env;
     let Ok(x) = usize::try_from(x) else { return };
     if x >= SCREEN_WIDTH {
         return;
@@ -154,6 +168,30 @@ fn plot(
         return;
     }
     let iw = attrs[IW].max(1);
+    let Some(depth) = depth_test(poly, attrs, iw, out[x].depth) else {
+        return;
+    };
+    let shaded = shade(poly, attrs, iw, env);
+    let Some(translucent) = test_buffers(x, &shaded, poly, state, out) else {
+        return;
+    };
+    write(
+        Passed {
+            x,
+            depth,
+            shaded,
+            translucent,
+        },
+        site,
+        poly,
+        state,
+        out,
+    );
+}
+
+/// The pixel's depth if it is closer than `kept`, or equal to it within [`EQUAL_TOLERANCE`] for a
+/// polygon that asks for that (`rasterizer.md`, "Depth").
+fn depth_test(poly: &PolyDraw, attrs: &Attrs, iw: i64, kept: u32) -> Option<u32> {
     // TODO(hw-unverified): in W-buffer mode the depth is the interpolated W, the 1.19.12 value
     // itself, clamped to 24 bits (`rasterizer.md`, "Unverified").
     let depth = if poly.w_buffer {
@@ -161,69 +199,83 @@ fn plot(
     } else {
         attrs[DEPTH].clamp(0, MAX_DEPTH) as u32
     };
-    let kept = out[x].depth;
     let passes = if poly.equal {
         depth.abs_diff(kept) <= EQUAL_TOLERANCE
     } else {
         depth < kept
     };
-    if !passes {
-        return;
-    }
+    passes.then_some(depth)
+}
+
+/// The colour stage: the vertex colour, the texel and the toon table combined by the polygon's
+/// colour mode. A textured pixel's colour and alpha come from the texel and the vertex colour; its
+/// alpha is what the alpha test, the blend and the buffers see (`textures.md`, "Texture alpha,
+/// translucency and the buffers"). TODO(hw-unverified): S and T are perspective correct, floor to
+/// the texel (`textures.md`, "Unverified").
+fn shade(poly: &PolyDraw, attrs: &Attrs, iw: i64, env: &Env<'_>) -> Shaded {
+    let Env { textures, toon } = *env;
     // TODO(hw-unverified): the colour is perspective correct and narrows by dropping the low bit
     // (`rasterizer.md`, "Unverified").
     let vertex = [1, 2, 3].map(|k| (attrs[k] / iw).clamp(0, 63) as u8);
-    // A textured pixel's colour and alpha come from the texel and the vertex colour; its alpha is
-    // what the alpha test, the blend and the buffers see (`textures.md`, "Texture alpha,
-    // translucency and the buffers"). TODO(hw-unverified): S and T are perspective correct, floor
-    // to the texel (`textures.md`, "Unverified").
     // A polygon of mode 2 shades with the toon table entry its vertex red indexes instead: the 6-bit
     // red is a widened 5-bit one, so `>> 1` gives the entry (`render-effects.md`, "Toon and
     // highlight shading"). TODO(hw-unverified): the index and the table's widening are the model's
     // (`render-effects.md`, "Unverified").
-    let shade = match poly.color_mode {
+    let table = match poly.color_mode {
         ColorMode::Modulate | ColorMode::Decal => vertex,
         ColorMode::Toon | ColorMode::Highlight => toon[usize::from(vertex[0] >> 1)],
     };
-    let (own, alpha) = match &poly.tex {
+    let (color6, alpha) = match &poly.tex {
         Some(tex) => {
             let texel = tex.texel(textures, round_div(attrs[S], iw), round_div(attrs[T], iw));
-            if poly.color_mode == ColorMode::Decal {
-                texture::decal(texel, vertex, poly.alpha)
-            } else {
-                let (color, alpha) = texture::modulate(texel, shade, poly.alpha);
-                // Highlight adds the table colour to the modulated one, held at 63.
-                let add = if poly.color_mode == ColorMode::Highlight {
-                    shade
-                } else {
-                    [0; 3]
-                };
-                (
-                    [0, 1, 2].map(|k| color[k].saturating_add(add[k]).min(63)),
-                    alpha,
-                )
+            match poly.color_mode {
+                ColorMode::Decal => texture::decal(texel, vertex, poly.alpha),
+                ColorMode::Modulate | ColorMode::Toon | ColorMode::Highlight => {
+                    let (color, alpha) = texture::modulate(texel, table, poly.alpha);
+                    // Highlight adds the table colour to the modulated one, held at 63.
+                    let add = match poly.color_mode {
+                        ColorMode::Highlight => table,
+                        ColorMode::Modulate | ColorMode::Decal | ColorMode::Toon => [0; 3],
+                    };
+                    (
+                        [0, 1, 2].map(|k| color[k].saturating_add(add[k]).min(63)),
+                        alpha,
+                    )
+                }
             }
         }
         // TODO(hw-unverified): without a texture, toon and highlight both give the table colour
         // (`render-effects.md`, "Unverified").
-        None => (shade, poly.alpha),
+        None => (table, poly.alpha),
     };
+    Shaded { color6, alpha }
+}
+
+/// The tests that need the buffers: the alpha test, the same-ID rule of translucent pixels and a
+/// shadow polygon's stencil. Returns whether the pixel is translucent, or `None` if it is dropped.
+fn test_buffers(
+    x: usize,
+    shaded: &Shaded,
+    poly: &PolyDraw,
+    state: &mut LineState,
+    out: &WorkLine,
+) -> Option<bool> {
     // TODO(hw-unverified): the alpha test, the same-ID rule and the depth write see the texel's
     // alpha, not only the polygon's (`textures.md`, "Unverified").
-    if alpha <= poly.alpha_ref {
-        return;
+    if shaded.alpha <= poly.alpha_ref {
+        return None;
     }
     // A pixel is translucent by its own alpha, not its polygon's: a texel can be fully opaque in a
     // translucent polygon (`textures.md`). It then takes the opaque path: no blend, depth written.
     // TODO(hw-unverified): so a solid texel can overwrite a nearer translucent pixel that wrote no
     // depth (`textures.md`, "Unverified").
     let shadow = poly.pass.shadow();
-    let translucent = poly.pass.translucent() && (u32::from(alpha) != OPAQUE || shadow);
+    let translucent = poly.pass.translucent() && (u32::from(shaded.alpha) != OPAQUE || shadow);
     // A translucent pixel does not draw over a pixel another translucent pixel of its own ID
     // wrote. TODO(hw-unverified): the rule for ordinary translucent polygons is the model's
     // (`rasterizer.md`, "Unverified").
     if translucent && !shadow && state.translucent[x] && out[x].id == poly.id {
-        return;
+        return None;
     }
     // The shadow polygon's two passes (`rasterizer.md`, "Shadow polygons"). The mask pass only sets
     // the stencil where it passes the depth test. The render pass draws nothing where the flag is
@@ -236,15 +288,27 @@ fn plot(
     match poly.pass {
         Pass::ShadowMask { .. } => {
             state.stencil[x] = true;
-            return;
+            return None;
         }
         Pass::ShadowDraw { .. } => {
             if state.stencil[x] || out[x].id == poly.id {
-                return;
+                return None;
             }
         }
         Pass::Opaque | Pass::Translucent { .. } => {}
     }
+    Some(translucent)
+}
+
+/// The write stage: blends the pixel with the buffer, applies anti-aliasing's partial alpha, and
+/// updates the depth, ID and the edge and fog flags.
+fn write(pixel: Passed, site: Site, poly: &PolyDraw, state: &mut LineState, out: &mut WorkLine) {
+    let Passed {
+        x,
+        depth,
+        shaded: Shaded { color6: own, alpha },
+        translucent,
+    } = pixel;
     // The alpha already in the work line stands for the buffer's alpha.
     let below = out[x].alpha;
     // Anti-aliasing: an opaque pixel at the end of a span, which the polygon covers in part, takes
@@ -270,7 +334,7 @@ fn plot(
     };
     // A shadow polygon writes no depth in either pass (`rasterizer.md`, "Shadow polygons"). The
     // 6-bit colour narrows to the 15-bit output in the resolve pass (`rasterizer.md`, "The output").
-    let write_depth = !shadow && (!translucent || poly.pass.updates_depth());
+    let write_depth = !poly.pass.shadow() && (!translucent || poly.pass.updates_depth());
     out[x] = WorkPixel {
         color6,
         alpha: if blended { alpha.max(below) } else { alpha },

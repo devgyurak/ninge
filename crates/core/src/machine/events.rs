@@ -7,6 +7,7 @@ use super::AUDIO_CAPACITY;
 use super::run::RunControl;
 use super::{Machine, SCREEN_HEIGHT, arm7_instruction, arm9_instruction};
 use crate::bus::{Arm9View, TcmConfig, peek};
+use crate::gpu3d::{ScanlineExecutor, SequentialExecutor};
 use crate::io::dma::Trigger;
 use crate::io::timing::{FIRST_VBLANK_LINE, LINES, RENDER_START_LINE};
 use crate::scheduler::{Event, EventKind, LINE_CYCLES, LineEvent, Participants, Scheduler};
@@ -28,18 +29,22 @@ impl Participants for Machine {
     }
 
     fn dispatch(&mut self, event: Event) {
-        self.dispatch_event(event);
+        self.dispatch_event(event, &SequentialExecutor);
     }
 }
 
-/// A machine run under a host's stop conditions: what [`Machine::run_until`] hands the scheduler.
-/// The conditions live and die with the call, so the machine holds none of them.
-pub(crate) struct Running<'a> {
+/// A machine run under a host's stop conditions and a scanline executor: what
+/// [`Machine::run_until_with`] hands the scheduler. The conditions and the executor live and die
+/// with the call, so the machine holds none of them (the executor is not state:
+/// `docs/contributing/device-kinds.md`).
+pub(crate) struct Running<'a, E> {
     pub(crate) machine: &'a mut Machine,
     pub(crate) control: RunControl,
+    /// Draws the 3D frame's lines when line 214 starts.
+    pub(crate) executor: &'a E,
 }
 
-impl Participants for Running<'_> {
+impl<E: ScanlineExecutor> Participants for Running<'_, E> {
     fn scheduler(&mut self) -> &mut Scheduler {
         &mut self.machine.scheduler
     }
@@ -53,7 +58,7 @@ impl Participants for Running<'_> {
     }
 
     fn dispatch(&mut self, event: Event) {
-        self.machine.dispatch_event(event);
+        self.machine.dispatch_event(event, self.executor);
     }
 }
 
@@ -138,9 +143,9 @@ impl Machine {
     }
 
     /// Handles a fired event.
-    fn dispatch_event(&mut self, event: Event) {
+    fn dispatch_event<E: ScanlineExecutor>(&mut self, event: Event, executor: &E) {
         match event.kind {
-            EventKind::Line(LineEvent::Start) => self.line_started(event.time),
+            EventKind::Line(LineEvent::Start) => self.line_started(event.time, executor),
             EventKind::Line(LineEvent::HBlank) => self.hblank_started(event.time),
             EventKind::Sample => self.sample_due(event.time),
             EventKind::Slot { .. } => {
@@ -246,7 +251,7 @@ impl Machine {
     ///
     /// The first blank line also starts the VBlank-start DMA channels (`docs/hw/dma.md`,
     /// "Starting").
-    fn line_started(&mut self, time: u64) {
+    fn line_started<E: ScanlineExecutor>(&mut self, time: u64, executor: &E) {
         let requests = self.io.timing_mut().line_started();
         self.io.request_irq(requests);
         if self.io.timing().vcount() == FIRST_VBLANK_LINE {
@@ -267,7 +272,7 @@ impl Machine {
         // handed on at line 192 and the registers as the VBlank left them (`rasterizer.md`, "When
         // the hardware draws").
         if line == usize::from(RENDER_START_LINE) {
-            self.render_3d();
+            self.render_3d(executor);
         }
         // The start of line 0 ends the frame; its own line 0 belongs to the next one.
         if line == 0 {

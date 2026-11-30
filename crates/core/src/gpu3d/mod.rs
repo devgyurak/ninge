@@ -403,6 +403,16 @@ impl Gpu3d {
         &self.log
     }
 
+    /// The commands a debugger lists: those of the frame [`Gpu3d::scene`] shows, or, once the
+    /// hardware has locked up and no swap will ever come, those of the frame it locked up in, since
+    /// they are what explains the lock-up.
+    pub fn listed_commands(&self) -> Commands<'_> {
+        match self.locked {
+            true => self.log.filling(),
+            false => self.log.last_complete(),
+        }
+    }
+
     /// The rendering registers as written: the rasterizer's inputs besides the scene.
     pub fn render_regs(&self) -> &RenderRegs {
         &self.render

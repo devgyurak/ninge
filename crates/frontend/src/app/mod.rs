@@ -86,7 +86,7 @@ pub enum Action {
     FocusLost,
     /// The terminal has the focus again: a paused run goes on.
     FocusGained,
-    /// The debugger stops the run: no frame runs until [`Action::Resume`] (#53 binds it to a key).
+    /// The debugger stops the run: no frame runs until [`Action::Resume`] (the CPU panels, #56, bind it to a key).
     Break,
     /// The debugger lets the run go on.
     Resume,
@@ -382,7 +382,13 @@ impl App {
             Action::Resume => self.broken = false,
             Action::NextPanel => self.panel.next_panel(),
             Action::CycleLower => self.panel.cycle_lower(),
-            Action::Scroll(rows) => self.panel.scroll_by(rows),
+            Action::Scroll(rows) => {
+                self.panel.scroll_by(rows);
+                let total = self
+                    .machine()
+                    .map_or(0, |machine| crate::debugger::gx_total(&machine.inspect()));
+                self.panel.clamp_gx(total);
+            }
             Action::Recenter => self.panel.recenter(),
             Action::None | Action::Resized => {}
         }

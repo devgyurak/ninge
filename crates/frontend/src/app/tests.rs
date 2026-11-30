@@ -1060,3 +1060,32 @@ fn given_the_wireframe_when_filled_then_the_disassembly_and_the_commands_are_not
         (0, 0)
     );
 }
+
+fn scrolled_gx_app(rows: &[i32]) -> i32 {
+    let rom = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testroms/build/gxpoly.nds"),
+    )
+    .expect("gxpoly ROM is built");
+    let machine = crate::source::boot(rom).expect("valid header");
+    let mut app = App::new(size()).with_source(Source::Machine(Box::new(machine)));
+    (0..4).for_each(|_| app.step());
+    app.apply(Action::CycleLower);
+    app.apply(Action::NextPanel);
+    rows.iter().for_each(|&r| app.apply(Action::Scroll(r)));
+    app.panel().gx_scroll
+}
+
+#[test]
+fn given_a_scroll_far_past_the_end_when_scrolled_back_up_then_the_list_moves_at_once() {
+    let end = scrolled_gx_app(&[1_000_000]);
+    let back = scrolled_gx_app(&[1_000_000, -PAGE_LINES]);
+    assert_eq!(back, end - PAGE_LINES);
+}
+
+#[test]
+fn given_a_scroll_far_past_the_end_when_applied_then_it_stops_at_the_last_command() {
+    let end = scrolled_gx_app(&[1_000_000]);
+    let once_more = scrolled_gx_app(&[1_000_000, 1_000_000]);
+    assert_eq!((end > 100, once_more), (true, end));
+}

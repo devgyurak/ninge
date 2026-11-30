@@ -133,10 +133,16 @@ fn gx_title(debug: &DebugView) -> String {
         0 => String::new(),
         n => format!(" +{n} lost"),
     };
+    // A locked-up engine never swaps: the list is the frame it locked up in.
+    let name = if view.locked {
+        "3D LOCKED"
+    } else {
+        "3D commands"
+    };
     match view.lines.len() {
-        0 => format!("3D commands 0{lost}"),
+        0 => format!("{name} 0{lost}"),
         n => format!(
-            "3D commands {}-{}/{}{lost}",
+            "{name} {}-{}/{}{lost}",
             view.first + 1,
             view.first as usize + n,
             view.total

@@ -218,6 +218,32 @@ fn given_a_locked_up_engine_when_more_commands_arrive_then_the_log_gains_nothing
 }
 
 #[test]
+fn given_a_locked_up_engine_when_the_listed_commands_are_asked_then_they_are_the_frame_it_locked_up_in()
+ {
+    let mut gpu = Gpu3d::new();
+    command(&mut gpu, MTX_PUSH_ID, &[]);
+    command(&mut gpu, SWAP_ID, &[0]);
+    unfinished_triangle(&mut gpu);
+    command(&mut gpu, SWAP_ID, &[0]);
+    let listed: Vec<u8> = gpu.listed_commands().map(|c| c.id).collect();
+    assert_eq!(
+        (gpu.locked_up(), listed),
+        (true, vec![0x40, 0x23, 0x23, 0x50])
+    );
+}
+
+#[test]
+fn given_an_engine_that_is_not_locked_up_when_the_listed_commands_are_asked_then_they_are_the_last_complete_frame()
+ {
+    let mut gpu = Gpu3d::new();
+    command(&mut gpu, MTX_PUSH_ID, &[]);
+    command(&mut gpu, SWAP_ID, &[0]);
+    command(&mut gpu, MTX_MODE_ID, &[1]);
+    let listed: Vec<u8> = gpu.listed_commands().map(|c| c.id).collect();
+    assert_eq!(listed, vec![0x11, 0x50]);
+}
+
+#[test]
 fn given_a_state_with_a_log_when_saved_and_loaded_then_the_log_is_empty_and_the_bytes_are_the_same()
 {
     let mut original = Gpu3d::new();

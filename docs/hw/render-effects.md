@@ -109,7 +109,10 @@ the last has density 31, and between two boundaries the density is interpolated 
 says "more distant than FogDepthBoundary[0]" for the last density, which contradicts the sentence
 before it; the model reads it as the last boundary, and the interpolation between boundaries is
 the model's reading of "linear interpolated".) The
-depth is the value of the depth buffer, a Z or a W depending on SWAP_BUFFERS bit 1; for a
+depth is the value of the depth buffer, a Z or a W depending on SWAP_BUFFERS bit 1, in the 15 bits
+the boundaries work in: FOG_OFFSET is 15 bits and the 32 steps of at most 400h add up to 8000h,
+and CLEAR_DEPTH's 15 bits grow to 24 by 200h, so the model drops the low 9 bits of the 24-bit
+depth; for a
 translucent pixel it is whatever the depth buffer holds, so a translucent polygon that writes no
 depth (POLYGON_ATTR bit 11 clear) is fogged by the depth behind it.
 
@@ -207,9 +210,9 @@ fogs the edge colour too.
   `gpu3d/raster/resolve.rs` — verify by a test ROM.
 - Whether edge marking keeps a translucent pixel's alpha (the model: yes) and overwrites its
   colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.
-- Whether the fog compares the whole 24-bit depth with the boundaries, or a scaled part of it
-  (the model: the 24-bit value as it is, so FOG_OFFSET and the step, at most 7FFFh and 400h per
-  step, reach into the near part of the depth range only), the interpolation's rounding (the
+- How the 24-bit depth meets the 15-bit boundaries (the model: its low 9 bits are dropped, which
+  GBATEK does not state; it reads from the sizes of FOG_OFFSET and the step), the interpolation's
+  rounding (the
   model: truncation toward zero, also for a falling table), and whether the density 127 to 128
   rule and the fog-alpha glitch apply at the first boundary exactly. — `gpu3d/raster/fog.rs` —
   verify by a test ROM with a ramp of depths.

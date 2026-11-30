@@ -3,20 +3,21 @@
 @ entered there (docs/hw/cart-header.md). The ARM7 spins (arm7.s).
 @
 @ Engine A shows the 3D layer as BG0 over an opaque blue rear plane (as in gxalpha) whose fog flag is
-@ clear, so only polygons are fogged. DISP3DCNT is 88h: fog (bit 7, shift 0, so a step of 400h) and
-@ blending (bit 3). FOG_OFFSET is 1000h, so boundary n is 1000h + 400h x (n + 1): 1400h to 9000h.
+@ clear, so only polygons are fogged. DISP3DCNT is 288h: fog (bit 7), blending (bit 3) and a fog shift of
+@ 2, so a step of 100h. FOG_OFFSET is 1000h, so boundary n is 1000h + 100h x (n + 1): 1100h to 3000h.
+@ Fog compares the 15-bit depth, the 24-bit one without its low 9 bits.
 @ FOG_TABLE entry n is min(8 + 4n, 126), and 127 for entry 31. FOG_COLOR is the colour 5, 20, 12 at
 @ alpha 31 (the alpha stays 31 so the 2D layer shows the colour as it is).
-@ The quads are flat at z = -4096 + k, a depth of k x FFFFFFh / 2000h (the view volume's near plane
-@ is at -4096).
+@ The quads are flat at z = -4096 + k, a 24-bit depth of k x FFFFFFh / 2000h (the view volume's near
+@ plane is at -4096) and a 15-bit one of that >> 9, about 4k.
 @
 @ Regions (the expected picture is in crates/runner/tests/gxfog.rs, worked out from the note):
-@   R1  k = 1, depth 2047: before the first boundary, density 8 (entry 0).
-@   R2  k = 5, depth 10239: between boundaries 4 and 5, the density interpolated from entries 4, 5.
-@   R3  k = 16, depth 32767: between boundaries 26 and 27.
-@   R4  k = 20, depth 40959: past the last boundary (9000h = 36864): density 127, which counts as 128.
+@   R1  k = 500, 15-bit depth 1999: before the first boundary (1100h = 4352), density 8 (entry 0).
+@   R2  k = 1500, depth 5999: between boundaries 6 and 7, the density interpolated from entries 6, 7.
+@   R3  k = 3070, depth 12279: between boundaries 30 and 31 (2F00h and 3000h = 12288).
+@   R4  k = 3500, depth 13999: past the last boundary: density 127, which counts as 128.
 @   R5  as R2 with POLYGON_ATTR bit 15 clear: not fogged.
-@   R6  as R2 with a smaller translucent green quad over its middle whose fog bit is clear: the flag
+@   R6  as R2 (k = 1500) with a smaller translucent green quad over its middle whose fog bit is clear: the flag
 @       is ANDed, so the quad shows unfogged.
 @
 @ TODO(hw-unverified): the depth scale, the interpolation and the blend follow the model of
@@ -50,7 +51,7 @@ _start:
     ldr r1, =0x800F
     strh r1, [r0]
     ldr r0, =DISP3DCNT
-    mov r1, #0x88
+    ldr r1, =0x288
     strh r1, [r0]
     @ The rear plane: opaque blue, polygon ID 0, fog flag clear, at the far depth.
     ldr r0, =CLEAR_COLOR
@@ -93,106 +94,106 @@ spin:
 commands:
     .word 0x00000060   @ VIEWPORT
     .word 0xBFFF0000   @ X1 0, Y1 0, X2 255, Y2 191
-    @ R1 z -4095: before the first boundary
+    @ R1 z -3596: before the first boundary
     .word 0x00000029   @ POLYGON_ATTR (ID 1, alpha 31, fog on)
     .word 0x011F80C0
     .word 0x00000040   @ BEGIN_VTXS
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (16, line 24, z -4095)
+    .word 0x00000023   @ VTX_16 (16, line 24, z -3596)
     .word 0x0C00F200
-    .word 0x0000F001
+    .word 0x0000F1F4
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (16, line 72, z -4095)
+    .word 0x00000023   @ VTX_16 (16, line 72, z -3596)
     .word 0x0400F200
-    .word 0x0000F001
+    .word 0x0000F1F4
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (80, line 72, z -4095)
+    .word 0x00000023   @ VTX_16 (80, line 72, z -3596)
     .word 0x0400FA00
-    .word 0x0000F001
+    .word 0x0000F1F4
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (80, line 24, z -4095)
+    .word 0x00000023   @ VTX_16 (80, line 24, z -3596)
     .word 0x0C00FA00
-    .word 0x0000F001
-    @ R2 z -4091: between two boundaries
+    .word 0x0000F1F4
+    @ R2 z -2596: between two boundaries
     .word 0x00000029   @ POLYGON_ATTR (ID 2, alpha 31, fog on)
     .word 0x021F80C0
     .word 0x00000040   @ BEGIN_VTXS
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (96, line 24, z -4091)
+    .word 0x00000023   @ VTX_16 (96, line 24, z -2596)
     .word 0x0C00FC00
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (96, line 72, z -4091)
+    .word 0x00000023   @ VTX_16 (96, line 72, z -2596)
     .word 0x0400FC00
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (160, line 72, z -4091)
+    .word 0x00000023   @ VTX_16 (160, line 72, z -2596)
     .word 0x04000400
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (160, line 24, z -4091)
+    .word 0x00000023   @ VTX_16 (160, line 24, z -2596)
     .word 0x0C000400
-    .word 0x0000F005
-    @ R3 z -4080: just short of the last boundary
+    .word 0x0000F5DC
+    @ R3 z -1026: just short of the last boundary
     .word 0x00000029   @ POLYGON_ATTR (ID 3, alpha 31, fog on)
     .word 0x031F80C0
     .word 0x00000040   @ BEGIN_VTXS
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (176, line 24, z -4080)
+    .word 0x00000023   @ VTX_16 (176, line 24, z -1026)
     .word 0x0C000600
-    .word 0x0000F010
+    .word 0x0000FBFE
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (176, line 72, z -4080)
+    .word 0x00000023   @ VTX_16 (176, line 72, z -1026)
     .word 0x04000600
-    .word 0x0000F010
+    .word 0x0000FBFE
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (240, line 72, z -4080)
+    .word 0x00000023   @ VTX_16 (240, line 72, z -1026)
     .word 0x04000E00
-    .word 0x0000F010
+    .word 0x0000FBFE
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (240, line 24, z -4080)
+    .word 0x00000023   @ VTX_16 (240, line 24, z -1026)
     .word 0x0C000E00
-    .word 0x0000F010
-    @ R4 z -4076: past the last boundary
+    .word 0x0000FBFE
+    @ R4 z -596: past the last boundary
     .word 0x00000029   @ POLYGON_ATTR (ID 4, alpha 31, fog on)
     .word 0x041F80C0
     .word 0x00000040   @ BEGIN_VTXS
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (16, line 96, z -4076)
+    .word 0x00000023   @ VTX_16 (16, line 96, z -596)
     .word 0x0000F200
-    .word 0x0000F014
+    .word 0x0000FDAC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (16, line 144, z -4076)
+    .word 0x00000023   @ VTX_16 (16, line 144, z -596)
     .word 0xF800F200
-    .word 0x0000F014
+    .word 0x0000FDAC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (80, line 144, z -4076)
+    .word 0x00000023   @ VTX_16 (80, line 144, z -596)
     .word 0xF800FA00
-    .word 0x0000F014
+    .word 0x0000FDAC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (80, line 96, z -4076)
+    .word 0x00000023   @ VTX_16 (80, line 96, z -596)
     .word 0x0000FA00
-    .word 0x0000F014
+    .word 0x0000FDAC
     @ R5 as R2 with the fog bit clear
     .word 0x00000029   @ POLYGON_ATTR (ID 5, alpha 31, fog off)
     .word 0x051F00C0
@@ -200,24 +201,24 @@ commands:
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (96, line 96, z -4091)
+    .word 0x00000023   @ VTX_16 (96, line 96, z -2596)
     .word 0x0000FC00
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (96, line 144, z -4091)
+    .word 0x00000023   @ VTX_16 (96, line 144, z -2596)
     .word 0xF800FC00
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (160, line 144, z -4091)
+    .word 0x00000023   @ VTX_16 (160, line 144, z -2596)
     .word 0xF8000400
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (160, line 96, z -4091)
+    .word 0x00000023   @ VTX_16 (160, line 96, z -2596)
     .word 0x00000400
-    .word 0x0000F005
+    .word 0x0000F5DC
     @ R6 as R2, with a nearer translucent quad without the fog bit
     .word 0x00000029   @ POLYGON_ATTR (ID 6, alpha 31, fog on)
     .word 0x061F80C0
@@ -225,24 +226,24 @@ commands:
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (176, line 96, z -4091)
+    .word 0x00000023   @ VTX_16 (176, line 96, z -2596)
     .word 0x00000600
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (176, line 144, z -4091)
+    .word 0x00000023   @ VTX_16 (176, line 144, z -2596)
     .word 0xF8000600
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (240, line 144, z -4091)
+    .word 0x00000023   @ VTX_16 (240, line 144, z -2596)
     .word 0xF8000E00
-    .word 0x0000F005
+    .word 0x0000F5DC
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (240, line 96, z -4091)
+    .word 0x00000023   @ VTX_16 (240, line 96, z -2596)
     .word 0x00000E00
-    .word 0x0000F005
+    .word 0x0000F5DC
     @ R6 translucent green over the middle: the fog flag is ANDed away
     .word 0x00000029   @ POLYGON_ATTR (ID 7, alpha 15, fog off)
     .word 0x070F00C0
@@ -250,24 +251,24 @@ commands:
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x000003E0
-    .word 0x00000023   @ VTX_16 (184, line 102, z -4092)
+    .word 0x00000023   @ VTX_16 (184, line 102, z -2597)
     .word 0xFF000700
-    .word 0x0000F004
+    .word 0x0000F5DB
     .word 0x00000020   @ COLOR
     .word 0x000003E0
-    .word 0x00000023   @ VTX_16 (184, line 138, z -4092)
+    .word 0x00000023   @ VTX_16 (184, line 138, z -2597)
     .word 0xF9000700
-    .word 0x0000F004
+    .word 0x0000F5DB
     .word 0x00000020   @ COLOR
     .word 0x000003E0
-    .word 0x00000023   @ VTX_16 (232, line 138, z -4092)
+    .word 0x00000023   @ VTX_16 (232, line 138, z -2597)
     .word 0xF9000D00
-    .word 0x0000F004
+    .word 0x0000F5DB
     .word 0x00000020   @ COLOR
     .word 0x000003E0
-    .word 0x00000023   @ VTX_16 (232, line 102, z -4092)
+    .word 0x00000023   @ VTX_16 (232, line 102, z -2597)
     .word 0xFF000D00
-    .word 0x0000F004
+    .word 0x0000F5DB
     .word 0x00000050   @ SWAP_BUFFERS
     .word 0x00000000   @ auto-sort, Z-buffering
 commands_end:

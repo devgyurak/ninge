@@ -6,7 +6,7 @@
 //! emulator: nothing below shares code with `ninge-core`.
 //!
 //! The quads are flat at z = -4096 + k, so their depth is k x FFFFFFh / 2000h (the model's mapping
-//! of the view volume onto 24 bits, `rasterizer.md`, "Depth"). Boundary n is 1000h + 400h x (n + 1).
+//! of the view volume onto 24 bits, `rasterizer.md`, "Depth"). Fog works on 15 bits (the depth without its low 9) and boundary n is 1000h + 100h x (n + 1).
 
 use ninge_core::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use ninge_runner::golden::{assert_deterministic, assert_frame_hash, assert_savestate_round_trip};
@@ -22,7 +22,8 @@ const GREEN: u16 = 0x03E0;
 /// FOG_COLOR's colour, as the ROM writes it.
 const FOG: [u16; 3] = [5, 20, 12];
 const OFFSET: u32 = 0x1000;
-const STEP: u32 = 0x400;
+/// 400h >> 2: the ROM's DISP3DCNT has a fog shift of 2.
+const STEP: u32 = 0x100;
 
 /// A channel of a 5-bit colour as 6 bits: `X x 2 + 1`, but 0 stays 0.
 fn six(c: u16) -> u16 {
@@ -34,9 +35,10 @@ fn table(n: u32) -> u32 {
     if n == 31 { 127 } else { (8 + 4 * n).min(126) }
 }
 
-/// The depth of the quad at z = -4096 + `k`.
+/// The 15-bit depth fog compares for the quad at z = -4096 + `k`: the 24-bit depth without its low 9
+/// bits.
 fn depth(k: u32) -> u32 {
-    k * 0x00FF_FFFF / 0x2000
+    ((u64::from(k) * 0x00FF_FFFF / 0x2000) >> 9) as u32
 }
 
 /// The density at depth `d`: the first entry before boundary 0, the last past boundary 31, and
@@ -76,15 +78,15 @@ fn blend15(old: u16, new: u16) -> u16 {
 /// The upper screen the ROM shows.
 fn expected() -> Vec<u16> {
     let mut grid = vec![BLUE; SCREEN_WIDTH * SCREEN_HEIGHT];
-    paint(&mut grid, 0, 0, |_, _| fogged(RED, density(depth(1))));
-    paint(&mut grid, 1, 0, |_, _| fogged(RED, density(depth(5))));
-    paint(&mut grid, 2, 0, |_, _| fogged(RED, density(depth(16))));
-    paint(&mut grid, 0, 1, |_, _| fogged(RED, density(depth(20))));
+    paint(&mut grid, 0, 0, |_, _| fogged(RED, density(depth(500))));
+    paint(&mut grid, 1, 0, |_, _| fogged(RED, density(depth(1500))));
+    paint(&mut grid, 2, 0, |_, _| fogged(RED, density(depth(3070))));
+    paint(&mut grid, 0, 1, |_, _| fogged(RED, density(depth(3500))));
     // R5: the fog bit is clear.
     paint(&mut grid, 1, 1, |_, _| RED);
     // R6: fogged like R2, but the translucent quad (columns 184-231, lines 102-138: with blending
     // on it keeps its lower edge) has a clear fog bit, so the flag is ANDed away there.
-    paint(&mut grid, 2, 1, |_, _| fogged(RED, density(depth(5))));
+    paint(&mut grid, 2, 1, |_, _| fogged(RED, density(depth(1500))));
     let (x0, y0) = (REGION_COLS[2] + 8, REGION_ROWS[1] + 6);
     (y0..=y0 + 36).for_each(|y| {
         (x0..x0 + 48).for_each(|x| grid[y * SCREEN_WIDTH + x] = blend15(RED, GREEN));

@@ -6,6 +6,8 @@ use super::work::WorkPixel;
 
 /// The densities are 0 (none) to 127 (full, handled as 128) over a blend of 128 parts.
 const FULL: i32 = 128;
+/// The bits of the 24-bit depth the fog does not compare: it works on 15 bits.
+const DEPTH_DROP: u32 = 9;
 /// The fog alpha the glitch before the first boundary uses.
 const GLITCH_ALPHA: i32 = 31;
 
@@ -29,8 +31,9 @@ pub(super) struct Fog {
 impl Fog {
     /// The density (0 to 128) at `depth`, and whether the depth is before the first boundary, where
     /// the fog alpha glitches (`render-effects.md`, "Fog").
-    // TODO(hw-unverified): the whole 24-bit depth is compared with the boundaries, the density
-    // between two boundaries is interpolated linearly with a division that truncates toward zero
+    // `depth` is the 15-bit depth: FOG_OFFSET and the 32 steps of at most 400h each cover 15 bits, so
+    // the 24-bit depth drops its low 9 bits, as CLEAR_DEPTH's 15 bits grow by 200h (`apply`).
+    // TODO(hw-unverified): the density between two boundaries is interpolated linearly with a division that truncates toward zero
     // (also for a falling table), and the last density is for everything past the last boundary
     // (`render-effects.md`, "Unverified").
     fn density(&self, depth: u32) -> (i32, bool) {
@@ -63,7 +66,9 @@ impl Fog {
     // TODO(hw-unverified): the blend runs on the 6-bit channels and the 5-bit alpha of the buffer
     // (`render-effects.md`, "Unverified").
     pub(super) fn apply(&self, pixel: &mut WorkPixel) {
-        let (density, before) = self.density(pixel.depth);
+        // TODO(hw-unverified): the 24-bit depth is scaled to 15 bits by dropping 9 (`render-effects.md`,
+        // "Unverified").
+        let (density, before) = self.density(pixel.depth >> DEPTH_DROP);
         let mix = |fog: i32, old: i32| ((fog * density + old * (FULL - density)) / FULL) as u8;
         if !self.alpha_only {
             let old = pixel.color6;

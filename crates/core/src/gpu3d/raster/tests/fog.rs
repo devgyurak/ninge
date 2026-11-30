@@ -2,7 +2,7 @@
 //! Fog through the rasterizer, worked out by hand from `docs/hw/render-effects.md` ("Fog").
 //!
 //! Most tests look at a pixel of the rear plane: its depth is CLEAR_DEPTH times 200h (7FFFh gives
-//! FFFFFFh), so the depth is exact, and its fog flag is CLEAR_COLOR bit 15. The boundaries are
+//! FFFFFFh), so the 15-bit depth fog compares is CLEAR_DEPTH itself, and its fog flag is CLEAR_COLOR bit 15. The boundaries are
 //! `FOG_OFFSET + FOG_STEP x (n + 1)` with a step of 400h at DISP3DCNT shift 0.
 
 use super::texture::*;
@@ -69,18 +69,29 @@ fn given_a_density_of_127_when_fog_blends_then_it_counts_as_128_and_the_fog_colo
 
 #[test]
 fn given_a_depth_between_two_boundaries_when_fog_blends_then_the_density_is_interpolated() {
-    // CLEAR_DEPTH 9 is depth 4608. Boundary 0 is 1024, the step 1024: 4608 lies 512 past boundary
-    // 3 (4096), so the density is 12 + (16 - 12) x 512 / 1024 = 14 of table entries 4n, and white
-    // goes to 63 x (128 - 14) / 128 = 56, 28 in 5 bits.
-    let mut regs = fog_regs(WHITE_FOGGED, 9, 0);
+    // CLEAR_DEPTH 4608 is the depth. Boundary 0 is 1024, the step 1024: 4608 lies 512 past boundary
+    // 3 (4096), between entries 3 (12) and 4 (24), so the density is 12 + 12 x 512 / 1024 = 18 and
+    // white goes to 63 x (128 - 18) / 128 = 54, 27 in 5 bits (entry 3 alone would give 28).
+    let mut regs = fog_regs(WHITE_FOGGED, 4608, 0);
     regs.fog_table = std::array::from_fn(|n| 4 * n as u8);
-    assert_eq!(rear_pixel(FOG, &regs).color, grey(28));
+    regs.fog_table[4] = 24;
+    assert_eq!(rear_pixel(FOG, &regs).color, grey(27));
+}
+
+#[test]
+fn given_a_fog_offset_when_the_depth_is_below_the_moved_first_boundary_then_density_0_is_used() {
+    // FOG_OFFSET 1000h moves boundary 0 to 1400h = 5120: depth 4608 is before it, so density 64 of
+    // entry 0 applies, where without the offset it lies past boundary 3 and entry 3 (0) does.
+    let mut regs = fog_regs(WHITE_FOGGED, 4608, 0);
+    regs.fog_table[0] = 64;
+    regs.fog_offset = 0x1000;
+    assert_eq!(rear_pixel(FOG, &regs).color, grey(15));
 }
 
 #[test]
 fn given_a_depth_before_the_first_boundary_when_fog_blends_then_density_0_of_the_table_is_used() {
-    // CLEAR_DEPTH 1 is depth 512, below boundary 0 (1024): density 64 of entry 0, not entry 1.
-    let mut regs = fog_regs(WHITE_FOGGED, 1, 0);
+    // CLEAR_DEPTH 512 is below boundary 0 (1024): density 64 of entry 0, not entry 1.
+    let mut regs = fog_regs(WHITE_FOGGED, 512, 0);
     regs.fog_table[0] = 64;
     regs.fog_table[1] = 0;
     assert_eq!(rear_pixel(FOG, &regs).color, grey(15));
@@ -91,10 +102,10 @@ fn given_a_depth_before_the_first_boundary_when_fog_blends_the_alpha_then_the_fo
  {
     // The rear plane's alpha is 0 and the fog alpha 8: at density 64 the alpha is (31 x 64) / 128 =
     // 15 here, where past the first boundary it is (8 x 64) / 128 = 4.
-    let mut regs = fog_regs(REAR_FOG | 0x7FFF, 1, 64);
+    let mut regs = fog_regs(REAR_FOG | 0x7FFF, 512, 64);
     regs.fog_color = 8 << 16;
     let before = rear_pixel(FOG, &regs).alpha;
-    regs.clear_depth = 9;
+    regs.clear_depth = 4608;
     let after = rear_pixel(FOG, &regs).alpha;
     assert_eq!((before, after), (15, 4));
 }

@@ -106,6 +106,24 @@ fn round_div(n: i64, d: i64) -> i64 {
 /// "Depth").
 const EQUAL_TOLERANCE: u32 = 0x200;
 
+/// Where on its polygon a pixel lies: whether it is on the outline (a possible edge) and how much of
+/// the pixel the polygon covers, as a 5-bit alpha (31 for all of it).
+#[derive(Clone, Copy)]
+pub(super) struct Site {
+    pub(super) edge: bool,
+    pub(super) coverage: u8,
+}
+
+impl Site {
+    /// A pixel the polygon covers whole.
+    const fn whole(edge: bool) -> Self {
+        Self {
+            edge,
+            coverage: OPAQUE as u8,
+        }
+    }
+}
+
 /// What the pixel code reads besides the polygon: the texture memory and the toon table.
 #[derive(Clone, Copy)]
 pub(super) struct Env<'a> {
@@ -119,7 +137,7 @@ pub(super) struct Env<'a> {
 fn plot(
     x: i64,
     attrs: &Attrs,
-    on_edge: bool,
+    site: Site,
     poly: &PolyDraw,
     env: &Env<'_>,
     state: &mut LineState,
@@ -229,7 +247,14 @@ fn plot(
     }
     // The alpha already in the work line stands for the buffer's alpha.
     let below = out[x].alpha;
-    let blended = translucent && poly.blend && below != 0;
+    // Anti-aliasing: an opaque pixel at the end of a span, which the polygon covers in part, takes
+    // that part as its alpha. It blends with the buffer like a translucent pixel but is otherwise
+    // opaque: it writes depth, ID and the flags as an opaque pixel does. TODO(hw-unverified): the
+    // whole of this is the model's (`render-effects.md`, "Unverified").
+    let partial =
+        poly.antialias && u32::from(alpha) == OPAQUE && u32::from(site.coverage) != OPAQUE;
+    let alpha = if partial { site.coverage } else { alpha };
+    let blended = (translucent || partial) && poly.blend && below != 0;
     // Blending: (poly x (A + 1) + buffer x (31 - A)) / 32 per channel, the alpha the larger of the
     // two; it is skipped for an opaque pixel, with blending off and over alpha 0 (`rasterizer.md`,
     // "Translucency, draw order and the rear plane").
@@ -258,7 +283,7 @@ fn plot(
         edge: if translucent {
             out[x].edge
         } else {
-            on_edge && poly.flag_edges
+            site.edge && poly.flag_edges
         },
         // An opaque pixel sets the fog flag from the polygon, a translucent one ANDs it
         // (`render-effects.md`, "Fog").
@@ -293,7 +318,15 @@ pub(super) fn draw_polygon(
     if let Some((dot_x, dot_y)) = poly.dot {
         if dot_y == y as i64 {
             // TODO(hw-unverified): a one-dot polygon is all edge (`render-effects.md`, "Unverified").
-            plot(dot_x, &vs[0].attrs, true, poly, env, state, out);
+            plot(
+                dot_x,
+                &vs[0].attrs,
+                Site::whole(true),
+                poly,
+                env,
+                state,
+                out,
+            );
         }
         return;
     }
@@ -328,20 +361,46 @@ fn fill(
     // The hardware rounds a polygon's width up to at least one pixel: a span that no pixel starts
     // in still draws its first one (`rasterizer.md`, "Which pixels a polygon covers").
     // TODO(hw-unverified): that a sliver of a larger polygon is widened the same way.
-    let last = last.max(first);
     let span = right.x - left.x;
+    // Anti-aliasing (`render-effects.md`, "Anti-aliasing"): the pixel that holds the left crossing is
+    // drawn with the covered part of its width, `(256 - fraction) >> 3` in 1/32, when the crossing
+    // is not on a pixel edge; the pixel that holds the right crossing, which a polygon that keeps
+    // its right edge draws, with `fraction >> 3`. An alpha of 0 draws nothing there and 31 is
+    // opaque. TODO(hw-unverified): the coverage is the model's.
+    let partial_left = (poly.antialias && left.x & (ONE - 1) != 0)
+        .then(|| ((ONE - (left.x & (ONE - 1))) >> 3) as u8)
+        .filter(|&a| a != 0);
+    let partial_right =
+        (poly.antialias && keeps_right).then_some(((right.x & (ONE - 1)) >> 3) as u8);
+    let last = if partial_right == Some(0) {
+        last - 1
+    } else {
+        last
+    };
+    let last = last.max(first);
     // The outline: the first and last pixel of the span, and every pixel of the polygon's first and
     // last row (`render-effects.md`, "Edge marking"). TODO(hw-unverified): which pixels are flagged.
     let outline_row = row - ONE / 2 <= poly.y_min || row + ONE / 2 > poly.y_max;
-    (first.max(0)..=last.min(SCREEN_WIDTH as i64 - 1)).for_each(|x| {
-        let on_edge = outline_row || x == first || x == last;
+    let start = first - i64::from(partial_left.is_some());
+    (start.max(0)..=last.min(SCREEN_WIDTH as i64 - 1)).for_each(|x| {
+        let coverage = match (x < first, x == right.x >> FRAC) {
+            (true, _) => partial_left.unwrap_or(OPAQUE as u8),
+            // A right pixel of coverage 0 is dropped, unless the width rule widened the span to it: then
+            // it is drawn opaque.
+            (false, true) => partial_right.filter(|&a| a != 0).unwrap_or(OPAQUE as u8),
+            (false, false) => OPAQUE as u8,
+        };
+        let site = Site {
+            edge: outline_row || x == start || x == last,
+            coverage,
+        };
         let t = if span == 0 {
             0
         } else {
             (((x << FRAC) - left.x) << 16) / span
         };
         let attrs = lerp(&left.attrs, &right.attrs, t.clamp(0, WEIGHT_ONE));
-        plot(x, &attrs, on_edge, poly, env, state, out);
+        plot(x, &attrs, site, poly, env, state, out);
     });
 }
 
@@ -391,7 +450,15 @@ fn wire(
                 let along = ((((x << FRAC) - xa) << 16) / (xb - xa)).clamp(0, WEIGHT_ONE);
                 ta + (((tb - ta) * along) >> 16)
             };
-            plot(x, &lerp(&a.attrs, &b.attrs, t), true, poly, env, state, out);
+            plot(
+                x,
+                &lerp(&a.attrs, &b.attrs, t),
+                Site::whole(true),
+                poly,
+                env,
+                state,
+                out,
+            );
         });
     });
 }

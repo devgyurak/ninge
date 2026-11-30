@@ -152,7 +152,6 @@ pub(super) struct Clear {
     /// The rear bitmaps in texture slots 2 and 3 (DISP3DCNT bit 14), with the scroll offsets; `None`
     /// for the uniform plane of CLEAR_COLOR and CLEAR_DEPTH.
     pub(super) bitmap: Option<RearBitmap>,
-    pub(super) color: u16,
     /// The colour as 6-bit channels (`X x 2 + 1`, 0 stays 0).
     pub(super) color6: [u8; 3],
     pub(super) alpha: u8,
@@ -415,7 +414,6 @@ fn clear_from(regs: &RenderRegs, disp3dcnt: u16) -> Clear {
             x: (regs.clrimage_offset & 0xFF) as u8,
             y: ((regs.clrimage_offset >> 8) & 0x7F) as u8,
         }),
-        color: (regs.clear_color & 0x7FFF) as u16,
         color6: [0, 5, 10].map(|shift| expand6(((regs.clear_color >> shift) & 0x1F) as u16) as u8),
         alpha: ((regs.clear_color >> 16) & 0x1F) as u8,
         depth: expand_clear_depth(regs.clear_depth),

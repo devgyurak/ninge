@@ -1,10 +1,14 @@
 @ SPDX-License-Identifier: Apache-2.0
-@ Fog ROM, ARM9 side (docs/hw/render-effects.md, "Fog"). No libnds, no crt0. Loaded at 0x02000000 and
+@ Fog ROM, ARM9 side (docs/hw/render-effects.md, "Fog"). No libnds, no crt0. Loaded at 0x02000000
+@ and
 @ entered there (docs/hw/cart-header.md). The ARM7 spins (arm7.s).
 @
-@ Engine A shows the 3D layer as BG0 over an opaque blue rear plane (as in gxalpha) whose fog flag is
-@ clear, so only polygons are fogged. DISP3DCNT is 288h: fog (bit 7), blending (bit 3) and a fog shift of
-@ 2, so a step of 100h. FOG_OFFSET is 1000h, so boundary n is 1000h + 100h x (n + 1): 1100h to 3000h.
+@ Engine A shows the 3D layer as BG0 over an opaque blue rear plane (as in gxalpha) whose fog flag
+@ is
+@ clear, so only polygons are fogged. DISP3DCNT is 288h: fog (bit 7), blending (bit 3) and a fog
+@ shift of
+@ 2, so a step of 100h. FOG_OFFSET is 1000h, so boundary n is 1000h + 100h x (n + 1): 1100h to
+@ 3000h.
 @ Fog compares the 15-bit depth, the 24-bit one without its low 9 bits.
 @ FOG_TABLE entry n is min(8 + 4n, 126), and 127 for entry 31. FOG_COLOR is the colour 5, 20, 12 at
 @ alpha 31 (the alpha stays 31 so the 2D layer shows the colour as it is).
@@ -13,11 +17,13 @@
 @
 @ Regions (the expected picture is in crates/runner/tests/gxfog.rs, worked out from the note):
 @   R1  k = 500, 15-bit depth 1999: before the first boundary (1100h = 4352), density 8 (entry 0).
-@   R2  k = 1500, depth 5999: between boundaries 6 and 7, the density interpolated from entries 6, 7.
+@   R2  k = 1500, depth 5999: between boundaries 6 and 7, the density interpolated from entries 6,
+@ 7.
 @   R3  k = 2400, depth 9599: between boundaries 20 and 21, so its density differs from R4's.
 @   R4  k = 3500, depth 13999: past the last boundary: density 127, which counts as 128.
 @   R5  as R2 with POLYGON_ATTR bit 15 clear: not fogged.
-@   R6  an opaque quad (k = 1500) without the fog bit and a smaller, nearer translucent green quad over
+@   R6  an opaque quad (k = 1500) without the fog bit and a smaller, nearer translucent green quad
+@ over
 @       its middle with it: the flag is ANDed, so the clear flag stays and nothing is fogged. (A
 @       flag that the translucent pixel replaced would fog the middle.)
 @

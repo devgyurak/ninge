@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fog, observed through our own `gxfog` test ROM (`testroms/gxfog/`): the density looked up from
 //! the depth, the blend towards FOG_COLOR, the polygon's fog bit, and the flag AND of a translucent
-//! pixel. The expected picture is worked out here from `docs/hw/render-effects.md` ("Fog"), pixel by
+//! pixel. The expected picture is worked out here from `docs/hw/render-effects.md` ("Fog"), pixel
+//! by
 //! pixel, from the registers and coordinates the ROM's source lists. It is never read back from the
 //! emulator: nothing below shares code with `ninge-core`.
 //!
 //! The quads are flat at z = -4096 + k, so their depth is k x FFFFFFh / 2000h (the model's mapping
-//! of the view volume onto 24 bits, `rasterizer.md`, "Depth"). Fog works on 15 bits (the depth without its low 9) and boundary n is 1000h + 100h x (n + 1).
+//! of the view volume onto 24 bits, `rasterizer.md`, "Depth"). Fog works on 15 bits (the depth
+//! without its low 9) and boundary n is 1000h + 100h x (n + 1).
 
 use ninge_core::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use ninge_runner::golden::{assert_deterministic, assert_frame_hash, assert_savestate_round_trip};
@@ -35,7 +37,8 @@ fn table(n: u32) -> u32 {
     if n == 31 { 127 } else { (8 + 4 * n).min(126) }
 }
 
-/// The 15-bit depth fog compares for the quad at z = -4096 + `k`: the 24-bit depth without its low 9
+/// The 15-bit depth fog compares for the quad at z = -4096 + `k`: the 24-bit depth without its low
+/// 9
 /// bits.
 fn depth(k: u32) -> u32 {
     ((u64::from(k) * 0x00FF_FFFF / 0x2000) >> 9) as u32
@@ -86,7 +89,8 @@ fn expected() -> Vec<u16> {
     paint(&mut grid, 1, 1, |_, _| RED);
     // R6: the opaque quad has a clear fog bit and the translucent one (columns 184-231, lines
     // 102-138: with blending on it keeps its lower edge) a set one. The flag is ANDed, so it stays
-    // clear: nothing is fogged, where a translucent pixel that replaced the flag would fog the middle.
+    // clear: nothing is fogged, where a translucent pixel that replaced the flag would fog the
+    // middle.
     paint(&mut grid, 2, 1, |_, _| RED);
     let (x0, y0) = (REGION_COLS[2] + 8, REGION_ROWS[1] + 6);
     (y0..=y0 + 36).for_each(|y| {

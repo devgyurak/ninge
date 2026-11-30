@@ -2,7 +2,8 @@
 //! Fog through the rasterizer, worked out by hand from `docs/hw/render-effects.md` ("Fog").
 //!
 //! Most tests look at a pixel of the rear plane: its depth is CLEAR_DEPTH times 200h (7FFFh gives
-//! FFFFFFh), so the 15-bit depth fog compares is CLEAR_DEPTH itself, and its fog flag is CLEAR_COLOR bit 15. The boundaries are
+//! FFFFFFh), so the 15-bit depth fog compares is CLEAR_DEPTH itself, and its fog flag is
+//! CLEAR_COLOR bit 15. The boundaries are
 //! `FOG_OFFSET + FOG_STEP x (n + 1)` with a step of 400h at DISP3DCNT shift 0.
 
 use super::texture::*;
@@ -190,7 +191,8 @@ fn given_edge_marking_and_fog_when_an_outline_pixel_is_marked_then_the_edge_colo
 
 #[test]
 fn given_the_rear_bitmap_when_a_depth_entry_has_bit_15_then_that_pixel_starts_fogged() {
-    // Colour entries are white and solid; depth entries are far, with the fog flag on the left half.
+    // Colour entries are white and solid; depth entries are far, with the fog flag on the left
+    // half.
     let color: Vec<u8> = (0..256 * 256)
         .flat_map(|_| 0xFFFFu16.to_le_bytes())
         .collect();

@@ -79,3 +79,18 @@ fn given_the_gxpoly_rom_when_4_frames_run_then_the_last_complete_command_list_en
     // 0x50 is SWAP_BUFFERS; the frame's 2000-odd triangles fit the log, so none were dropped.
     assert_eq!((last, dropped), (Some(0x50), 0));
 }
+
+#[test]
+fn given_the_gxpoly_rom_when_4_frames_run_then_every_polygon_in_the_render_set_has_an_outline() {
+    let machine = boot_for(FRAMES);
+    let view = machine.inspect();
+    let gpu = view.gpu3d();
+    // The identity matrices keep the ROM's triangles in the clip volume, so each outline keeps all
+    // of its 3 corners (a clipped polygon has more: 3 to 10).
+    let (outlines, polygons) = (gpu.outlines().len(), gpu.scene().ram.polygons.len());
+    let corners_ok = gpu.outlines().all(|o| (3..=10).contains(&o.points().len()));
+    assert_eq!(
+        (outlines == polygons, polygons > 0, corners_ok),
+        (true, true, true)
+    );
+}

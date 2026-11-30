@@ -16,7 +16,7 @@ use crate::gpu3d::polygon::{
 use crate::gpu3d::render::{RenderRegs, SWAP_MANUAL_SORT, SWAP_W_BUFFER, Scene};
 
 /// Bits after the point in a screen coordinate.
-pub(super) const FRAC: u32 = 8;
+pub(crate) const FRAC: u32 = 8;
 /// One pixel in a screen coordinate.
 pub(super) const ONE: i64 = 1 << FRAC;
 /// The attributes interpolated across a polygon: 1/W, the three colour channels times 1/W, depth,
@@ -205,8 +205,10 @@ pub(super) fn expand_clear_depth(x: u16) -> u32 {
     x * 0x200 + (x + 1) / 0x8000 * 0x1FF
 }
 
-/// The vertex `v` seen through `viewport` (X1, Y1, X2, Y2 in bytes, origin lower left).
-fn to_screen(v: &Vertex, viewport: u32) -> ScreenVertex {
+/// The screen position of the vertex `v` through `viewport` (X1, Y1, X2, Y2 in bytes, origin lower
+/// left), in 1/256 pixel with y down: the one place the viewport transform is written, for the
+/// rasterizer and the debugger alike.
+pub(crate) fn screen_xy(v: &Vertex, viewport: u32) -> (i64, i64) {
     let byte = |shift: u32| i64::from((viewport >> shift) & 0xFF);
     let (x1, y1, x2, y2) = (byte(0), byte(8), byte(16), byte(24));
     // TODO(hw-unverified): the width and height are one more than the corner difference, and the
@@ -223,10 +225,16 @@ fn to_screen(v: &Vertex, viewport: u32) -> ScreenVertex {
     // keeps every product below in range. It only guards that case: clamping changes the slope of
     // an edge that starts far out, so a polygon with such a vertex draws different pixels than it
     // would unclamped.
-    let (sx, sy) = (
+    (
         sx.clamp(-COORD_LIMIT, COORD_LIMIT),
         sy.clamp(-COORD_LIMIT, COORD_LIMIT),
-    );
+    )
+}
+
+/// The vertex `v` seen through `viewport`, with the attributes that are interpolated.
+fn to_screen(v: &Vertex, viewport: u32) -> ScreenVertex {
+    let (sx, sy) = screen_xy(v, viewport);
+    let w = i64::from(v.w).max(1);
     // TODO(hw-unverified): the Z-to-24-bit depth mapping and the 1/W weights are the model's
     // (`rasterizer.md`, "Unverified").
     let depth = ((i64::from(v.z) + w) * MAX_DEPTH / (2 * w)).clamp(0, MAX_DEPTH);
@@ -310,12 +318,7 @@ fn poly_draw(
     let (source, shown) = (&source[..n], &mut screen[..n]);
     // A line segment is a triangle with a repeated vertex (`rasterizer.md`); a quad with one
     // repeated vertex is an ordinary polygon.
-    let segment = n == 3
-        && source.iter().enumerate().any(|(i, a)| {
-            source[i + 1..]
-                .iter()
-                .any(|b| (a.x, a.y, a.z, a.w) == (b.x, b.y, b.z, b.w))
-        });
+    let segment = is_segment(source);
     // TODO(hw-unverified): a polygon of zero area counts as front facing.
     let front = area2(shown) <= 0;
     let face = segment
@@ -353,14 +356,10 @@ fn poly_draw(
     // A line segment draws as a wire whatever its alpha.
     let y_min_fix = shown.iter().map(|v| v.y).min().unwrap_or(0);
     let y_max_fix = shown.iter().map(|v| v.y).max().unwrap_or(0);
-    let wire = alpha == 0 || segment;
+    let wire = is_wire(p.attr, segment);
     let color_mode = color_mode_of(p.attr, disp3dcnt);
-    let shadow = mode_of(p.attr) == MODE_SHADOW;
-    let tex = if !shadow && disp3dcnt & disp3dcnt::TEXTURE != 0 {
-        Tex::parse(p.texture, p.palette)
-    } else {
-        None
-    };
+    let shadow = is_shadow(p.attr);
+    let tex = tex_of(p, disp3dcnt);
     let pass = pass_of(p.attr, color_mode, tex);
     let blend = disp3dcnt & disp3dcnt::BLEND != 0;
     let marked = disp3dcnt & (disp3dcnt::EDGE_MARKING | disp3dcnt::ANTIALIAS) != 0;
@@ -411,6 +410,42 @@ fn poly_draw(
         y_max,
     };
     Some(Placed { draw, screen })
+}
+
+/// Whether the polygon of `source` is a line segment: a triangle with a repeated vertex.
+pub(crate) fn is_segment(source: &[Vertex]) -> bool {
+    source.len() == 3
+        && source.iter().enumerate().any(|(i, a)| {
+            source[i + 1..]
+                .iter()
+                .any(|b| (a.x, a.y, a.z, a.w) == (b.x, b.y, b.z, b.w))
+        })
+}
+
+/// Whether POLYGON_ATTR `attr` makes a wire frame (alpha 0) or `segment` says a line segment.
+pub(crate) fn is_wire(attr: u32, segment: bool) -> bool {
+    (attr >> ATTR_ALPHA_SHIFT) & 0x1F == 0 || segment
+}
+
+/// Whether a polygon of POLYGON_ATTR `attr` is a shadow polygon.
+pub(crate) fn is_shadow(attr: u32) -> bool {
+    mode_of(attr) == MODE_SHADOW
+}
+
+/// The texture a polygon draws with under DISP3DCNT `disp3dcnt`: none for a shadow polygon or with
+/// texture mapping off.
+fn tex_of(p: &Polygon, disp3dcnt: u16) -> Option<Tex> {
+    if !is_shadow(p.attr) && disp3dcnt & disp3dcnt::TEXTURE != 0 {
+        Tex::parse(p.texture, p.palette)
+    } else {
+        None
+    }
+}
+
+/// Whether the polygon `p` draws with the translucent ones, as `poly_draw` decides it.
+pub(crate) fn is_translucent(p: &Polygon, disp3dcnt: u16) -> bool {
+    let color_mode = color_mode_of(p.attr, disp3dcnt);
+    pass_of(p.attr, color_mode, tex_of(p, disp3dcnt)).translucent()
 }
 
 /// The polygon mode, POLYGON_ATTR bits 4-5.

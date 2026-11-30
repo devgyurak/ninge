@@ -787,6 +787,7 @@ mod lighting;
 mod log;
 mod matrices;
 mod matrix;
+mod outline;
 mod polygons;
 mod probes;
 mod queue;

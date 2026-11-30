@@ -8,7 +8,7 @@ CLEAR_DEPTH, the rear bitmaps), "DS Display Capture" (the 15-bit capture data).
 Used by: `crates/core/src/gpu3d/`, `crates/core/src/gpu2d/`, `crates/core/src/machine/render.rs`
 Phase: 7 (#49-#52). This note settles the frame structure the code seams (#322) are built on and
 the pixel rules of #49 (coverage, colour, depth, translucency, shadows); textures are in
-`textures.md` (#50); toon, edge, fog and anti-aliasing are written with #51.
+`textures.md` (#50); toon, edge, fog and anti-aliasing are in `render-effects.md` (#51).
 
 ## When the hardware draws
 
@@ -76,9 +76,9 @@ polygons, not part of drawing one. A pixel flagged as an edge gets the edge colo
 one of its four neighbours (up, down, left, right) has a different polygon ID and the edge's depth
 is less than that neighbour's depth. So a line's edge pixels depend on the lines above and below
 it. Anti-aliasing makes the edges of opaque polygons translucent; GBATEK does not say it reads
-neighbours, and the model treats it as needing the same second pass until #49 shows otherwise (see
-"Unverified"). GBATEK describes fog as a lookup by the pixel's own depth, so the model takes it to need no
-neighbour.
+neighbours, and the model has it read none, deciding each edge pixel's coverage as it draws it
+(`render-effects.md`). GBATEK describes fog as a lookup by the pixel's own depth, so the model
+takes it to need no neighbour.
 
 Consequence for the model: a rasterizer that "writes only its own line" is not enough when edge
 marking is on. The model draws all polygons of the frame into depth, ID and edge-flag buffers,
@@ -171,8 +171,8 @@ fashion, using 1/W as the weight (the model's choice; the exact precision and ro
 stated), in integer fixed point with the rounding stated in the code, and takes a texture-less
 pixel's colour from that. All of it is `TODO(hw-unverified)`, to be compared as above. With no
 texture and no lighting the vertex colour is the pixel colour. A toon or highlight (mode 2) polygon
-draws the interpolated vertex colour in this model until toon shading exists (#51); the texture
-blend of modulation and decal polygons is in `textures.md`.
+takes its colour from the toon table (`render-effects.md`); the texture blend of modulation and
+decal polygons is in `textures.md`.
 
 ## Depth
 
@@ -252,7 +252,7 @@ same volume, with automatic sorting off so the order holds.
   "The next volume" is read off the drawing order (after the translucent sort, so a volume needs
   manual sorting to keep its passes together), and any shadow render polygon that draws counts as a
   render pass, whether or not it covers a pixel. The pixel's fog flag becomes the old flag ANDed
-  with the polygon's. (Fog is #51; the model does not set the flag yet.) A shadow polygon is not
+  with the polygon's. (The fog flag is in `render-effects.md`.) A shadow polygon is not
   subject to the same-ID rule of ordinary translucent polygons: its own rule, that its ID differs
   from the pixel's, decides.
 
@@ -272,8 +272,8 @@ it does not. Whether the mask pass writes depth is not stated either; the model 
 
 ## Unverified
 
-- Whether anti-aliasing reads neighbouring pixels, as edge marking does. — `gpu3d/` — verify by
-  a test ROM.
+- Whether anti-aliasing reads neighbouring pixels, as edge marking does (the model: no;
+  `render-effects.md`, "Unverified"). — `gpu3d/` — verify by a test ROM.
 - Whether the hardware's 48-line cache and underflow need modelling for any program-visible
   behaviour other than RDLINES_COUNT and DISP3DCNT bit 12. — `gpu3d/` — verify by a test ROM that
   loads the renderer.

@@ -61,6 +61,7 @@ File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,
 - [The geometry engine: command FIFO, matrices, vertices, clipping, lighting, tests](geometry-engine.md)
 - [The 3D rasterizer: when it draws, its line buffer, what it reads](rasterizer.md)
 - [Textures: formats, sampling, blending and the rear bitmap](textures.md)
+- [3D render effects: toon and highlight, edge marking, fog, anti-aliasing](render-effects.md)
 
 **Boot and BIOS**
 

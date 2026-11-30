@@ -1,0 +1,226 @@
+# The 3D render effects: toon and highlight, edge marking, fog and anti-aliasing
+
+Sources: GBATEK "DS 3D Toon, Edge, Fog, Alpha-Blending, Anti-Aliasing" (TOON_TABLE, EDGE_COLOR,
+FOG_COLOR, FOG_OFFSET, FOG_TABLE, Alpha-Blending, Anti-Aliasing, Polygon Size), "DS 3D Display
+Control" (DISP3DCNT), "DS 3D Texture Blending" (Toon Shading, Highlight Shading), "DS 3D Polygon
+Attributes" (mode 2, bit 15), "DS 3D Rear-Plane" (the fog flag of CLEAR_COLOR and of the rear
+bitmap).
+Used by: `crates/core/src/gpu3d/raster/`
+Phase: 7 (#51). Toon and highlight come first (a pixel's own colour), then the frame's two
+passes, then edge marking, fog and anti-aliasing. The pixel rules they build on are in
+`rasterizer.md` and `textures.md`.
+
+## Registers
+
+| Address | Name | Width | Access | What it holds |
+| --- | --- | --- | --- | --- |
+| `0400_0060h` | DISP3DCNT | 16 | R/W | the switches below |
+| `0400_0330h` | EDGE_COLOR 0-7 | 8 x 2 | W | RGB555, bits 0-14 |
+| `0400_0358h` | FOG_COLOR | 4 | W | bits 0-14 RGB555, bits 16-20 fog alpha |
+| `0400_035Ch` | FOG_OFFSET | 2 | W | bits 0-14, unsigned |
+| `0400_0360h` | FOG_TABLE 0-31 | 32 x 1 | W | bits 0-6 density |
+| `0400_0380h` | TOON_TABLE 0-31 | 32 x 2 | W | RGB555, bits 0-14 |
+
+The registers are stored by the geometry model (`geometry-engine.md`, "The rendering registers");
+this note is what the rasterizer does with them.
+
+### DISP3DCNT bits used here
+
+| Bits | Meaning |
+| --- | --- |
+| 1 | shading of polygon mode 2: 0 toon, 1 highlight |
+| 4 | anti-aliasing |
+| 5 | edge marking |
+| 6 | fog mode: 0 colour and alpha, 1 alpha only |
+| 7 | fog master enable |
+| 8-11 | fog depth shift (*FOG_STEP = 400h >> shift*) |
+
+Bits 0, 2, 3 and 14 (texture, alpha test, blending, rear bitmap) are in `rasterizer.md` and
+`textures.md`.
+
+## Toon and highlight shading (polygon mode 2)
+
+A polygon of mode 2 does not use its interpolated red, green and blue as a colour. Its red channel
+*Rv* is an index into TOON_TABLE and the table's colour *(Rs, Gs, Bs)* takes its place; the green
+and blue of the vertex colour are unused, and the alpha *Av* stays. DISP3DCNT bit 1 chooses, for
+the whole frame, whether the polygons of mode 2 are toon shaded or highlight shaded. GBATEK writes
+the formulas for 6-bit channels (5-bit values widened with *X x 2 + 1* for *X > 0*):
+
+- **Toon with a texture:** *R = ((Rt + 1) x (Rs + 1) - 1) / 64*, likewise G and B, and
+  *A = ((At + 1) x (Av + 1) - 1) / 64*: modulation with *Rs, Gs, Bs* where the vertex colour would
+  be.
+- **Highlight with a texture:** the same, plus *Rs* (and *Gs*, *Bs*) added, with the result held
+  at 63.
+- **Without a texture** GBATEK gives no formula for either mode. It says shading can be used on a
+  uniform texture "more or less the same as" on a uniform vertex colour, which makes the table
+  colour the pixel's colour in both modes.
+
+The table has 32 entries and *Rv* has 6 bits. The 6-bit value is a 5-bit one widened, so *Rv >> 1*
+gives the original 5-bit red back (*(2X + 1) >> 1 = X*) and is the index the model uses.
+
+## Edge marking (DISP3DCNT bit 5)
+
+While a polygon is drawn, the pixels on its edges (the wire-frame region) are flagged as possible
+edges; the polygon itself draws as usual. Only opaque polygons flag, wire frames included.
+When the opaque polygons are drawn, a flagged pixel is repainted with the edge colour
+*EDGE_COLOR[ID >> 3]* (the pixel's polygon ID, 0 to 63, picks one of the 8 colours) if at least
+one of its four neighbours (up, down, left, right) has a **different polygon ID** and the flagged
+pixel's depth is **less** than that neighbour's. A neighbour at the same ID, or with a depth
+equal to or less than the pixel's, does not make an edge, so connected polygons of one ID draw no
+edge between them. At the screen border the neighbour that is not there is the rear plane's: its
+polygon ID (CLEAR_COLOR bits 24-29).
+
+Edge marking also keeps polygons at full size, with their lower and right edges, even if every ID
+is equal and no edge is marked (`rasterizer.md`, "Which pixels a polygon covers"). That part is
+already in the rasterizer.
+
+GBATEK adds that the marking is reportedly done only after the translucent polygons too, with
+these consequences: the edge colour is probably drawn as it is, over a translucent pixel's colour,
+not blended; and a translucent polygon that writes depth upsets the depth comparison.
+
+### The model
+
+A pixel carries an **edge flag** in the frame's working state. An opaque pixel that passes its
+depth test sets the flag when it lies on its polygon's edge, and clears it otherwise; a
+translucent pixel leaves the flag as it is. A pixel is on the edge when it is the first or last
+pixel of the polygon's span on its line, or the line is the first or last line of the polygon;
+every pixel of a wire frame is. The marking runs over the whole frame after all polygons, the translucent ones
+included, from the frame's ID and depth, so it reads the line above and the line below (the
+frame's second pass, `rasterizer.md`, "Edge marking and fog read neighbours"). A marked pixel
+takes the edge colour's colour and keeps its alpha.
+
+## Fog (DISP3DCNT bit 7)
+
+Fog blends a pixel towards FOG_COLOR the farther away it is. It needs the master enable (bit 7),
+and then applies per pixel by the **fog flag** the framebuffer holds for it:
+
+- Drawing an opaque pixel replaces the pixel's flag with POLYGON_ATTR bit 15.
+- Drawing a translucent pixel ANDs the old flag with POLYGON_ATTR bit 15.
+- A pixel nothing draws on keeps the rear plane's flag: CLEAR_COLOR bit 15, or bit 15 of the pixel's
+  depth entry in the rear bitmap (`textures.md`, "The rear bitmap").
+- A shadow polygon's render pass ANDs like a translucent pixel (`rasterizer.md`, "Shadow
+  polygons").
+
+**Density.** FOG_TABLE holds 32 densities, 0 (none) to 127 (full). They sit at 32 depth boundaries
+*FogDepthBoundary[n] = FOG_OFFSET + FOG_STEP x (n + 1)*, with *FOG_STEP = 400h >> shift* (shift
+from DISP3DCNT bits 8-11; a shift of 11 to 15 makes the step 0, so only the first and last
+density are ever used). A pixel nearer than boundary 0 has density 0 of the table, farther than
+the last has density 31, and between two boundaries the density is interpolated linearly. (GBATEK's sentence
+says "more distant than FogDepthBoundary[0]" for the last density, which contradicts the sentence
+before it; the model reads it as the last boundary, and the interpolation between boundaries is
+the model's reading of "linear interpolated".) The
+depth is the value of the depth buffer, a Z or a W depending on SWAP_BUFFERS bit 1; for a
+translucent pixel it is whatever the depth buffer holds, so a translucent polygon that writes no
+depth (POLYGON_ATTR bit 11 clear) is fogged by the depth behind it.
+
+**Blend.** For *Density* 0 to 127, per channel *C* and for the alpha:
+*C = (Fog[C] x Density + Pixel[C] x (128 - Density)) / 128*. A density of 127 counts as 128.
+With DISP3DCNT bit 6 set only the alpha changes and the colour stays. FOG_COLOR's alpha (bits
+16-20) is used in either mode. GBATEK notes a glitch: up to the first boundary the fog alpha is
+treated as 31, which is never visible when density 0 is 0.
+
+### The model
+
+The fog flag is part of the working state (a bit per pixel), set by the rear plane and updated at
+drawing as above. The fog runs per pixel in the frame's second pass, after the edge marking, from
+the pixel's own depth and flag. It computes on the 6-bit channels and 5-bit alpha the buffer holds
+(a model choice: GBATEK does not give the precision of the blend).
+
+## Anti-aliasing (DISP3DCNT bit 4)
+
+With bit 4 set, the edges of opaque polygons are anti-aliased: pixels at an edge may become
+translucent. GBATEK is short about it. What it states:
+
+- It does not apply to translucent polygons, nor to the interior of a polygon (the squares of a
+  chessboard texture are not smoothed).
+- It does apply, by accident, to opaque 1-dot polygons, line segments and wire frames, which
+  produces dirty lines with missing pixels and makes 1-dot polygons invisible; the workaround is
+  to use translucent dots, lines and wires (alpha 30, say).
+- It is "correctly" not applied to the edges of edge-marked polygons (those whose ID differs from
+  the framebuffer's), so even opaque line segments and wire frames work if they are edge marked
+  and anti-aliasing is on.
+- It also, by accident, makes the edge pixels of edge-marked polygons translucent ("alpha = 16 or
+  so?"), lowering the edge colour's contrast; two such translucent edges that overlap blend twice,
+  even with the same ID and with depth update set.
+- Edge marking "doesn't work very well" with it.
+- Anti-aliasing keeps polygons at full size, as edge marking does.
+
+GBATEK gives no coverage formula, no precision, and does not say whether the hardware looks at
+neighbours.
+
+### The model
+
+All of the following is a choice of the model (see "Unverified"):
+
+- Anti-aliasing is applied where the pixel is drawn, not in the second pass, and reads no
+  neighbours.
+- Only the first and last pixel of an opaque, non-wire polygon's span on a line can be partial. Their
+  coverage is the part of the pixel's width the span covers at the line's sample height (a 1/256 pixel
+  count), and the alpha is that coverage in 1/32 steps (at most 30; a pixel with a coverage of 1/32 or
+  less is not anti-aliased, since alpha 0 would hide it).
+  A fully covered pixel stays opaque. Level (horizontal) edges are not smoothed.
+- A partial pixel is written as a translucent pixel of that alpha: it blends with the colour
+  buffer (when blending is on and the buffer's alpha is not 0) and the buffer keeps the larger
+  alpha. It writes its depth and ID like an opaque pixel, so what draws behind it later still
+  tests against it. As an opaque polygon draws first, what it blends with is what was there.
+- The 1-dot polygons, line segments and wire frames are unaffected, so the accident GBATEK
+  describes does not occur. (The model does not reproduce that glitch.)
+- The edge marking colours a pixel and keeps its alpha, so a partial edge pixel marked as an edge
+  stays translucent, in line with the "accident" GBATEK describes.
+
+## The order of the effects
+
+GBATEK gives no order. The model's: the polygons draw into the frame's buffers (colour, alpha,
+depth, ID, edge flag, fog flag; the anti-aliasing is part of this), the edge marking runs, then the fog,
+and the result is the 3D layer's colour and alpha. The order is observable: fog after edge marking
+fogs the edge colour too.
+
+## Edge cases
+
+- Edge marking, fog and anti-aliasing are DISP3DCNT bits that may change between frames; each frame
+  uses the value when it is drawn (`rasterizer.md`, "The model").
+- With fog on and every density 0, or the fog flag clear everywhere, nothing changes.
+- A pixel nothing draws on (including one with alpha 0) has the rear plane's ID, depth and fog
+  flag (the model; see "Unverified"). Fog may still change its alpha (FOG_COLOR's alpha), which
+  changes how much of the 2D layers behind it shows through the 2D blend.
+- A neighbour at the screen border has the rear plane's ID and depth (the model; GBATEK says only
+  "in respect to the rear-plane's polygon_id").
+
+## Unverified
+
+- Whether the toon table is indexed by *Rv >> 1* (the 5-bit red) or in another way, and whether the
+  table's colours are widened to 6 bits as a vertex colour is. — `gpu3d/raster/span.rs` — verify by
+  a test ROM with a table of distinct entries and a vertex red of every value.
+- What an untextured polygon of mode 2 draws in highlight mode (the model: the table colour, with
+  no addition), and the alpha of an untextured pixel (the model: *Av*). — `gpu3d/raster/span.rs` —
+  verify by a test ROM.
+- Whether the edge, fog and toon colours of the registers are widened to 6 bits as a vertex colour
+  is (the model: yes, so the 15-bit output shows the register's value). — `gpu3d/raster/` —
+  verify by a test ROM.
+- Which pixels are flagged as edges (the model: the ends of every span and the polygon's first
+  and last line), and that an opaque pixel clears the flag where it is not on an edge while a
+  translucent pixel keeps it. — `gpu3d/raster/span.rs` — verify by a test ROM.
+- Whether the edge pixel's neighbours at the screen border have the rear plane's depth as well as
+  its ID, whether the marking compares against the rear bitmap's depth in that case, and whether
+  the marking reads the translucent pixels' IDs and depths (the model: yes to all). —
+  `gpu3d/raster/resolve.rs` — verify by a test ROM.
+- Whether edge marking keeps a translucent pixel's alpha (the model: yes) and overwrites its
+  colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.
+- Whether the fog compares the whole 24-bit depth with the boundaries, or a scaled part of it
+  (the model: the 24-bit value as it is, so FOG_OFFSET and the step, at most 7FFFh and 400h per
+  step, reach into the near part of the depth range only), and the interpolation's rounding,
+  and whether the density 127 to 128 rule and the fog-alpha glitch apply at the first
+  boundary exactly. — `gpu3d/raster/resolve.rs` — verify by a test ROM with a ramp of depths.
+- The order of edge marking and fog (the model: edge marking first). — `gpu3d/raster/resolve.rs`
+  — verify by a test ROM with a marked edge in fog.
+- Whether a fogged pixel of the rear plane changes its colour when the rear plane's alpha is 0,
+  whether such a pixel takes part in fog and edge marking with the rear plane's ID, depth and flag,
+  and the fog blend's precision (the model: 6-bit channels, 5-bit alpha). —
+  `gpu3d/raster/resolve.rs` — verify by a test ROM.
+- Everything of the anti-aliasing in "The model": the coverage's definition, its 1/32
+  quantization, that only the ends of a span are partial, that horizontal edges stay sharp, that
+  it reads no neighbours, how it blends, and what it does to wire frames and 1-dot polygons. —
+  `gpu3d/raster/span.rs` — verify by a test ROM drawing slanted opaque edges over a known
+  background, read back through capture.
+- How anti-aliasing and edge marking combine (the model: the marked pixel keeps its partial alpha
+  and takes the edge colour, no double blending). — `gpu3d/raster/` — verify by a test ROM.

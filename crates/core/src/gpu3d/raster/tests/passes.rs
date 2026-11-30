@@ -121,15 +121,34 @@ fn given_a_drawn_frame_when_the_work_buffer_is_read_then_each_line_holds_its_own
     assert_eq!(work[5][20].id, 0);
 }
 
+/// The indices of the lines on which `a` and `b` differ.
+fn differing_lines(a: &[Line3d], b: &[Line3d]) -> Vec<usize> {
+    a.iter()
+        .zip(b)
+        .enumerate()
+        .filter(|(_, (x, y))| x != y)
+        .map(|(y, _)| y)
+        .collect()
+}
+
 #[test]
 fn given_edge_marking_fog_and_anti_aliasing_on_when_the_lines_are_visited_in_reverse_then_the_frame_is_the_same()
  {
     // DISP3DCNT: blending (3), anti-aliasing (4), edge marking (5), fog (7).
     let disp3dcnt = 0b1011_1000;
     let fog_bit = 1 << 15;
+    // The left edges lie between pixels (half a pixel in 1/32 steps), so anti-aliasing has partial
+    // pixels to draw.
+    let half = |mut quad: Vec<Vertex>| {
+        quad.iter_mut().for_each(|v| v.x += 48);
+        quad
+    };
     let ram = scene(&[
-        (opaque(1) | fog_bit, quad(10, 10, 90, 80, 0, RED)),
-        (opaque(9) | fog_bit, quad(50, 40, 130, 120, -500, GREEN)),
+        (opaque(1) | fog_bit, half(quad(10, 10, 90, 80, 0, RED))),
+        (
+            opaque(9) | fog_bit,
+            half(quad(50, 40, 130, 120, -500, GREEN)),
+        ),
         (
             (15 << 16) | FRONT_BACK | (3 << 24) | fog_bit,
             quad(30, 60, 160, 150, -900, 0x7C00),
@@ -148,5 +167,7 @@ fn given_edge_marking_fog_and_anti_aliasing_on_when_the_lines_are_visited_in_rev
         &regs,
         disp3dcnt,
     );
-    assert!(render(&frame, &ReverseExecutor) == render(&frame, &SequentialExecutor));
+    let reversed = render(&frame, &ReverseExecutor);
+    let sequential = render(&frame, &SequentialExecutor);
+    assert_eq!(differing_lines(&reversed, &sequential), Vec::<usize>::new());
 }

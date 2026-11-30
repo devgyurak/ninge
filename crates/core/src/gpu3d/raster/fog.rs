@@ -31,15 +31,18 @@ pub(super) struct Fog {
 impl Fog {
     /// The density (0 to 128) at `depth`, and whether the depth is before the first boundary, where
     /// the fog alpha glitches (`render-effects.md`, "Fog").
-    // `depth` is the 15-bit depth: FOG_OFFSET and the 32 steps of at most 400h each cover 15 bits, so
+    // `depth` is the 15-bit depth: FOG_OFFSET and the 32 steps of at most 400h each cover 15 bits,
+    // so
     // the 24-bit depth drops its low 9 bits, as CLEAR_DEPTH's 15 bits grow by 200h (`apply`).
-    // TODO(hw-unverified): the density between two boundaries is interpolated linearly with a division that truncates toward zero
+    // TODO(hw-unverified): the density between two boundaries is interpolated linearly with a
+    // division that truncates toward zero
     // (also for a falling table), and the last density is for everything past the last boundary
     // (`render-effects.md`, "Unverified").
     fn density(&self, depth: u32) -> (i32, bool) {
         let first = self.offset + self.step;
         let table = |n: usize| i32::from(self.table[n.min(31)]);
-        // TODO(hw-unverified): the fog-alpha glitch and the density 127 rule apply exactly at the first
+        // TODO(hw-unverified): the fog-alpha glitch and the density 127 rule apply exactly at the
+        // first
         // boundary as they do before it (`render-effects.md`, "Unverified").
         let (density, before) = if depth < first {
             (table(0), true)
@@ -66,7 +69,8 @@ impl Fog {
     // TODO(hw-unverified): the blend runs on the 6-bit channels and the 5-bit alpha of the buffer
     // (`render-effects.md`, "Unverified").
     pub(super) fn apply(&self, pixel: &mut WorkPixel) {
-        // TODO(hw-unverified): the 24-bit depth is scaled to 15 bits by dropping 9 (`render-effects.md`,
+        // TODO(hw-unverified): the 24-bit depth is scaled to 15 bits by dropping 9
+        // (`render-effects.md`,
         // "Unverified").
         let (density, before) = self.density(pixel.depth >> DEPTH_DROP);
         let mix = |fog: i32, old: i32| ((fog * density + old * (FULL - density)) / FULL) as u8;

@@ -35,8 +35,8 @@ const ATTR_BACK: u32 = 1 << 6;
 const ATTR_FRONT: u32 = 1 << 7;
 const ATTR_ALPHA_SHIFT: u32 = 16;
 const ATTR_ID_SHIFT: u32 = 24;
-const MODE_MODULATION: u32 = 0;
 const MODE_DECAL: u32 = 1;
+const MODE_TOON: u32 = 2;
 const MODE_SHADOW: u32 = 3;
 /// POLYGON_ATTR bit 14: the depth test passes on equal depth, not less.
 const ATTR_DEPTH_EQUAL: u32 = 1 << 14;
@@ -50,6 +50,9 @@ const SWAP_W_BUFFER: u8 = 1 << 1;
 const SWAP_MANUAL_SORT: u8 = 1;
 /// POLYGON_ATTR bit 11: a translucent pixel writes its depth.
 const ATTR_UPDATE_DEPTH: u32 = 1 << 11;
+/// DISP3DCNT bit 1: polygons of mode 2 are highlight shaded, not toon shaded
+/// (`docs/hw/render-effects.md`, "Toon and highlight shading").
+const DISP3DCNT_HIGHLIGHT: u16 = 1 << 1;
 // DISP3DCNT bits 2 and 3.
 const DISP3DCNT_ALPHA_TEST: u16 = 1 << 2;
 const DISP3DCNT_BLEND: u16 = 1 << 3;
@@ -62,6 +65,21 @@ const DISP3DCNT_REAR_BITMAP: u16 = 1 << 14;
 // DISP3DCNT bits that change which edges draw.
 const DISP3DCNT_ANTIALIAS: u16 = 1 << 4;
 const DISP3DCNT_EDGE_MARKING: u16 = 1 << 5;
+
+/// TOON_TABLE as 6-bit channels, widened as a vertex colour is (`docs/hw/render-effects.md`,
+/// "Unverified").
+pub(super) type Toon = [[u8; 3]; 32];
+
+/// How a polygon of mode 2 takes its colour from the toon table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shade {
+    /// Not a polygon of mode 2: the vertex colour is the colour.
+    None,
+    /// The table colour replaces the vertex colour.
+    Toon,
+    /// As toon, and the table colour is added to a textured pixel.
+    Highlight,
+}
 
 /// One vertex on the screen: a position in 1/256 pixel (y down, line 0 first) and its attributes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -81,6 +99,8 @@ pub(super) struct PolyDraw {
     pub(super) tex: Option<Tex>,
     /// Polygon mode 1: the texture blends by its alpha instead of multiplying the vertex colour.
     pub(super) decal: bool,
+    /// Polygon mode 2: the colour comes from the toon table, indexed by the vertex red.
+    pub(super) shade: Shade,
     /// The polygon ID, 6 bits.
     pub(super) id: u8,
     /// The alpha of the polygon's pixels, 5 bits: 31 for an opaque polygon, a wire frame and a line
@@ -212,6 +232,11 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
         vertices: Vec::with_capacity(ram.vertices.len()),
         polygons: Vec::with_capacity(ram.polygons.len()),
         clear: clear_from(regs, disp3dcnt),
+        // TODO(hw-unverified): the table's colours widen to 6 bits as a vertex colour does
+        // (`render-effects.md`, "Unverified").
+        toon: regs
+            .toon_table
+            .map(|c| [0, 5, 10].map(|shift| texture::expand6((c >> shift) & 0x1F))),
     };
     let marked = disp3dcnt & (DISP3DCNT_EDGE_MARKING | DISP3DCNT_ANTIALIAS) != 0;
     ram.polygons.iter().for_each(|p| {
@@ -284,10 +309,14 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
         // like any polygon, and a shadow polygon is translucent whatever its alpha: it draws after
         // the opaque ones (`rasterizer.md`, "Which pixels a polygon covers", "Shadow polygons").
         let by_alpha = alpha != 0 && (alpha != OPAQUE || shadow);
-        // TODO(phase7, #51): toon and highlight (mode 2) draw no texture yet. TODO(hw-unverified): a
-        // shadow polygon draws no texture (`textures.md`, "Unverified").
+        // TODO(hw-unverified): a shadow polygon draws no texture (`textures.md`, "Unverified").
         let decal = mode == MODE_DECAL;
-        let tex = if (mode == MODE_MODULATION || decal) && disp3dcnt & DISP3DCNT_TEXTURE != 0 {
+        let shade = match (mode == MODE_TOON, disp3dcnt & DISP3DCNT_HIGHLIGHT != 0) {
+            (false, _) => Shade::None,
+            (true, false) => Shade::Toon,
+            (true, true) => Shade::Highlight,
+        };
+        let tex = if !shadow && disp3dcnt & DISP3DCNT_TEXTURE != 0 {
             Tex::parse(p.texture, p.palette)
         } else {
             None
@@ -303,6 +332,7 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
             count: screen.len(),
             tex,
             decal,
+            shade,
             id: ((p.attr >> ATTR_ID_SHIFT) & 0x3F) as u8,
             // TODO(hw-unverified): a wire frame (alpha 31 here) goes through the alpha test like
             // any pixel (`rasterizer.md`, "Unverified").

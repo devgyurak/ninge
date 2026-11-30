@@ -12,7 +12,8 @@
 
 use super::LineState;
 use super::setup::{
-    ATTRS, Attrs, DEPTH, FRAC, IW, IW_ONE, MAX_DEPTH, ONE, OPAQUE, PolyDraw, S, ScreenVertex, T,
+    ATTRS, Attrs, DEPTH, FRAC, IW, IW_ONE, MAX_DEPTH, ONE, OPAQUE, PolyDraw, S, ScreenVertex,
+    Shade, T, Toon,
 };
 use super::texture;
 use crate::SCREEN_WIDTH;
@@ -113,6 +114,7 @@ fn plot(
     attrs: &Attrs,
     poly: &PolyDraw,
     textures: &Textures<'_>,
+    toon: &Toon,
     state: &mut LineState,
     out: &mut Line3d,
 ) {
@@ -149,16 +151,37 @@ fn plot(
     // what the alpha test, the blend and the buffers see (`textures.md`, "Texture alpha,
     // translucency and the buffers"). TODO(hw-unverified): S and T are perspective correct, floor
     // to the texel (`textures.md`, "Unverified").
+    // A polygon of mode 2 shades with the toon table entry its vertex red indexes instead: the 6-bit
+    // red is a widened 5-bit one, so `>> 1` gives the entry (`render-effects.md`, "Toon and
+    // highlight shading"). TODO(hw-unverified): the index and the table's widening are the model's
+    // (`render-effects.md`, "Unverified").
+    let shade = if poly.shade == Shade::None {
+        vertex
+    } else {
+        toon[usize::from(vertex[0] >> 1)]
+    };
     let (own, alpha) = match &poly.tex {
         Some(tex) => {
             let texel = tex.texel(textures, round_div(attrs[S], iw), round_div(attrs[T], iw));
             if poly.decal {
                 texture::decal(texel, vertex, poly.alpha)
             } else {
-                texture::modulate(texel, vertex, poly.alpha)
+                let (color, alpha) = texture::modulate(texel, shade, poly.alpha);
+                // Highlight adds the table colour to the modulated one, held at 63.
+                let add = if poly.shade == Shade::Highlight {
+                    shade
+                } else {
+                    [0; 3]
+                };
+                (
+                    [0, 1, 2].map(|k| color[k].saturating_add(add[k]).min(63)),
+                    alpha,
+                )
             }
         }
-        None => (vertex, poly.alpha),
+        // TODO(hw-unverified): without a texture, toon and highlight both give the table colour
+        // (`render-effects.md`, "Unverified").
+        None => (shade, poly.alpha),
     };
     // TODO(hw-unverified): the alpha test, the same-ID rule and the depth write see the texel's
     // alpha, not only the polygon's (`textures.md`, "Unverified").
@@ -234,6 +257,7 @@ pub(super) fn draw_polygon(
     vertices: &[ScreenVertex],
     y: usize,
     textures: &Textures<'_>,
+    toon: &Toon,
     state: &mut LineState,
     out: &mut Line3d,
 ) {
@@ -253,14 +277,14 @@ pub(super) fn draw_polygon(
     // colour (`rasterizer.md`), whatever its type.
     if let Some((dot_x, dot_y)) = poly.dot {
         if dot_y == y as i64 {
-            plot(dot_x, &vs[0].attrs, poly, textures, state, out);
+            plot(dot_x, &vs[0].attrs, poly, textures, toon, state, out);
         }
         return;
     }
     if poly.wire {
-        wire(poly, vs, row, textures, state, out);
+        wire(poly, vs, row, textures, toon, state, out);
     } else {
-        fill(poly, vs, row, textures, state, out);
+        fill(poly, vs, row, textures, toon, state, out);
     }
 }
 
@@ -270,6 +294,7 @@ fn fill(
     vs: &[ScreenVertex],
     row: i64,
     textures: &Textures<'_>,
+    toon: &Toon,
     state: &mut LineState,
     out: &mut Line3d,
 ) {
@@ -297,7 +322,7 @@ fn fill(
             (((x << FRAC) - left.x) << 16) / span
         };
         let attrs = lerp(&left.attrs, &right.attrs, t.clamp(0, WEIGHT_ONE));
-        plot(x, &attrs, poly, textures, state, out);
+        plot(x, &attrs, poly, textures, toon, state, out);
     });
 }
 
@@ -309,6 +334,7 @@ fn wire(
     vs: &[ScreenVertex],
     row: i64,
     textures: &Textures<'_>,
+    toon: &Toon,
     state: &mut LineState,
     out: &mut Line3d,
 ) {
@@ -347,7 +373,15 @@ fn wire(
                 let along = ((((x << FRAC) - xa) << 16) / (xb - xa)).clamp(0, WEIGHT_ONE);
                 ta + (((tb - ta) * along) >> 16)
             };
-            plot(x, &lerp(&a.attrs, &b.attrs, t), poly, textures, state, out);
+            plot(
+                x,
+                &lerp(&a.attrs, &b.attrs, t),
+                poly,
+                textures,
+                toon,
+                state,
+                out,
+            );
         });
     });
 }

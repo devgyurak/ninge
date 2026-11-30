@@ -189,8 +189,8 @@ fogs the edge colour too.
 ## Unverified
 
 - Whether the toon table is indexed by *Rv >> 1* (the 5-bit red) or in another way, and whether the
-  table's colours are widened to 6 bits as a vertex colour is. — `gpu3d/raster/span.rs` — verify by
-  a test ROM with a table of distinct entries and a vertex red of every value.
+  table's colours are widened to 6 bits as a vertex colour is. — `gpu3d/raster/span.rs` and
+  `setup.rs` — verify by a test ROM with a table of distinct entries and a vertex red of every value.
 - What an untextured polygon of mode 2 draws in highlight mode (the model: the table colour, with
   no addition), and the alpha of an untextured pixel (the model: *Av*). — `gpu3d/raster/span.rs` —
   verify by a test ROM.

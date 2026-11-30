@@ -18,7 +18,7 @@
 //! when it is one that scrolls (the disassembly and the 3D command list).
 
 use ninge_core::Machine;
-use ninge_core::debug::{Disassembled, Inspect, LoggedCommand, Outline};
+use ninge_core::debug::{Disassembled, Inspect, LoggedCommand, MAX_POLYGON_VERTICES, Outline};
 
 /// How many instructions the disassembly view holds.
 pub const DISASM_LINES: usize = 24;
@@ -239,8 +239,8 @@ pub struct GxCommandsView {
     pub dropped: u32,
 }
 
-/// The most corners a polygon has (a clipped one gains up to 7 on a triangle's 3).
-pub const WIRE_CORNERS: usize = 10;
+/// The most corners a polygon has, as the core says (a clipped triangle gains up to 7).
+pub const WIRE_CORNERS: usize = MAX_POLYGON_VERTICES;
 
 /// One polygon's outline for the wireframe: its corners and what the core decided about it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

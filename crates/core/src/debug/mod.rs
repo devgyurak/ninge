@@ -29,7 +29,7 @@ pub use crate::gpu2d::{
     MasterBrightness, Mosaic, OBJ_COUNT, ObjAttrs, Targets, TextBg, WindowRect, Windows,
 };
 pub use crate::gpu3d::{
-    CommandLog, Commands, Gpu3d, LOG_WORDS, LoggedCommand, Outline, Outlines,
+    CommandLog, Commands, Gpu3d, LOG_WORDS, LoggedCommand, MAX_POLYGON_VERTICES, Outline, Outlines,
     SCREEN_POINT_FRACTION_BITS, ScreenPoint, command_name,
 };
 pub use crate::hle::SwiRecord;

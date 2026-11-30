@@ -85,7 +85,7 @@ on when the focus comes back.
 
 The 3D scanlines are drawn on a pool of threads: by default the cores of the machine less four
 (the emulator, the drawing, the input and the sound each use one), and at least one. With
-`--3d-threads N` you choose the count; `1` draws them on the emulation thread alone. The picture
+`--3d-threads N` you choose the count (1 to 64); `1` draws them on the emulation thread alone. The picture
 is the same for every count.
 
 **Known limitation: closing a Ghostty tab or window on macOS.** Ghostty keeps a closed tab's

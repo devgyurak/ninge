@@ -231,16 +231,21 @@ fn given_no_thread_option_when_parsing_then_the_count_is_left_to_the_host() {
 
 /// The values `--3d-threads` refuses, with the error each gets.
 fn refused_thread_counts() -> Vec<(&'static str, String)> {
-    ["0", "-1", "two", "", "1.5"]
+    ["0", "-1", "two", "", "1.5", "65", "100000"]
         .iter()
         .filter_map(|&value| threads_of(value).err().map(|error| (value, error)))
         .collect()
 }
 
 #[test]
-fn given_zero_a_negative_or_a_non_number_when_parsing_then_each_is_a_usage_error() {
+fn given_zero_a_negative_a_non_number_or_too_many_when_parsing_then_each_is_a_usage_error() {
     let refused: Vec<&str> = refused_thread_counts().iter().map(|(v, _)| *v).collect();
-    assert_eq!(refused, vec!["0", "-1", "two", "", "1.5"]);
+    assert_eq!(refused, vec!["0", "-1", "two", "", "1.5", "65", "100000"]);
+}
+
+#[test]
+fn given_the_largest_allowed_count_when_parsing_then_it_is_kept() {
+    assert_eq!(threads_of("64"), Ok(Some(MAX_3D_THREADS)));
 }
 
 #[test]
@@ -248,7 +253,7 @@ fn given_zero_threads_when_parsing_then_the_error_names_the_minimum() {
     assert_eq!(
         threads_of("0"),
         Err(format!(
-            "--3d-threads needs a whole number of at least 1, not 0\n{USAGE}"
+            "--3d-threads needs a whole number from 1 to 64, not 0\n{USAGE}"
         ))
     );
 }

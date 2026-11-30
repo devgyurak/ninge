@@ -104,14 +104,19 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, U
     Ok(options)
 }
 
-/// The thread count of `--3d-threads`: a whole number, at least 1 (1 is the sequential draw).
+/// The most threads `--3d-threads` accepts: a scanline pass has 192 lines, so more threads than
+/// this only cost memory, and a typo like `100000` would otherwise try to start that many.
+pub const MAX_3D_THREADS: usize = 64;
+
+/// The thread count of `--3d-threads`: a whole number from 1 (the sequential draw) to
+/// [`MAX_3D_THREADS`].
 fn threads_3d(text: &str) -> Result<usize, UsageError> {
     text.parse::<usize>()
         .ok()
-        .filter(|&threads| threads >= 1)
+        .filter(|threads| (1..=MAX_3D_THREADS).contains(threads))
         .ok_or_else(|| {
             UsageError(format!(
-                "--3d-threads needs a whole number of at least 1, not {text}"
+                "--3d-threads needs a whole number from 1 to {MAX_3D_THREADS}, not {text}"
             ))
         })
 }

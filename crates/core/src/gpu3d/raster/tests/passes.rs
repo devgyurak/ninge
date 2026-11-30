@@ -105,9 +105,9 @@ fn given_both_passes_through_the_reverse_executor_when_a_frame_is_drawn_then_it_
 }
 
 #[test]
-fn given_a_drawn_frame_when_a_line_is_resolved_then_the_other_lines_of_the_buffer_are_complete() {
-    // The draw pass finishes every line before the resolve pass starts, so a line sees all of them:
-    // line 10 holds the red quad's top row, and so does the buffer when line 5 is resolved.
+fn given_a_drawn_frame_when_the_work_buffer_is_read_then_each_line_holds_its_own_polygons() {
+    // The draw pass finishes every line before the resolve pass starts, so the resolve pass can read
+    // any of them: line 10 holds the first quad's polygon ID and line 5, above it, the rear plane's.
     let frame = frame_of(&busy_scene());
     let work = drawn(&frame, &SequentialExecutor);
     assert_eq!(work[10][20].id, 1);

@@ -118,10 +118,13 @@ pub const PAGE_LINES: i32 = 8;
 /// the others act on the press only.
 fn debugger_action(event: &KeyEvent) -> Option<Action> {
     let letter = |c: char| matches!(event.code, KeyCode::Char(k) if k.eq_ignore_ascii_case(&c));
-    let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+    // A chord with Control, Alt or Super is the terminal's or the system's, as for the cursor keys.
+    let chord = event
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
     let held = matches!(event.kind, KeyEventKind::Press | KeyEventKind::Repeat);
     match event.code {
-        _ if ctrl => None,
+        _ if chord => None,
         KeyCode::PageUp if held => Some(Action::Scroll(-PAGE_LINES)),
         KeyCode::PageDown if held => Some(Action::Scroll(PAGE_LINES)),
         KeyCode::Home if event.kind == KeyEventKind::Press => Some(Action::Recenter),

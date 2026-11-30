@@ -985,6 +985,20 @@ fn given_the_release_of_a_debugger_key_when_mapped_then_it_is_not_an_action() {
 }
 
 #[test]
+fn given_a_debugger_key_with_alt_or_super_when_pressed_then_it_is_a_plain_key() {
+    let with = |code, modifiers| map_event(&key(code, modifiers, KeyEventKind::Press));
+    assert_eq!(
+        [
+            with(KeyCode::Char('f'), KeyModifiers::ALT),
+            with(KeyCode::Char('v'), KeyModifiers::SUPER),
+            with(KeyCode::PageUp, KeyModifiers::ALT)
+        ]
+        .map(|action| matches!(action, Action::Key(_))),
+        [true, true, true]
+    );
+}
+
+#[test]
 fn given_a_debugger_letter_with_control_when_pressed_then_it_is_a_plain_key() {
     assert_eq!(
         (

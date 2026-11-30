@@ -7,6 +7,7 @@ mod alpha;
 mod depth;
 mod fill;
 mod interp;
+mod passes;
 mod rear;
 mod shade;
 mod shadow;
@@ -15,6 +16,8 @@ mod texcomp;
 mod texture;
 
 use super::Frame;
+use super::resolve::resolve_line;
+use super::work::WorkPixel;
 use crate::SCREEN_WIDTH;
 use crate::bus::Textures;
 use crate::gpu2d::{Line3d, Pixel3d};
@@ -130,14 +133,18 @@ pub(super) fn draw_swap(ram: &Ram, swap_bits: u8) -> Vec<Line3d> {
     lines
 }
 
-/// The same lines drawn by a plain loop over `draw_line`, with no executor.
+/// The same lines drawn by plain loops over `draw_line` and `resolve_line`, with no executor.
 pub(super) fn draw_plain(ram: &Ram, disp3dcnt: u16, regs: &RenderRegs) -> Vec<Line3d> {
     let frame = Frame::new(Scene { ram, swap_bits: 0 }, regs, disp3dcnt);
+    let mut work = vec![[WorkPixel::default(); SCREEN_WIDTH]; crate::SCREEN_HEIGHT];
+    work.iter_mut()
+        .enumerate()
+        .for_each(|(y, line)| frame.draw_line(y, &no_textures(), line));
     let mut lines = vec![[Pixel3d::default(); SCREEN_WIDTH]; crate::SCREEN_HEIGHT];
     lines
         .iter_mut()
         .enumerate()
-        .for_each(|(y, line)| frame.draw_line(y, &no_textures(), line));
+        .for_each(|(y, line)| resolve_line(y, &work, line));
     lines
 }
 

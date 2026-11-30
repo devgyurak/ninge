@@ -16,9 +16,9 @@ use super::setup::{
     Shade, T, Toon,
 };
 use super::texture;
+use super::work::{WorkLine, WorkPixel};
 use crate::SCREEN_WIDTH;
 use crate::bus::Textures;
-use crate::gpu2d::{Line3d, Pixel3d};
 
 /// A weight of 1.0 in `lerp`.
 const WEIGHT_ONE: i64 = 1 << 16;
@@ -116,7 +116,7 @@ fn plot(
     textures: &Textures<'_>,
     toon: &Toon,
     state: &mut LineState,
-    out: &mut Line3d,
+    out: &mut WorkLine,
 ) {
     let Ok(x) = usize::try_from(x) else { return };
     if x >= SCREEN_WIDTH {
@@ -135,7 +135,7 @@ fn plot(
     } else {
         attrs[DEPTH].clamp(0, MAX_DEPTH) as u32
     };
-    let kept = state.depth[x];
+    let kept = out[x].depth;
     let passes = if poly.equal {
         depth.abs_diff(kept) <= EQUAL_TOLERANCE
     } else {
@@ -196,7 +196,7 @@ fn plot(
     // A translucent pixel does not draw over a pixel another translucent pixel of its own ID
     // wrote. TODO(hw-unverified): the rule for ordinary translucent polygons is the model's
     // (`rasterizer.md`, "Unverified").
-    if translucent && !poly.shadow && state.translucent[x] && state.id[x] == poly.id {
+    if translucent && !poly.shadow && state.translucent[x] && out[x].id == poly.id {
         return;
     }
     if poly.shadow {
@@ -215,12 +215,11 @@ fn plot(
         if state.stencil[x] {
             return;
         }
-        if state.id[x] == poly.id {
+        if out[x].id == poly.id {
             return;
         }
     }
-    // The alpha already in the output stands for the buffer's alpha; nothing else changes `out`
-    // while the polygons draw.
+    // The alpha already in the work line stands for the buffer's alpha.
     let below = out[x].alpha;
     let blended = translucent && poly.blend && below != 0;
     // Blending: (poly x (A + 1) + buffer x (31 - A)) / 32 per channel, the alpha the larger of the
@@ -232,22 +231,19 @@ fn plot(
         // (`rasterizer.md`, "Unverified").
         let mix =
             |new: u8, old: u8| ((u16::from(new) * (a + 1) + u16::from(old) * (31 - a)) / 32) as u8;
-        [0, 1, 2].map(|k| mix(own[k], state.color6[x][k]))
+        [0, 1, 2].map(|k| mix(own[k], out[x].color6[k]))
     } else {
         own
     };
-    // The 6-bit channels, narrowed to the 15-bit output (`rasterizer.md`, "The output").
-    let narrow = |c: u8| u16::from(c >> 1);
-    out[x] = Pixel3d {
-        color: narrow(color6[0]) | narrow(color6[1]) << 5 | narrow(color6[2]) << 10,
+    // A shadow polygon writes no depth in either pass (`rasterizer.md`, "Shadow polygons"). The
+    // 6-bit colour narrows to the 15-bit output in the resolve pass (`rasterizer.md`, "The output").
+    let write_depth = !poly.shadow && (!translucent || poly.update_depth);
+    out[x] = WorkPixel {
+        color6,
         alpha: if blended { alpha.max(below) } else { alpha },
+        depth: if write_depth { depth } else { out[x].depth },
+        id: poly.id,
     };
-    state.color6[x] = color6;
-    // A shadow polygon writes no depth in either pass (`rasterizer.md`, "Shadow polygons").
-    if !poly.shadow && (!translucent || poly.update_depth) {
-        state.depth[x] = depth;
-    }
-    state.id[x] = poly.id;
     state.translucent[x] = translucent;
 }
 
@@ -259,7 +255,7 @@ pub(super) fn draw_polygon(
     textures: &Textures<'_>,
     toon: &Toon,
     state: &mut LineState,
-    out: &mut Line3d,
+    out: &mut WorkLine,
 ) {
     let Some(vs) = vertices.get(poly.first..poly.first + poly.count) else {
         return;
@@ -296,7 +292,7 @@ fn fill(
     textures: &Textures<'_>,
     toon: &Toon,
     state: &mut LineState,
-    out: &mut Line3d,
+    out: &mut WorkLine,
 ) {
     let Some((left, right)) = crossings(vs, row, !poly.exclude_edges || poly.flat) else {
         return;
@@ -336,7 +332,7 @@ fn wire(
     textures: &Textures<'_>,
     toon: &Toon,
     state: &mut LineState,
-    out: &mut Line3d,
+    out: &mut WorkLine,
 ) {
     let (band_lo, band_hi) = (row - ONE / 2, row + ONE / 2 - 1);
     (0..vs.len()).for_each(|i| {

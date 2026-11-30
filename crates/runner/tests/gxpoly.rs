@@ -67,3 +67,15 @@ fn given_the_gxpoly_rom_when_run_twice_then_the_frames_and_states_agree() {
 fn given_a_state_saved_mid_run_when_loaded_and_run_on_then_it_matches_an_uninterrupted_run() {
     assert_savestate_round_trip("gxpoly", 1, 3);
 }
+
+#[test]
+fn given_the_gxpoly_rom_when_4_frames_run_then_the_last_complete_command_list_ends_with_swap_buffers()
+ {
+    let machine = boot_for(FRAMES);
+    let machine_view = machine.inspect();
+    let log = machine_view.gpu3d().command_log().last_complete();
+    let dropped = log.dropped();
+    let last = log.last().map(|command| command.id);
+    // 0x50 is SWAP_BUFFERS; the frame's 2000-odd triangles fit the log, so none were dropped.
+    assert_eq!((last, dropped), (Some(0x50), 0));
+}

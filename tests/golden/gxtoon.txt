@@ -1,0 +1,4 @@
+# Golden frames for testroms/gxtoon. Format and review flow: tests/golden/README.md.
+# frames=4 is toon shading, frames=10 highlight shading (the ROM sets DISP3DCNT bit 1 after its sixth VBlank).
+frames=4 top=e04baa8c04746fe5 bottom=1a0564b2e8de2325
+frames=10 top=8019964eed1e9ca5 bottom=1a0564b2e8de2325

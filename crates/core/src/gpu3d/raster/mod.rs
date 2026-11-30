@@ -9,7 +9,7 @@
 //! model"). The per-line working state (depth, polygon ID) is a pair of stack arrays: nothing
 //! allocates on the pixel path. The snapshot is a pure function of the scene and the registers, so
 //! it is never saved; only the finished output is (`Machine::frame3d`).
-// TODO(phase7): the resolve pass (edge marking, fog, anti-aliasing) and toon shading are #51.
+// TODO(phase7): the resolve pass (edge marking, fog, anti-aliasing) is #51.
 
 mod rear;
 mod setup;
@@ -23,7 +23,7 @@ use super::render::{RenderRegs, Scene};
 use crate::SCREEN_WIDTH;
 use crate::bus::Textures;
 use crate::gpu2d::{Line3d, Pixel3d};
-use setup::{Clear, PolyDraw, ScreenVertex};
+use setup::{Clear, PolyDraw, ScreenVertex, Toon};
 
 /// One frame's drawing snapshot (`docs/hw/rasterizer.md`, "The model").
 #[derive(Clone, Debug, Default)]
@@ -34,6 +34,8 @@ pub(crate) struct Frame {
     polygons: Vec<PolyDraw>,
     /// What a pixel nothing covers holds (the rear plane).
     clear: Clear,
+    /// TOON_TABLE as 6-bit channels, for the polygons of mode 2.
+    toon: Toon,
 }
 
 /// The working state of one line: what the depth test and the ID rules need, per pixel.
@@ -76,7 +78,15 @@ impl Frame {
             rear::fill(y, bitmap, textures, &mut state, out);
         }
         self.polygons.iter().for_each(|poly| {
-            span::draw_polygon(poly, &self.vertices, y, textures, &mut state, out);
+            span::draw_polygon(
+                poly,
+                &self.vertices,
+                y,
+                textures,
+                &self.toon,
+                &mut state,
+                out,
+            );
         });
     }
 

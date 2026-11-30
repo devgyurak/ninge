@@ -37,3 +37,4 @@ pub mod source;
 pub mod term;
 pub mod threads;
 pub mod transfer;
+pub mod wireframe;

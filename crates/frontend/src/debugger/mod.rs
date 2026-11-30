@@ -18,7 +18,7 @@
 //! when it is one that scrolls (the disassembly and the 3D command list).
 
 use ninge_core::Machine;
-use ninge_core::debug::{Disassembled, Inspect, LoggedCommand};
+use ninge_core::debug::{Disassembled, Inspect, LoggedCommand, Outline};
 
 /// How many instructions the disassembly view holds.
 pub const DISASM_LINES: usize = 24;
@@ -40,10 +40,12 @@ pub enum Panel {
     Disassembly,
     /// The geometry commands the 3D engine ran in the last complete frame.
     GxCommands,
+    /// The outline of every polygon of that frame.
+    Wireframe,
 }
 
 /// The panels the lower slot cycles through, in order.
-pub const LOWER_PANELS: [Panel; 2] = [Panel::Disassembly, Panel::GxCommands];
+pub const LOWER_PANELS: [Panel; 3] = [Panel::Disassembly, Panel::GxCommands, Panel::Wireframe];
 
 /// What the panels own: which one has the focus, what the lower slot shows and how far the two
 /// lists that scroll are scrolled.
@@ -93,12 +95,12 @@ impl PanelState {
 
     /// Scrolls the focused panel by `rows` lines (negative is up) when it is a list: the
     /// disassembly, by instructions, or the 3D commands, which start at the first of the frame and
-    /// do not go before it. The registers have nothing to scroll.
+    /// do not go before it. The registers and the wireframe have nothing to scroll.
     pub fn scroll_by(&mut self, rows: i32) {
         match self.panel {
             Panel::Disassembly => self.scroll = self.scroll.saturating_add(rows),
             Panel::GxCommands => self.gx_scroll = self.gx_scroll.saturating_add(rows).max(0),
-            Panel::Registers => {}
+            Panel::Registers | Panel::Wireframe => {}
         }
     }
 
@@ -154,6 +156,8 @@ pub struct Shown {
     pub disasm: bool,
     /// The 3D command list.
     pub gx_commands: bool,
+    /// The polygon wireframe.
+    pub wireframe: bool,
 }
 
 impl Shown {
@@ -162,6 +166,7 @@ impl Shown {
         registers: true,
         disasm: true,
         gx_commands: true,
+        wireframe: true,
     };
 
     /// No panel on screen (the terminal has no room, or no area to draw them in).
@@ -169,6 +174,7 @@ impl Shown {
         registers: false,
         disasm: false,
         gx_commands: false,
+        wireframe: false,
     };
 
     /// The panels on screen when the layout has room for them (`on`): the registers and the one
@@ -178,6 +184,7 @@ impl Shown {
             registers: on,
             disasm: on && state.lower == Panel::Disassembly,
             gx_commands: on && state.lower == Panel::GxCommands,
+            wireframe: on && state.lower == Panel::Wireframe,
         }
     }
 }
@@ -232,6 +239,54 @@ pub struct GxCommandsView {
     pub dropped: u32,
 }
 
+/// The most corners a polygon has (a clipped one gains up to 7 on a triangle's 3).
+pub const WIRE_CORNERS: usize = 10;
+
+/// One polygon's outline for the wireframe: its corners and what the core decided about it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WirePolygon {
+    /// The corners `(x, y)` in 1/256 pixel, y down, the first `count` of them.
+    pub points: [(i32, i32); WIRE_CORNERS],
+    /// How many of `points` are used.
+    pub count: u8,
+    /// A wire frame or a line segment.
+    pub wire: bool,
+    /// Drawn with the translucent polygons.
+    pub translucent: bool,
+    /// A shadow polygon.
+    pub shadow: bool,
+}
+
+impl WirePolygon {
+    fn of(outline: &Outline) -> Self {
+        let mut points = [(0, 0); WIRE_CORNERS];
+        outline
+            .points()
+            .iter()
+            .zip(points.iter_mut())
+            .for_each(|(corner, slot)| *slot = (corner.x, corner.y));
+        Self {
+            points,
+            count: outline.points().len().min(WIRE_CORNERS) as u8,
+            wire: outline.wire,
+            translucent: outline.translucent,
+            shadow: outline.shadow,
+        }
+    }
+
+    /// The corners, in drawing order.
+    pub fn corners(&self) -> &[(i32, i32)] {
+        &self.points[..usize::from(self.count).min(WIRE_CORNERS)]
+    }
+}
+
+/// The polygons of the last complete 3D frame, for the wireframe panel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WireframeView {
+    /// One outline for each polygon, in Polygon RAM order.
+    pub polygons: Vec<WirePolygon>,
+}
+
 /// What the debugger panels show of one frame, as plain data for the render thread.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DebugView {
@@ -247,6 +302,8 @@ pub struct DebugView {
     pub disasm: DisasmView,
     /// The 3D commands of the last complete frame.
     pub gx_commands: GxCommandsView,
+    /// The polygons of that frame.
+    pub wireframe: WireframeView,
 }
 
 impl DebugView {
@@ -271,6 +328,7 @@ impl DebugView {
             self.gx_commands.total,
             self.gx_commands.dropped,
         ) = (0, 0, 0);
+        self.wireframe.polygons.clear();
         let Some(machine) = machine else {
             return;
         };
@@ -286,6 +344,11 @@ impl DebugView {
         }
         if shown.gx_commands {
             self.fill_gx_commands(&inspect, state.gx_scroll);
+        }
+        if shown.wireframe {
+            self.wireframe
+                .polygons
+                .extend(inspect.gpu3d().outlines().map(|o| WirePolygon::of(&o)));
         }
     }
 

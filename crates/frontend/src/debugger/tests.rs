@@ -239,8 +239,8 @@ fn given_the_default_state_when_cycled_then_the_lower_slot_goes_through_the_pane
         (
             Panel::Disassembly,
             Panel::GxCommands,
-            Panel::Disassembly,
-            Panel::GxCommands
+            Panel::Wireframe,
+            Panel::Disassembly
         )
     );
 }
@@ -321,12 +321,14 @@ fn given_the_lower_slot_when_the_shown_set_is_made_then_only_its_panel_is_shown_
             Shown {
                 registers: true,
                 disasm: true,
-                gx_commands: false
+                gx_commands: false,
+                wireframe: false
             },
             Shown {
                 registers: true,
                 disasm: false,
-                gx_commands: true
+                gx_commands: true,
+                wireframe: false
             },
             Shown::NONE
         )
@@ -434,4 +436,122 @@ fn given_a_command_with_more_words_than_a_line_keeps_when_made_a_line_then_the_c
         (line.id, line.count, line.params),
         (0x34, 32, [0, 1, 2, 3, 4, 5, 6, 7])
     );
+}
+
+fn wireframe_lower() -> PanelState {
+    PanelState {
+        lower: Panel::Wireframe,
+        ..PanelState::default()
+    }
+}
+
+fn wireframe_shown() -> Shown {
+    Shown {
+        wireframe: true,
+        ..Shown::NONE
+    }
+}
+
+#[test]
+fn given_the_wireframe_in_the_lower_slot_when_the_shown_set_is_made_then_only_it_and_the_registers_are()
+ {
+    assert_eq!(
+        Shown::of(true, wireframe_lower()),
+        Shown {
+            registers: true,
+            wireframe: true,
+            ..Shown::NONE
+        }
+    );
+}
+
+#[test]
+fn given_the_wireframe_focus_when_scrolled_then_nothing_moves() {
+    let mut state = PanelState {
+        panel: Panel::Wireframe,
+        ..wireframe_lower()
+    };
+    state.scroll_by(10);
+    assert_eq!((state.scroll, state.gx_scroll), (0, 0));
+}
+
+#[test]
+fn given_a_machine_when_the_wireframe_is_filled_then_each_polygon_has_the_outline_the_core_gives() {
+    let machine = gx_machine();
+    let inspect = machine.inspect();
+    let outlines: Vec<_> = inspect.gpu3d().outlines().collect();
+    let mut view = DebugView::default();
+    view.fill(Some(&machine), wireframe_lower(), false, wireframe_shown());
+    let first = view
+        .wireframe
+        .polygons
+        .first()
+        .map(|p| p.corners().to_vec());
+    let expected = outlines
+        .first()
+        .map(|o| o.points().iter().map(|p| (p.x, p.y)).collect());
+    assert_eq!(
+        (view.wireframe.polygons.len(), !outlines.is_empty(), first),
+        (outlines.len(), true, expected)
+    );
+}
+
+#[test]
+fn given_a_polygon_when_made_a_wire_polygon_then_the_core_flags_are_kept() {
+    let machine = gx_machine();
+    let inspect = machine.inspect();
+    let outline = inspect
+        .gpu3d()
+        .outlines()
+        .next()
+        .expect("gxpoly has polygons");
+    let wire = WirePolygon::of(&outline);
+    assert_eq!(
+        (
+            wire.wire,
+            wire.translucent,
+            wire.shadow,
+            usize::from(wire.count)
+        ),
+        (
+            outline.wire,
+            outline.translucent,
+            outline.shadow,
+            outline.points().len()
+        )
+    );
+}
+
+#[test]
+fn given_the_wireframe_not_shown_when_filled_then_the_polygons_stay_empty() {
+    let machine = gx_machine();
+    let mut view = DebugView::default();
+    view.fill(Some(&machine), wireframe_lower(), false, Shown::NONE);
+    assert_eq!(view.wireframe.polygons.len(), 0);
+}
+
+#[test]
+fn given_no_machine_when_the_wireframe_is_filled_then_the_polygons_are_empty() {
+    let mut view = DebugView::default();
+    view.fill(None, wireframe_lower(), false, Shown::ALL);
+    assert_eq!(view.wireframe.polygons.len(), 0);
+}
+
+#[test]
+fn given_a_filled_wireframe_when_filled_again_then_the_polygon_buffer_is_reused() {
+    let machine = gx_machine();
+    let mut view = DebugView::default();
+    view.fill(Some(&machine), wireframe_lower(), false, wireframe_shown());
+    let room = view.wireframe.polygons.capacity();
+    view.fill(Some(&machine), wireframe_lower(), false, wireframe_shown());
+    assert_eq!(view.wireframe.polygons.capacity(), room);
+}
+
+#[test]
+fn given_a_wireframe_when_the_panel_is_asked_to_show_the_commands_then_the_polygons_are_cleared() {
+    let machine = gx_machine();
+    let mut view = DebugView::default();
+    view.fill(Some(&machine), wireframe_lower(), false, wireframe_shown());
+    view.fill(Some(&machine), gx_lower(), false, gx_shown());
+    assert_eq!(view.wireframe.polygons.len(), 0);
 }

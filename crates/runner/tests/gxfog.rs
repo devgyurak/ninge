@@ -80,13 +80,14 @@ fn expected() -> Vec<u16> {
     let mut grid = vec![BLUE; SCREEN_WIDTH * SCREEN_HEIGHT];
     paint(&mut grid, 0, 0, |_, _| fogged(RED, density(depth(500))));
     paint(&mut grid, 1, 0, |_, _| fogged(RED, density(depth(1500))));
-    paint(&mut grid, 2, 0, |_, _| fogged(RED, density(depth(3070))));
+    paint(&mut grid, 2, 0, |_, _| fogged(RED, density(depth(2400))));
     paint(&mut grid, 0, 1, |_, _| fogged(RED, density(depth(3500))));
     // R5: the fog bit is clear.
     paint(&mut grid, 1, 1, |_, _| RED);
-    // R6: fogged like R2, but the translucent quad (columns 184-231, lines 102-138: with blending
-    // on it keeps its lower edge) has a clear fog bit, so the flag is ANDed away there.
-    paint(&mut grid, 2, 1, |_, _| fogged(RED, density(depth(1500))));
+    // R6: the opaque quad has a clear fog bit and the translucent one (columns 184-231, lines
+    // 102-138: with blending on it keeps its lower edge) a set one. The flag is ANDed, so it stays
+    // clear: nothing is fogged, where a translucent pixel that replaced the flag would fog the middle.
+    paint(&mut grid, 2, 1, |_, _| RED);
     let (x0, y0) = (REGION_COLS[2] + 8, REGION_ROWS[1] + 6);
     (y0..=y0 + 36).for_each(|y| {
         (x0..x0 + 48).for_each(|x| grid[y * SCREEN_WIDTH + x] = blend15(RED, GREEN));

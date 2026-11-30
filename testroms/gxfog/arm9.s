@@ -14,11 +14,12 @@
 @ Regions (the expected picture is in crates/runner/tests/gxfog.rs, worked out from the note):
 @   R1  k = 500, 15-bit depth 1999: before the first boundary (1100h = 4352), density 8 (entry 0).
 @   R2  k = 1500, depth 5999: between boundaries 6 and 7, the density interpolated from entries 6, 7.
-@   R3  k = 3070, depth 12279: between boundaries 30 and 31 (2F00h and 3000h = 12288).
+@   R3  k = 2400, depth 9599: between boundaries 20 and 21, so its density differs from R4's.
 @   R4  k = 3500, depth 13999: past the last boundary: density 127, which counts as 128.
 @   R5  as R2 with POLYGON_ATTR bit 15 clear: not fogged.
-@   R6  as R2 (k = 1500) with a smaller translucent green quad over its middle whose fog bit is clear: the flag
-@       is ANDed, so the quad shows unfogged.
+@   R6  an opaque quad (k = 1500) without the fog bit and a smaller, nearer translucent green quad over
+@       its middle with it: the flag is ANDed, so the clear flag stays and nothing is fogged. (A
+@       flag that the translucent pixel replaced would fog the middle.)
 @
 @ TODO(hw-unverified): the depth scale, the interpolation and the blend follow the model of
 @ docs/hw/render-effects.md ("Unverified"); a pass says the emulator follows the note, not that
@@ -144,31 +145,31 @@ commands:
     .word 0x00000023   @ VTX_16 (160, line 24, z -2596)
     .word 0x0C000400
     .word 0x0000F5DC
-    @ R3 z -1026: just short of the last boundary
+    @ R3 z -1696: between boundaries 20 and 21
     .word 0x00000029   @ POLYGON_ATTR (ID 3, alpha 31, fog on)
     .word 0x031F80C0
     .word 0x00000040   @ BEGIN_VTXS
     .word 0x00000001
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (176, line 24, z -1026)
+    .word 0x00000023   @ VTX_16 (176, line 24, z -1696)
     .word 0x0C000600
-    .word 0x0000FBFE
+    .word 0x0000F960
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (176, line 72, z -1026)
+    .word 0x00000023   @ VTX_16 (176, line 72, z -1696)
     .word 0x04000600
-    .word 0x0000FBFE
+    .word 0x0000F960
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (240, line 72, z -1026)
+    .word 0x00000023   @ VTX_16 (240, line 72, z -1696)
     .word 0x04000E00
-    .word 0x0000FBFE
+    .word 0x0000F960
     .word 0x00000020   @ COLOR
     .word 0x0000001F
-    .word 0x00000023   @ VTX_16 (240, line 24, z -1026)
+    .word 0x00000023   @ VTX_16 (240, line 24, z -1696)
     .word 0x0C000E00
-    .word 0x0000FBFE
+    .word 0x0000F960
     @ R4 z -596: past the last boundary
     .word 0x00000029   @ POLYGON_ATTR (ID 4, alpha 31, fog on)
     .word 0x041F80C0
@@ -219,9 +220,9 @@ commands:
     .word 0x00000023   @ VTX_16 (160, line 96, z -2596)
     .word 0x00000400
     .word 0x0000F5DC
-    @ R6 as R2, with a nearer translucent quad without the fog bit
-    .word 0x00000029   @ POLYGON_ATTR (ID 6, alpha 31, fog on)
-    .word 0x061F80C0
+    @ R6 an opaque quad without the fog bit, a nearer translucent quad with it
+    .word 0x00000029   @ POLYGON_ATTR (ID 6, alpha 31, fog off)
+    .word 0x061F00C0
     .word 0x00000040   @ BEGIN_VTXS
     .word 0x00000001
     .word 0x00000020   @ COLOR
@@ -244,9 +245,9 @@ commands:
     .word 0x00000023   @ VTX_16 (240, line 96, z -2596)
     .word 0x00000E00
     .word 0x0000F5DC
-    @ R6 translucent green over the middle: the fog flag is ANDed away
-    .word 0x00000029   @ POLYGON_ATTR (ID 7, alpha 15, fog off)
-    .word 0x070F00C0
+    @ R6 translucent green over the middle: ANDed with the clear flag it stays unfogged
+    .word 0x00000029   @ POLYGON_ATTR (ID 7, alpha 15, fog on)
+    .word 0x070F80C0
     .word 0x00000040   @ BEGIN_VTXS
     .word 0x00000001
     .word 0x00000020   @ COLOR

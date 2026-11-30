@@ -28,7 +28,7 @@ pub use crate::gpu2d::{
     AffineBg, AffineFormat, BrightnessMode, EffectMode, Effects, EngineId, Gpu2d, LayerSet,
     MasterBrightness, Mosaic, OBJ_COUNT, ObjAttrs, Targets, TextBg, WindowRect, Windows,
 };
-pub use crate::gpu3d::Gpu3d;
+pub use crate::gpu3d::{CommandLog, Commands, Gpu3d, LOG_WORDS, LoggedCommand, command_name};
 pub use crate::hle::SwiRecord;
 pub use crate::io::DeviceId;
 pub use crate::io::cart::Cart;

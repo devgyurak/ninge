@@ -21,6 +21,7 @@ mod cycles;
 mod disp3dcnt;
 mod executor;
 mod lighting;
+mod log;
 mod matrix;
 mod polygon;
 mod queue;
@@ -36,6 +37,7 @@ use crate::io::timing::next_vblank_start;
 use cycles::command_cycles;
 pub use executor::{ScanlineExecutor, SequentialExecutor};
 use lighting::unpack;
+pub use log::{CommandLog, Commands, LOG_WORDS, LoggedCommand};
 use matrix::{IDENTITY, Matrices, Matrix, Target, shape};
 use polygon::Geometry;
 pub use polygon::{MAX_POLYGON_VERTICES, POLYGON_RAM, Polygon, Ram, VERTEX_RAM, Vertex};
@@ -206,6 +208,51 @@ const fn parameter_count(id: u8) -> Option<u8> {
     })
 }
 
+/// The mnemonic of command `id`, as `gx-stub.md`'s command table spells it, or `None` for an ID
+/// that is not a command (the same IDs [`parameter_count`] knows).
+pub const fn command_name(id: u8) -> Option<&'static str> {
+    Some(match id {
+        0x10 => "MTX_MODE",
+        0x11 => "MTX_PUSH",
+        0x12 => "MTX_POP",
+        0x13 => "MTX_STORE",
+        0x14 => "MTX_RESTORE",
+        0x15 => "MTX_IDENTITY",
+        0x16 => "MTX_LOAD_4x4",
+        0x17 => "MTX_LOAD_4x3",
+        0x18 => "MTX_MULT_4x4",
+        0x19 => "MTX_MULT_4x3",
+        0x1A => "MTX_MULT_3x3",
+        0x1B => "MTX_SCALE",
+        0x1C => "MTX_TRANS",
+        0x20 => "COLOR",
+        0x21 => "NORMAL",
+        0x22 => "TEXCOORD",
+        0x23 => "VTX_16",
+        0x24 => "VTX_10",
+        0x25 => "VTX_XY",
+        0x26 => "VTX_XZ",
+        0x27 => "VTX_YZ",
+        0x28 => "VTX_DIFF",
+        0x29 => "POLYGON_ATTR",
+        0x2A => "TEXIMAGE_PARAM",
+        0x2B => "PLTT_BASE",
+        0x30 => "DIF_AMB",
+        0x31 => "SPE_EMI",
+        0x32 => "LIGHT_VECTOR",
+        0x33 => "LIGHT_COLOR",
+        0x34 => "SHININESS",
+        0x40 => "BEGIN_VTXS",
+        0x41 => "END_VTXS",
+        0x50 => "SWAP_BUFFERS",
+        0x60 => "VIEWPORT",
+        0x70 => "BOX_TEST",
+        0x71 => "POS_TEST",
+        0x72 => "VEC_TEST",
+        _ => return None,
+    })
+}
+
 /// The geometry engine's registers, command decoder, queue and state.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gpu3d {
@@ -248,6 +295,10 @@ pub struct Gpu3d {
     /// SWAP_BUFFERS met an unfinished polygon list: the 3D hardware is locked up and nothing runs
     /// again (`geometry-engine.md`, "SWAP_BUFFERS").
     locked: bool,
+    /// Every command executed, for the debugger. Not machine state: a savestate leaves it out
+    /// (`log.rs`).
+    #[serde(skip)]
+    log: CommandLog,
     /// The command the engine executes, if any (`geometry-engine.md`, "Executing a command").
     running: Option<Running>,
 }
@@ -341,6 +392,13 @@ impl Gpu3d {
             ram: self.geometry.rendering(),
             swap_bits: self.geometry.swap_bits,
         }
+    }
+
+    /// The commands the engine executed: the frame the last SWAP_BUFFERS handed on (the one
+    /// [`Gpu3d::scene`] shows) and the one being built. Left out of a savestate, so empty after a
+    /// load: for the debugger.
+    pub fn command_log(&self) -> &CommandLog {
+        &self.log
     }
 
     /// The rendering registers as written: the rasterizer's inputs besides the scene.
@@ -688,6 +746,9 @@ impl Gpu3d {
     /// A command that has ended, with its parameters (`params`, one 0 for none): its effect takes
     /// place now. The rendering registers are not commands and are not here.
     fn execute(&mut self, id: u8, params: &[u32; MAX_PARAMS]) {
+        // The one place a command is logged. A SWAP_BUFFERS that locks the hardware up is logged
+        // too, since it ran; nothing after it does (`advance` stops executing).
+        self.log.record(id, params);
         let param = params[0];
         match id {
             CMD_MTX_MODE => self.mtx_mode = (param & MTX_MODE_MASK) as u8,
@@ -751,6 +812,7 @@ impl Gpu3d {
             });
         } else {
             self.geometry.swap(param);
+            self.log.swap();
         }
     }
 

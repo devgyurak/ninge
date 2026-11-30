@@ -121,6 +121,12 @@ fn given_a_drawn_frame_when_the_work_buffer_is_read_then_each_line_holds_its_own
     assert_eq!(work[5][20].id, 0);
 }
 
+/// `quad` moved half a pixel to the right, so a left edge lies inside a pixel.
+fn half_a_pixel_right(mut quad: Vec<Vertex>) -> Vec<Vertex> {
+    quad.iter_mut().for_each(|v| v.x += 48);
+    quad
+}
+
 /// The indices of the lines on which `a` and `b` differ.
 fn differing_lines(a: &[Line3d], b: &[Line3d]) -> Vec<usize> {
     a.iter()
@@ -139,15 +145,14 @@ fn given_edge_marking_fog_and_anti_aliasing_on_when_the_lines_are_visited_in_rev
     let fog_bit = 1 << 15;
     // The left edges lie between pixels (half a pixel in 1/32 steps), so anti-aliasing has partial
     // pixels to draw.
-    let half = |mut quad: Vec<Vertex>| {
-        quad.iter_mut().for_each(|v| v.x += 48);
-        quad
-    };
     let ram = scene(&[
-        (opaque(1) | fog_bit, half(quad(10, 10, 90, 80, 0, RED))),
+        (
+            opaque(1) | fog_bit,
+            half_a_pixel_right(quad(10, 10, 90, 80, 0, RED)),
+        ),
         (
             opaque(9) | fog_bit,
-            half(quad(50, 40, 130, 120, -500, GREEN)),
+            half_a_pixel_right(quad(50, 40, 130, 120, -500, GREEN)),
         ),
         (
             (15 << 16) | FRONT_BACK | (3 << 24) | fog_bit,

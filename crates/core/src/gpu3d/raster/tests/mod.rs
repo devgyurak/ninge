@@ -7,6 +7,7 @@ mod alpha;
 mod depth;
 mod edge;
 mod fill;
+mod fog;
 mod interp;
 mod passes;
 mod rear;

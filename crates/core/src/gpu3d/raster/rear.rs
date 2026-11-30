@@ -5,9 +5,8 @@
 //!
 //! Each bitmap is 256x256 entries of 16 bits, row-major, a whole 128 KiB slot. The picture is
 //! the visible 256x192 of it, moved by the scroll and wrapping at the right and bottom edges. The
-//! polygon ID of every pixel still comes from CLEAR_COLOR.
-// TODO(phase7, #51): the fog flag (bit 15 of a depth entry) is the pixel's starting fog enable;
-// there is no fog state until fog lands.
+//! polygon ID of every pixel still comes from CLEAR_COLOR, and bit 15 of a depth entry is the fog flag
+//! the pixel starts with.
 
 use super::setup::{RearBitmap, expand_clear_depth};
 use super::texture::expand6;
@@ -39,5 +38,9 @@ pub(super) fn fill(y: usize, bitmap: &RearBitmap, textures: &Textures<'_>, out: 
         out[x].color6 = [0, 5, 10].map(|shift| expand6((color >> shift) & 0x1F));
         out[x].alpha = if color & 0x8000 != 0 { 31 } else { 0 };
         out[x].depth = expand_clear_depth(depth & 0x7FFF);
+        // Bit 15 of a depth entry is the fog flag the pixel starts with (`textures.md`, "The rear
+        // bitmap"). TODO(hw-unverified): a rear pixel takes part in fog (`render-effects.md`,
+        // "Unverified").
+        out[x].fog = depth & 0x8000 != 0;
     });
 }

@@ -280,8 +280,10 @@ fn poweroff_app() -> App {
 fn given_an_app_with_a_thread_pool_when_frames_run_then_the_machine_state_equals_the_sequential_app()
  {
     let pool = crate::executor::FrameExecutor::with_threads(2).expect("a pool of two threads");
-    let mut pooled = poweroff_app().with_executor(pool);
-    let mut plain = poweroff_app();
+    // A fixed clock: the machine's clock chip reads the host's time, and two apps would otherwise
+    // see different seconds.
+    let mut pooled = poweroff_app().with_executor(pool).with_clock(|| 0);
+    let mut plain = poweroff_app().with_clock(|| 0);
     run_frames(&mut pooled, 3);
     run_frames(&mut plain, 3);
     assert_eq!(

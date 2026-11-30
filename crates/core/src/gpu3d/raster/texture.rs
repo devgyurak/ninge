@@ -235,6 +235,11 @@ pub(super) fn expand6(c5: u16) -> u8 {
     if c5 == 0 { 0 } else { (c5 * 2 + 1) as u8 }
 }
 
+/// A 15-bit colour as three 6-bit channels, red first (`expand6` of each 5-bit field).
+pub(super) fn rgb6(color15: u16) -> [u8; 3] {
+    [0, 5, 10].map(|shift| expand6((color15 >> shift) & 0x1F))
+}
+
 /// Modulation (`textures.md`, "Blending the texel with the vertex colour"): the texel times the
 /// vertex colour per 6-bit channel, `((t + 1) x (v + 1) - 1) / 64`, and the same for the alpha of
 /// the texel and the polygon. Returns the 6-bit colour and the 5-bit alpha.

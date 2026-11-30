@@ -399,6 +399,30 @@ fn given_texel_and_vertex_channels_when_modulated_then_the_result_is_the_6_bit_p
     assert_eq!(wrong, vec![]);
 }
 
+/// The cases of `rgb6` that differ from the hand-worked value: 15-bit colour, wanted channels.
+fn rgb6_mismatches() -> Vec<(u16, [u8; 3], [u8; 3])> {
+    // Each 5-bit channel c becomes 2c + 1, and 0 stays 0 (`rasterizer.md`, "Colour along a
+    // polygon"); red is bits 0-4, green 5-9 and blue 10-14; bit 15 is ignored.
+    let cases: [(u16, [u8; 3]); 6] = [
+        (0x0000, [0, 0, 0]),
+        (0x7FFF, [63, 63, 63]),
+        (0x8000, [0, 0, 0]),
+        (0x0001, [3, 0, 0]),
+        (16 << 5, [0, 33, 0]),
+        (31 << 10 | 1, [3, 0, 63]),
+    ];
+    cases
+        .iter()
+        .map(|&(color, want)| (color, crate::gpu3d::raster::texture::rgb6(color), want))
+        .filter(|(_, got, want)| got != want)
+        .collect()
+}
+
+#[test]
+fn given_15_bit_colours_when_widened_to_three_6_bit_channels_then_each_matches_the_hand_value() {
+    assert_eq!(rgb6_mismatches(), vec![]);
+}
+
 #[test]
 fn given_a_grey_vertex_colour_when_a_white_texel_is_drawn_then_the_pixel_is_the_modulated_grey() {
     // Vertex channels 16 (6-bit 33) times a white texel (63): 33, narrowed to 16 in 5 bits.

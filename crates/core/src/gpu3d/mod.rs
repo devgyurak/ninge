@@ -18,6 +18,7 @@
 // bitmap; toon, edge, fog and AA are #51 and the parallel executor is #52.
 
 mod cycles;
+mod disp3dcnt;
 mod executor;
 mod lighting;
 mod matrix;
@@ -88,13 +89,6 @@ const VECMTX_REL: u32 = 0x280;
 /// Bytes of a port: one word, so the ID is the offset from the block divided by this.
 const PORT_SHIFT: u32 = 2;
 
-/// DISP3DCNT: bits 0-11 and 14 are plain read/write; bits 12-13 are status flags, not stored here.
-/// Bit 13 (Polygon/Vertex RAM overflow) is raised by the geometry engine and a write of 1
-/// acknowledges it; bit 12 (the colour buffer's underflow) is the rasterizer's (#49) and reads 0
-/// until then (`geometry-engine.md`, "DISP3DCNT bits 12 and 13").
-// TODO(hw-unverified): bit 13 sets on an overflow and clears by a write of 1, bit 12 reads 0 and a
-// write of 1 to it does nothing (`gx-stub.md`, "Unverified").
-pub const DISP3DCNT_MASK: u16 = 0x4FFF;
 /// RDLINES_COUNT as it reads until the rasterizer (#49) exists: the largest value the field holds, as for a renderer that
 /// keeps its line buffer full.
 // TODO(hw-unverified): the real value depends on the renderer (`gx-stub.md`, "Unverified").
@@ -180,8 +174,6 @@ const CMD_SWAP_BUFFERS: u8 = 0x50;
 const CMD_VIEWPORT: u8 = 0x60;
 /// COLOR's parameter: RGB555.
 const COLOR_MASK: u32 = 0x7FFF;
-/// DISP3DCNT bit 13: Polygon/Vertex RAM overflow, write 1 to acknowledge.
-const DISP3DCNT_OVERFLOW: u32 = 1 << 13;
 const CMD_BOX_TEST: u8 = 0x70;
 const CMD_POS_TEST: u8 = 0x71;
 const CMD_VEC_TEST: u8 = 0x72;
@@ -472,7 +464,7 @@ impl Gpu3d {
     /// DISP3DCNT as a read sees it: the stored bits and the overflow flag (bit 13).
     fn disp3dcnt_read(&self) -> u32 {
         let overflow = if self.geometry.overflow {
-            DISP3DCNT_OVERFLOW
+            disp3dcnt::OVERFLOW
         } else {
             0
         };
@@ -511,13 +503,13 @@ impl Gpu3d {
         match offset {
             0..DISP3DCNT_BYTES => {
                 // A write of 1 to bit 13 (byte 1, bit 5) acknowledges the overflow flag.
-                if offset == 1 && u32::from(byte) << 8 & DISP3DCNT_OVERFLOW != 0 {
+                if offset == 1 && u32::from(byte) << 8 & disp3dcnt::OVERFLOW != 0 {
                     self.geometry.overflow = false;
                 }
                 let shift = 8 * offset;
                 let merged =
                     u32::from(self.disp3dcnt) & !(0xFF << shift) | u32::from(byte) << shift;
-                self.disp3dcnt = (merged as u16) & DISP3DCNT_MASK;
+                self.disp3dcnt = (merged as u16) & disp3dcnt::MASK;
             }
             _ => self.write_gxstat_byte(offset.wrapping_sub(GEOMETRY_OFFSET + GXSTAT_REL), byte),
         }
@@ -912,7 +904,7 @@ impl Checked for Gpu3d {
         let executing = self.running.is_none_or(|running| {
             parameter_count(running.command).is_some() && running.ends <= crate::scheduler::MAX_TIME
         });
-        self.disp3dcnt & !DISP3DCNT_MASK == 0
+        self.disp3dcnt & !disp3dcnt::MASK == 0
             && self.mtx_mode <= MODE_TEXTURE
             && self.projection_sp <= SMALL_POINTER_MASK
             && self.texture_sp <= SMALL_POINTER_MASK

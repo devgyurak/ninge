@@ -18,6 +18,13 @@ pub struct Scene<'a> {
     pub swap_bits: u8,
 }
 
+/// SWAP_BUFFERS' parameter bits: bit 0 keeps translucent polygons in the order they were completed
+/// in, bit 1 makes the depth buffer hold W, not Z (`geometry-engine.md`, "SWAP_BUFFERS").
+pub(super) const SWAP_MANUAL_SORT: u8 = 1;
+pub(super) const SWAP_W_BUFFER: u8 = 1 << 1;
+/// The two bits SWAP_BUFFERS keeps.
+pub(super) const SWAP_MASK: u32 = 3;
+
 /// Offsets inside the block, from `0400_0320h`.
 const EDGE_COLOR: u32 = 0x10;
 const ALPHA_TEST_REF: u32 = 0x20;

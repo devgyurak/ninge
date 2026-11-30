@@ -9,7 +9,7 @@
 //! the pixel starts with.
 
 use super::setup::{RearBitmap, expand_clear_depth};
-use super::texture::expand6;
+use super::texture::rgb6;
 use super::work::WorkLine;
 use crate::SCREEN_WIDTH;
 use crate::bus::{TEX_IMAGE_SLOT_BYTES, Textures};
@@ -35,7 +35,7 @@ pub(super) fn fill(y: usize, bitmap: &RearBitmap, textures: &Textures<'_>, out: 
         let depth = textures.image_half(DEPTH_AT + at);
         // TODO(hw-unverified): the colour widens to 6 bits as a vertex colour does, as for
         // CLEAR_COLOR (`rasterizer.md`, "Unverified").
-        out[x].color6 = [0, 5, 10].map(|shift| expand6((color >> shift) & 0x1F));
+        out[x].color6 = rgb6(color);
         out[x].alpha = if color & 0x8000 != 0 { 31 } else { 0 };
         out[x].depth = expand_clear_depth(depth & 0x7FFF);
         // Bit 15 of a depth entry is the fog flag the pixel starts with (`textures.md`, "The rear

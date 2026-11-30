@@ -934,3 +934,150 @@ fn given_a_terminal_with_no_room_when_filled_then_the_debug_view_is_not_filled()
         (true, true, 0)
     );
 }
+
+fn ctrl_key(code: KeyCode) -> Action {
+    map_event(&key(code, KeyModifiers::CONTROL, KeyEventKind::Press))
+}
+
+fn released(code: KeyCode) -> Action {
+    map_event(&key(code, KeyModifiers::NONE, KeyEventKind::Release))
+}
+
+#[test]
+fn given_the_debugger_keys_when_pressed_then_each_is_its_action() {
+    assert_eq!(
+        [
+            press(KeyCode::Char('f')),
+            press(KeyCode::Char('v')),
+            press(KeyCode::PageUp),
+            press(KeyCode::PageDown),
+            press(KeyCode::Home)
+        ],
+        [
+            Action::NextPanel,
+            Action::CycleLower,
+            Action::Scroll(-PAGE_LINES),
+            Action::Scroll(PAGE_LINES),
+            Action::Recenter
+        ]
+    );
+}
+
+#[test]
+fn given_a_held_page_key_when_it_repeats_then_it_scrolls_again() {
+    let repeat = map_event(&key(
+        KeyCode::PageDown,
+        KeyModifiers::NONE,
+        KeyEventKind::Repeat,
+    ));
+    assert_eq!(repeat, Action::Scroll(PAGE_LINES));
+}
+
+#[test]
+fn given_the_release_of_a_debugger_key_when_mapped_then_it_is_not_an_action() {
+    assert_eq!(
+        (
+            matches!(released(KeyCode::Char('v')), Action::Key(_)),
+            matches!(released(KeyCode::PageUp), Action::Key(_))
+        ),
+        (true, true)
+    );
+}
+
+#[test]
+fn given_a_debugger_key_with_alt_or_super_when_pressed_then_it_is_a_plain_key() {
+    let with = |code, modifiers| map_event(&key(code, modifiers, KeyEventKind::Press));
+    assert_eq!(
+        [
+            with(KeyCode::Char('f'), KeyModifiers::ALT),
+            with(KeyCode::Char('v'), KeyModifiers::SUPER),
+            with(KeyCode::PageUp, KeyModifiers::ALT)
+        ]
+        .map(|action| matches!(action, Action::Key(_))),
+        [true, true, true]
+    );
+}
+
+#[test]
+fn given_a_debugger_letter_with_control_when_pressed_then_it_is_a_plain_key() {
+    assert_eq!(
+        (
+            matches!(ctrl_key(KeyCode::Char('f')), Action::Key(_)),
+            matches!(ctrl_key(KeyCode::Char('v')), Action::Key(_))
+        ),
+        (true, true)
+    );
+}
+
+#[test]
+fn given_a_console_key_when_pressed_then_it_is_still_a_console_key() {
+    assert_eq!(
+        (
+            matches!(press(KeyCode::Char('x')), Action::Key(_)),
+            matches!(press(KeyCode::Tab), Action::Key(_))
+        ),
+        (true, true)
+    );
+}
+
+#[test]
+fn given_the_cycle_lower_action_when_applied_then_the_lower_slot_shows_the_commands() {
+    let mut app = App::new(size());
+    app.apply(Action::CycleLower);
+    assert_eq!(app.panel().lower, crate::debugger::Panel::GxCommands);
+}
+
+#[test]
+fn given_the_command_panel_when_filled_then_only_its_view_is_filled_and_not_the_disassembly() {
+    let mut app = App::new(size());
+    app.apply(Action::CycleLower);
+    let mut snapshot = Snapshot::default();
+    app.fill(&mut snapshot);
+    assert_eq!(snapshot.debug.disasm.lines.len(), 0);
+}
+
+/// An app on the `gxpoly` ROM after 4 frames, with the focus on the command list.
+fn gx_list_app() -> App {
+    let rom = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testroms/build/gxpoly.nds"),
+    )
+    .expect("gxpoly ROM is built");
+    let machine = crate::source::boot(rom).expect("valid header");
+    let mut app = App::new(size()).with_source(Source::Machine(Box::new(machine)));
+    (0..4).for_each(|_| app.step());
+    app.apply(Action::CycleLower);
+    app.apply(Action::NextPanel);
+    app
+}
+
+fn scrolled_gx_app(rows: &[i32]) -> i32 {
+    let mut app = gx_list_app();
+    rows.iter().for_each(|&r| app.apply(Action::Scroll(r)));
+    app.panel().gx_scroll
+}
+
+#[test]
+fn given_a_scroll_far_past_the_end_when_scrolled_back_up_then_the_list_moves_at_once() {
+    let end = scrolled_gx_app(&[1_000_000]);
+    let back = scrolled_gx_app(&[1_000_000, -PAGE_LINES]);
+    assert_eq!(back, end - PAGE_LINES);
+}
+
+#[test]
+fn given_a_scroll_far_past_the_end_when_applied_then_it_stops_at_the_last_command() {
+    let end = scrolled_gx_app(&[1_000_000]);
+    let once_more = scrolled_gx_app(&[1_000_000, 1_000_000]);
+    assert_eq!((end > 100, once_more), (true, end));
+}
+
+#[test]
+fn given_a_scroll_left_above_a_shrunk_list_when_scrolled_up_then_the_list_moves_from_the_last_command()
+ {
+    let mut app = gx_list_app();
+    // As if the last frame had a longer list: the scroll is far past this frame's last command.
+    app.panel.gx_scroll = 1_000_000;
+    app.apply(Action::Scroll(-PAGE_LINES));
+    let last = scrolled_gx_app(&[1_000_000]);
+    assert_eq!(app.panel().gx_scroll, last - PAGE_LINES);
+}

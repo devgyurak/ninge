@@ -1061,7 +1061,8 @@ fn given_the_wireframe_when_filled_then_the_disassembly_and_the_commands_are_not
     );
 }
 
-fn scrolled_gx_app(rows: &[i32]) -> i32 {
+/// An app on the `gxpoly` ROM after 4 frames, with the focus on the command list.
+fn gx_list_app() -> App {
     let rom = std::fs::read(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../testroms/build/gxpoly.nds"),
@@ -1072,6 +1073,11 @@ fn scrolled_gx_app(rows: &[i32]) -> i32 {
     (0..4).for_each(|_| app.step());
     app.apply(Action::CycleLower);
     app.apply(Action::NextPanel);
+    app
+}
+
+fn scrolled_gx_app(rows: &[i32]) -> i32 {
+    let mut app = gx_list_app();
     rows.iter().for_each(|&r| app.apply(Action::Scroll(r)));
     app.panel().gx_scroll
 }
@@ -1088,4 +1094,15 @@ fn given_a_scroll_far_past_the_end_when_applied_then_it_stops_at_the_last_comman
     let end = scrolled_gx_app(&[1_000_000]);
     let once_more = scrolled_gx_app(&[1_000_000, 1_000_000]);
     assert_eq!((end > 100, once_more), (true, end));
+}
+
+#[test]
+fn given_a_scroll_left_above_a_shrunk_list_when_scrolled_up_then_the_list_moves_from_the_last_command()
+ {
+    let mut app = gx_list_app();
+    // As if the last frame had a longer list: the scroll is far past this frame's last command.
+    app.panel.gx_scroll = 1_000_000;
+    app.apply(Action::Scroll(-PAGE_LINES));
+    let last = scrolled_gx_app(&[1_000_000]);
+    assert_eq!(app.panel().gx_scroll, last - PAGE_LINES);
 }

@@ -151,3 +151,24 @@ fn given_a_quad_at_the_screen_border_when_edge_marking_is_on_then_the_border_com
     let lines = draw(&ram, EDGE_MARKING, &edge_regs());
     assert_eq!(colors(&lines, &[(0, 15)]), vec![EDGE]);
 }
+
+#[test]
+fn given_vertices_between_lines_when_edge_marking_is_on_then_the_first_and_last_filled_lines_are_outlined()
+ {
+    // The quad runs from line 10.25 to 20.75, so it fills lines 11 to 20 (the lower edge counts).
+    let at_quarter = |x: i32, row4: i32| Vertex {
+        y: 32 * (768 - row4) - W,
+        ..vertex(x, 0, 0, RED)
+    };
+    let corners = vec![
+        at_quarter(10, 41),
+        at_quarter(10, 83),
+        at_quarter(20, 83),
+        at_quarter(20, 41),
+    ];
+    let lines = draw(&scene(&[(opaque(1), corners)]), EDGE_MARKING, &edge_regs());
+    assert_eq!(
+        colors(&lines, &[(15, 11), (15, 20), (15, 15)]),
+        vec![EDGE, EDGE, RED]
+    );
+}

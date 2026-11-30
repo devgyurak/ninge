@@ -8,7 +8,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// The usage line shown with every [`UsageError`].
-pub const USAGE: &str = "usage: ninge [--no-audio] [--focus-pause] [<rom> [--save PATH] [--save-type TYPE] [--record PATH]]";
+pub const USAGE: &str = "usage: ninge [--no-audio] [--focus-pause] [--3d-threads N] [<rom> [--save PATH] [--save-type TYPE] [--record PATH]]";
 
 /// Arguments the frontend does not accept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,14 +37,18 @@ pub struct Options {
     pub no_audio: bool,
     /// `--focus-pause`: pause the run, sound included, while the terminal is not focused.
     pub focus_pause: bool,
+    /// `--3d-threads N`: draw the 3D scanlines on N threads; 1 draws them on the emu thread, and
+    /// leaving it out picks a count from the host's cores.
+    pub threads_3d: Option<usize>,
 }
 
 /// Parses the arguments after the program name: none shows the dummy pattern, one path is the ROM,
 /// `--save PATH` and `--save-type TYPE` (which need a ROM) name the save file and chip,
 /// `--record PATH` (which needs a ROM) records the input log,
-/// `--no-audio` (with or without a ROM) opens no sound device, and `--focus-pause` (likewise)
-/// pauses the run while the terminal is not focused. More than one path, or any other option, is
-/// a usage error.
+/// `--no-audio` (with or without a ROM) opens no sound device, `--focus-pause` (likewise)
+/// pauses the run while the terminal is not focused, and `--3d-threads N` (likewise) sets how many
+/// threads draw the 3D scanlines, a whole number of at least 1. More than one path, or any other
+/// option, is a usage error.
 pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, UsageError> {
     let mut args = args.into_iter();
     let mut options = Options::default();
@@ -53,6 +57,12 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, U
         match text.as_ref() {
             "--no-audio" if !options.no_audio => options.no_audio = true,
             "--focus-pause" if !options.focus_pause => options.focus_pause = true,
+            "--3d-threads" if options.threads_3d.is_none() => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| UsageError("--3d-threads needs a number".to_string()))?;
+                options.threads_3d = Some(threads_3d(&value.to_string_lossy())?);
+            }
             "--save" if options.save.is_none() => {
                 let value = args
                     .next()
@@ -92,6 +102,18 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, U
         return Err(UsageError("--record needs a ROM".to_string()));
     }
     Ok(options)
+}
+
+/// The thread count of `--3d-threads`: a whole number, at least 1 (1 is the sequential draw).
+fn threads_3d(text: &str) -> Result<usize, UsageError> {
+    text.parse::<usize>()
+        .ok()
+        .filter(|&threads| threads >= 1)
+        .ok_or_else(|| {
+            UsageError(format!(
+                "--3d-threads needs a whole number of at least 1, not {text}"
+            ))
+        })
 }
 
 fn unknown_save_type(name: &str) -> UsageError {

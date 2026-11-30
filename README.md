@@ -73,6 +73,7 @@ ninge path/to/program.nds   # run a ROM
 ninge                       # no ROM: show a test pattern
 ninge --no-audio program.nds   # run without opening a sound device
 ninge --focus-pause program.nds   # pause while the terminal is not focused
+ninge --3d-threads 2 program.nds   # draw the 3D scanlines on 2 threads
 ```
 
 Sound plays through the default output device, and the device's clock keeps the speed. With
@@ -81,6 +82,11 @@ Sound plays through the default output device, and the device's clock keeps the 
 
 With `--focus-pause`, ninge pauses, sound included, while its terminal is not focused, and goes
 on when the focus comes back.
+
+The 3D scanlines are drawn on a pool of threads: by default the cores of the machine less four
+(the emulator, the drawing, the input and the sound each use one), and at least one. With
+`--3d-threads N` you choose the count; `1` draws them on the emulation thread alone. The picture
+is the same for every count.
 
 **Known limitation: closing a Ghostty tab or window on macOS.** Ghostty keeps a closed tab's
 program running for `undo-timeout` (5 seconds by default) so that the close can be undone, and

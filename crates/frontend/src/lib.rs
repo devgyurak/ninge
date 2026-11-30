@@ -18,6 +18,7 @@ pub mod clock;
 pub mod cursor;
 pub mod debugger;
 mod diacritics;
+pub mod executor;
 pub mod gamepad;
 pub mod handoff;
 pub mod input;

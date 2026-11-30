@@ -47,6 +47,7 @@ fn given_save_flags_when_parsing_then_the_options_carry_the_path_and_the_type() 
             record: None,
             no_audio: false,
             focus_pause: false,
+            threads_3d: None,
         })
     );
 }
@@ -62,6 +63,7 @@ fn given_the_flags_before_the_rom_when_parsing_then_the_rom_is_still_found() {
             record: None,
             no_audio: false,
             focus_pause: false,
+            threads_3d: None,
         })
     );
 }
@@ -203,4 +205,77 @@ fn given_a_bad_record_flag_when_parsing_then_each_case_is_a_usage_error() {
 fn given_record_without_a_rom_when_parsing_then_the_message_says_it_needs_one() {
     let message = parse(&["--record", "run.ninput"]).unwrap_err().to_string();
     assert_eq!(message, format!("--record needs a ROM\n{USAGE}"));
+}
+
+/// The result of parsing `--3d-threads` with `value`, as the thread count or the whole error.
+fn threads_of(value: &str) -> Result<Option<usize>, String> {
+    parse(&["--3d-threads", value])
+        .map(|options| options.threads_3d)
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn given_one_thread_when_parsing_then_the_count_is_one() {
+    assert_eq!(threads_of("1"), Ok(Some(1)));
+}
+
+#[test]
+fn given_a_thread_count_when_parsing_then_the_options_carry_it() {
+    assert_eq!(threads_of("6"), Ok(Some(6)));
+}
+
+#[test]
+fn given_no_thread_option_when_parsing_then_the_count_is_left_to_the_host() {
+    assert_eq!(parse(&["a.nds"]).map(|o| o.threads_3d), Ok(None));
+}
+
+/// The values `--3d-threads` refuses, with the error each gets.
+fn refused_thread_counts() -> Vec<(&'static str, String)> {
+    ["0", "-1", "two", "", "1.5"]
+        .iter()
+        .filter_map(|&value| threads_of(value).err().map(|error| (value, error)))
+        .collect()
+}
+
+#[test]
+fn given_zero_a_negative_or_a_non_number_when_parsing_then_each_is_a_usage_error() {
+    let refused: Vec<&str> = refused_thread_counts().iter().map(|(v, _)| *v).collect();
+    assert_eq!(refused, vec!["0", "-1", "two", "", "1.5"]);
+}
+
+#[test]
+fn given_zero_threads_when_parsing_then_the_error_names_the_minimum() {
+    assert_eq!(
+        threads_of("0"),
+        Err(format!(
+            "--3d-threads needs a whole number of at least 1, not 0\n{USAGE}"
+        ))
+    );
+}
+
+#[test]
+fn given_the_thread_flag_without_a_value_when_parsing_then_it_is_a_usage_error() {
+    let message = parse(&["--3d-threads"]).unwrap_err().to_string();
+    assert_eq!(message, format!("--3d-threads needs a number\n{USAGE}"));
+}
+
+#[test]
+fn given_the_thread_flag_twice_when_parsing_then_it_is_a_usage_error() {
+    let message = parse(&["--3d-threads", "2", "--3d-threads", "3"])
+        .unwrap_err()
+        .to_string();
+    assert_eq!(message, format!("unknown option --3d-threads\n{USAGE}"));
+}
+
+#[test]
+fn given_the_thread_flag_with_a_rom_and_other_flags_when_parsing_then_all_are_kept() {
+    assert_eq!(
+        parse(&["a.nds", "--3d-threads", "3", "--no-audio"]),
+        Ok(Options {
+            rom: Some(PathBuf::from("a.nds")),
+            no_audio: true,
+            threads_3d: Some(3),
+            ..Options::default()
+        })
+    );
 }

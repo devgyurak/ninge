@@ -53,6 +53,7 @@
 use crate::clock::local_wall_time;
 use crate::cursor::{self, Cursor};
 use crate::debugger::{PanelState, Shown};
+use crate::executor::FrameExecutor;
 use crate::gamepad::{Pad, PadEvent};
 use crate::input::Keys;
 use crate::layout::{Areas, TermSize, compute};
@@ -167,6 +168,8 @@ pub struct App {
     panel: PanelState,
     /// Whether the debugger has stopped the run (the break state).
     broken: bool,
+    /// Draws the 3D frame's scanlines (`--3d-threads`); not machine state.
+    executor: FrameExecutor,
 }
 
 impl App {
@@ -192,6 +195,7 @@ impl App {
             mouse_unit: Unit::Cells,
             panel: PanelState::default(),
             broken: false,
+            executor: FrameExecutor::sequential(),
         }
     }
 
@@ -218,6 +222,13 @@ impl App {
     #[must_use]
     pub fn with_focus_pause(mut self, pause: bool) -> Self {
         self.focus_pause = pause;
+        self
+    }
+
+    /// Draws the machine's 3D scanlines with `executor`; the sequential one unless told to.
+    #[must_use]
+    pub fn with_executor(mut self, executor: FrameExecutor) -> Self {
+        self.executor = executor;
         self
     }
 
@@ -393,7 +404,7 @@ impl App {
                 // The mouse's pen wins while its button is down; else the cursor's.
                 .with_touch(self.pen.touch().or(self.cursor.touch()))
                 .with_wall_time((self.clock)());
-            machine.run_frame(input);
+            machine.run_frame_with(input, &self.executor);
             // The very input the frame ran with, so a replay of the log is this run.
             if let Some(recorder) = &mut self.recorder {
                 recorder.record(&input);

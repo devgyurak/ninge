@@ -17,6 +17,7 @@
 use crate::app::App;
 use crate::audio::device::{Device, use_audio};
 use crate::audio::paced;
+use crate::executor::FrameExecutor;
 use crate::gamepad::Gamepads;
 use crate::handoff::Handoff;
 use crate::kitty;
@@ -194,13 +195,14 @@ pub fn size() -> io::Result<TermSize> {
 /// Runs the TUI until the user quits, showing frames from `source`. With `audio` and a ROM it opens
 /// the default sound device and keeps time by it; with no device, or without either, it keeps
 /// time by the machine's frame period. With `focus_pause` the run pauses while the terminal is
-/// not focused ([`App::with_focus_pause`]).
+/// not focused ([`App::with_focus_pause`]). The machine's 3D scanlines are drawn by `executor`.
 pub fn run(
     source: Source,
     save: Option<SaveFile>,
     recorder: Option<Recorder>,
     audio: bool,
     focus_pause: bool,
+    executor: FrameExecutor,
 ) -> anyhow::Result<Option<String>> {
     // Before the terminal changes mode: a sound library may print to stderr while it looks for a
     // device, and that should land on the normal screen.
@@ -238,6 +240,7 @@ pub fn run(
         .with_mouse_unit(unit)
         .with_key_release(found.key_release)
         .with_focus_pause(focus_pause)
+        .with_executor(executor)
         .with_source(source)
         .with_save(save)
         .with_recorder(recorder);

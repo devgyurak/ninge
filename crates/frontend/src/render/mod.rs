@@ -5,13 +5,14 @@
 //! ones the model chose to show (backlight, cursor overlay), the layout is the model's, and what
 //! it adds is only what it owns: the transfer medium and its label.
 
-use crate::debugger::{DebugView, Panel};
+use crate::debugger::{DebugView, GX_LINE_PARAMS, GxLine, Panel};
 use crate::input::FALLBACK_HOLD_FRAMES;
 use crate::kitty;
 use crate::layout::Areas;
 use crate::placeholder::ScreenImage;
 use crate::transfer::{NoShm, ShmSink, Transfer};
 use anyhow::anyhow;
+use ninge_core::debug::command_name;
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
@@ -91,6 +92,59 @@ fn disasm_text(debug: &DebugView) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// One 3D command as a line of at most `width` cells: the mnemonic and the parameter words in hex,
+/// cut with a `+` where the line does not fit or the command has more words than the view keeps.
+fn gx_line_text(line: &GxLine, width: usize) -> String {
+    let mut text = match command_name(line.id) {
+        Some(name) => name.to_string(),
+        None => format!("?? {:02x}", line.id),
+    };
+    let shown = usize::from(line.count).min(GX_LINE_PARAMS);
+    line.params[..shown]
+        .iter()
+        .for_each(|word| text.push_str(&format!(" {word:08x}")));
+    if usize::from(line.count) > shown {
+        text.push_str(" +");
+    }
+    if text.chars().count() > width {
+        text = text.chars().take(width.saturating_sub(1)).collect();
+        text.push('+');
+    }
+    text
+}
+
+/// The 3D command panel's text: one line for each command of the window, cut to `width`.
+fn gx_text(debug: &DebugView, width: usize) -> String {
+    debug
+        .gx_commands
+        .lines
+        .iter()
+        .map(|line| gx_line_text(line, width))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The 3D command panel's title: which commands of how many, and how many the log lost.
+fn gx_title(debug: &DebugView) -> String {
+    let view = &debug.gx_commands;
+    let lost = match view.dropped {
+        0 => String::new(),
+        n => format!(" +{n} lost"),
+    };
+    match view.lines.len() {
+        0 => format!("3D commands 0{lost}"),
+        n => format!(
+            "3D commands {}-{}/{}{lost}",
+            view.first + 1,
+            view.first as usize + n,
+            view.total
+        ),
+    }
+}
+
+/// What the keys of the debugger do, on the bottom border of its lower slot.
+const HELP: &str = "f focus v view PgUp/Dn";
 
 /// Writes snapshots to the terminal. `S` is where shared-memory frames are written.
 pub struct Renderer<S = NoShm> {
@@ -202,11 +256,17 @@ impl<S: ShmSink> Renderer<S> {
             ),
             areas.registers,
         );
+        let width = usize::from(areas.disasm.width.saturating_sub(2));
+        let (title_text, body) = match debug.panel.lower {
+            Panel::GxCommands => (gx_title(debug), gx_text(debug, width)),
+            _ => ("Disassembly".to_string(), disasm_text(debug)),
+        };
         frame.render_widget(
-            Paragraph::new(disasm_text(debug)).block(
+            Paragraph::new(body).block(
                 Block::new()
                     .borders(Borders::ALL)
-                    .title(title(Panel::Disassembly, "Disassembly")),
+                    .title(title(debug.panel.lower, &title_text))
+                    .title_bottom(HELP),
             ),
             areas.disasm,
         );

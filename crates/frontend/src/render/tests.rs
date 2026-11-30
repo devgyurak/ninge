@@ -394,3 +394,117 @@ fn given_the_disassembly_focus_when_drawing_then_its_title_is_marked() {
     app.apply(Action::NextPanel);
     assert!(panel_of(app).contains("Disassembly *"));
 }
+
+// ------------------------------------------------------------------- the 3D command panel
+
+fn line(id: u8, params: &[u32]) -> GxLine {
+    let mut kept = [0; GX_LINE_PARAMS];
+    kept.iter_mut().zip(params).for_each(|(slot, &w)| *slot = w);
+    GxLine {
+        id,
+        count: params.len() as u8,
+        params: kept,
+    }
+}
+
+#[test]
+fn given_a_command_without_parameters_when_formatted_then_the_line_is_its_name() {
+    assert_eq!(gx_line_text(&line(0x11, &[]), 26), "MTX_PUSH");
+}
+
+#[test]
+fn given_a_command_with_one_parameter_when_formatted_then_the_word_follows_in_hex() {
+    assert_eq!(gx_line_text(&line(0x10, &[2]), 26), "MTX_MODE 00000002");
+}
+
+#[test]
+fn given_a_command_wider_than_the_line_when_formatted_then_it_is_cut_to_the_width_with_a_plus() {
+    let text = gx_line_text(&line(0x16, &[0x1000, 0, 0]), 26);
+    assert_eq!(
+        (text.chars().count(), text),
+        (26, "MTX_LOAD_4x4 00001000 000+".to_string())
+    );
+}
+
+#[test]
+fn given_a_command_with_more_words_than_the_view_keeps_when_formatted_wide_then_it_ends_with_a_plus()
+ {
+    let words = [1u32; 32];
+    let mut wide = line(0x34, &words);
+    wide.count = 32;
+    assert!(gx_line_text(&wide, 200).ends_with(" 00000001 +"));
+}
+
+#[test]
+fn given_an_id_that_is_not_a_command_when_formatted_then_the_line_shows_it_in_hex() {
+    assert_eq!(gx_line_text(&line(0x05, &[]), 26), "?? 05");
+}
+
+#[test]
+fn given_a_window_of_commands_when_the_title_is_made_then_it_says_which_and_how_many() {
+    let mut debug = DebugView::default();
+    debug.gx_commands.lines = vec![line(0x11, &[]); 3];
+    debug.gx_commands.first = 4;
+    debug.gx_commands.total = 20;
+    assert_eq!(gx_title(&debug), "3D commands 5-7/20");
+}
+
+#[test]
+fn given_a_log_that_lost_commands_when_the_title_is_made_then_it_says_how_many() {
+    let mut debug = DebugView::default();
+    debug.gx_commands.dropped = 9;
+    assert_eq!(gx_title(&debug), "3D commands 0 +9 lost");
+}
+
+fn gx_app() -> App {
+    let rom = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testroms/build/gxpoly.nds"),
+    )
+    .expect("gxpoly ROM is built");
+    let machine = crate::source::boot(rom).expect("valid header");
+    let mut app = App::new(size()).with_source(Source::Machine(Box::new(machine)));
+    (0..4).for_each(|_| app.step());
+    app.apply(Action::CycleLower);
+    app
+}
+
+#[test]
+fn given_the_command_panel_in_the_lower_slot_when_drawing_then_the_commands_and_the_title_show() {
+    let text = panel_of(gx_app());
+    assert_eq!(
+        (
+            text.contains("3D commands 1-64/"),
+            text.contains("BEGIN_VTXS"),
+            text.contains("Disassembly")
+        ),
+        (true, true, false)
+    );
+}
+
+#[test]
+fn given_the_command_focus_when_drawing_then_its_title_is_marked() {
+    let mut app = gx_app();
+    app.apply(Action::NextPanel);
+    assert!(panel_of(app).contains(" *"));
+}
+
+#[test]
+fn given_the_command_panel_when_scrolled_down_then_the_title_names_the_later_commands() {
+    let mut app = gx_app();
+    app.apply(Action::NextPanel);
+    app.apply(Action::Scroll(10));
+    assert!(panel_of(app).contains("3D commands 11-74/"));
+}
+
+#[test]
+fn given_the_lower_slot_when_drawing_then_the_help_for_the_keys_is_on_its_border() {
+    assert!(panel_of(gx_app()).contains("f focus v view PgUp/Dn"));
+}
+
+#[test]
+fn given_no_machine_when_drawing_the_command_panel_then_it_is_empty_but_titled() {
+    let mut app = App::new(size());
+    app.apply(Action::CycleLower);
+    assert!(panel_of(app).contains("3D commands 0"));
+}

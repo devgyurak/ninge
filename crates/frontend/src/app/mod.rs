@@ -90,9 +90,12 @@ pub enum Action {
     Break,
     /// The debugger lets the run go on.
     Resume,
-    /// The debugger gives the focus to its other panel.
+    /// The debugger gives the focus to its other slot.
     NextPanel,
-    /// The debugger scrolls the disassembly by this many instructions (negative is up).
+    /// The debugger shows the next panel in its lower slot (disassembly, 3D commands, wireframe).
+    CycleLower,
+    /// The debugger scrolls its focused list (the disassembly or the 3D commands) by this many
+    /// lines (negative is up).
     Scroll(i32),
     /// The debugger shows the next instruction to run again.
     Recenter,
@@ -106,12 +109,35 @@ fn is_quit(event: &KeyEvent) -> bool {
     event.kind == KeyEventKind::Press && ctrl && (letter('c') || letter('q'))
 }
 
-/// Maps a terminal event to an [`Action`]: Ctrl-C and Ctrl-Q quit, a resize and a change of focus
-/// have their own actions, and every other key goes to the console's keys.
+/// Lines a PageUp or PageDown scrolls the debugger's list by.
+pub const PAGE_LINES: i32 = 8;
+
+/// The debugger's keys (none is a console key): `f` gives the focus to the other slot, `v` shows
+/// the next panel in the lower slot, PageUp and PageDown scroll the focused list and Home goes back
+/// to the top (the next instruction, or the frame's first command). The page keys repeat when held;
+/// the others act on the press only.
+fn debugger_action(event: &KeyEvent) -> Option<Action> {
+    let letter = |c: char| matches!(event.code, KeyCode::Char(k) if k.eq_ignore_ascii_case(&c));
+    let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+    let held = matches!(event.kind, KeyEventKind::Press | KeyEventKind::Repeat);
+    match event.code {
+        _ if ctrl => None,
+        KeyCode::PageUp if held => Some(Action::Scroll(-PAGE_LINES)),
+        KeyCode::PageDown if held => Some(Action::Scroll(PAGE_LINES)),
+        KeyCode::Home if event.kind == KeyEventKind::Press => Some(Action::Recenter),
+        _ if letter('f') && event.kind == KeyEventKind::Press => Some(Action::NextPanel),
+        _ if letter('v') && event.kind == KeyEventKind::Press => Some(Action::CycleLower),
+        _ => None,
+    }
+}
+
+/// Maps a terminal event to an [`Action`]: Ctrl-C and Ctrl-Q quit, the debugger's keys
+/// ([`debugger_action`]) are its actions, a resize and a change of focus have their own actions,
+/// and every other key goes to the console's keys.
 pub fn map_event(event: &Event) -> Action {
     match event {
         Event::Key(key) if is_quit(key) => Action::Quit,
-        Event::Key(key) => Action::Key(*key),
+        Event::Key(key) => debugger_action(key).unwrap_or(Action::Key(*key)),
         Event::Mouse(mouse) => Action::Mouse(*mouse),
         Event::Resize(..) => Action::Resized,
         Event::FocusLost => Action::FocusLost,
@@ -352,6 +378,7 @@ impl App {
             Action::Break => self.broken = true,
             Action::Resume => self.broken = false,
             Action::NextPanel => self.panel.next_panel(),
+            Action::CycleLower => self.panel.cycle_lower(),
             Action::Scroll(rows) => self.panel.scroll_by(rows),
             Action::Recenter => self.panel.recenter(),
             Action::None | Action::Resized => {}
@@ -443,7 +470,7 @@ impl App {
         snapshot.pad_available = self.pad_available;
         snapshot.pads_connected = self.pads_connected;
         snapshot.paused = self.paused();
-        let shown = Shown::when(self.areas.is_some());
+        let shown = Shown::of(self.areas.is_some(), self.panel);
         snapshot
             .debug
             .fill(self.machine(), self.panel, self.broken, shown);

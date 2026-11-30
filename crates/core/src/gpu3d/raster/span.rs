@@ -211,8 +211,8 @@ fn plot(
         // The mask pass only sets the stencil where it passes the depth test. The render pass draws
         // nothing where the flag is set, whichever face of the volume it is, and where the flag is
         // clear it draws if its ID differs from the pixel's; the flags are cleared when the next
-        // volume's mask pass begins (`rasterizer.md`, "Shadow polygons"). TODO(phase7, #51): the
-        // fog flag of a shadowed pixel (the old flag ANDed with the polygon's) comes with fog.
+        // volume's mask pass begins (`rasterizer.md`, "Shadow polygons"). The fog flag of a shadowed
+        // pixel is the old flag ANDed with the polygon's, as for any translucent pixel.
         // TODO(hw-unverified): the stencil is checked only where the depth test passes, neither
         // pass writes depth, a shadow polygon of alpha 0 or a line segment goes the wire path, and
         // the alpha test hides the mask pass too (`rasterizer.md`, "Unverified").
@@ -260,6 +260,9 @@ fn plot(
         } else {
             on_edge && poly.flag_edges
         },
+        // An opaque pixel sets the fog flag from the polygon, a translucent one ANDs it
+        // (`render-effects.md`, "Fog").
+        fog: poly.fog && (!translucent || out[x].fog),
     };
     state.translucent[x] = translucent;
 }

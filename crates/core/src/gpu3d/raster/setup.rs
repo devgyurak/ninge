@@ -4,6 +4,7 @@
 //! coordinates to the screen", "Which pixels a polygon covers", "The rear plane").
 
 use super::Frame;
+use super::fog::Fog;
 use super::resolve::Resolve;
 use super::texture::{self, Tex};
 use crate::gpu3d::polygon::{MAX_POLYGON_VERTICES, Vertex};
@@ -51,6 +52,8 @@ const SWAP_W_BUFFER: u8 = 1 << 1;
 const SWAP_MANUAL_SORT: u8 = 1;
 /// POLYGON_ATTR bit 11: a translucent pixel writes its depth.
 const ATTR_UPDATE_DEPTH: u32 = 1 << 11;
+/// POLYGON_ATTR bit 15: the polygon's pixels take part in fog.
+const ATTR_FOG: u32 = 1 << 15;
 /// DISP3DCNT bit 1: polygons of mode 2 are highlight shaded, not toon shaded
 /// (`docs/hw/render-effects.md`, "Toon and highlight shading").
 const DISP3DCNT_HIGHLIGHT: u16 = 1 << 1;
@@ -66,6 +69,13 @@ const DISP3DCNT_REAR_BITMAP: u16 = 1 << 14;
 // DISP3DCNT bits that change which edges draw. Bit 5 is edge marking.
 const DISP3DCNT_ANTIALIAS: u16 = 1 << 4;
 const DISP3DCNT_EDGE_MARKING: u16 = 1 << 5;
+// DISP3DCNT bits 6 (fog: alpha only), 7 (fog master enable) and 8-11 (fog depth shift).
+const DISP3DCNT_FOG_ALPHA_ONLY: u16 = 1 << 6;
+const DISP3DCNT_FOG: u16 = 1 << 7;
+const FOG_SHIFT_SHIFT: u32 = 8;
+const FOG_SHIFT_MASK: u16 = 0xF;
+/// `FOG_STEP = 400h >> FOG_SHIFT`.
+const FOG_STEP_BASE: u32 = 0x400;
 
 /// TOON_TABLE as 6-bit channels, widened as a vertex colour is (`docs/hw/render-effects.md`,
 /// "Unverified").
@@ -114,6 +124,8 @@ pub(super) struct PolyDraw {
     pub(super) translucent: bool,
     /// A translucent pixel writes its depth (POLYGON_ATTR bit 11).
     pub(super) update_depth: bool,
+    /// POLYGON_ATTR bit 15: the polygon's pixels set (opaque) or clear (translucent) the fog flag.
+    pub(super) fog: bool,
     /// DISP3DCNT bit 3: translucent pixels blend with what is there.
     pub(super) blend: bool,
     /// A pixel draws only if its alpha is greater than this: ALPHA_TEST_REF with the test on, else
@@ -160,6 +172,8 @@ pub(super) struct Clear {
     pub(super) alpha: u8,
     pub(super) depth: u32,
     pub(super) id: u8,
+    /// The fog flag the uniform plane starts with.
+    pub(super) fog: bool,
 }
 
 /// A 5-bit channel expanded to 6 bits (`texture::expand6`).
@@ -243,6 +257,7 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
                 .map(|c| [0, 5, 10].map(|shift| texture::expand6((c >> shift) & 0x1F))),
             rear_id: ((regs.clear_color >> 24) & 0x3F) as u8,
             rear_depth: expand_clear_depth(regs.clear_depth),
+            fog: (disp3dcnt & DISP3DCNT_FOG != 0).then(|| fog_from(regs, disp3dcnt)),
         },
         // TODO(hw-unverified): the table's colours widen to 6 bits as a vertex colour does
         // (`render-effects.md`, "Unverified").
@@ -355,6 +370,7 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
             new_volume: false,
             translucent,
             update_depth: p.attr & ATTR_UPDATE_DEPTH != 0,
+            fog: p.attr & ATTR_FOG != 0,
             blend,
             alpha_ref: if disp3dcnt & DISP3DCNT_ALPHA_TEST != 0 {
                 regs.alpha_test_ref
@@ -417,6 +433,21 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
     frame
 }
 
+/// The fog registers of the frame (`render-effects.md`, "Fog").
+fn fog_from(regs: &RenderRegs, disp3dcnt: u16) -> Fog {
+    let shift = (disp3dcnt >> FOG_SHIFT_SHIFT) & FOG_SHIFT_MASK;
+    Fog {
+        alpha_only: disp3dcnt & DISP3DCNT_FOG_ALPHA_ONLY != 0,
+        step: FOG_STEP_BASE >> shift,
+        offset: u32::from(regs.fog_offset),
+        table: regs.fog_table,
+        // TODO(hw-unverified): the fog colour widens to 6 bits as a vertex colour does
+        // (`render-effects.md`, "Unverified").
+        color6: [0, 5, 10].map(|s| texture::expand6(((regs.fog_color >> s) & 0x1F) as u16)),
+        alpha: ((regs.fog_color >> 16) & 0x1F) as u8,
+    }
+}
+
 /// The rear plane from CLEAR_COLOR and CLEAR_DEPTH.
 fn clear_from(regs: &RenderRegs, disp3dcnt: u16) -> Clear {
     // TODO(hw-unverified): the clear colour is the 15-bit register value as it is; whether it is
@@ -432,5 +463,9 @@ fn clear_from(regs: &RenderRegs, disp3dcnt: u16) -> Clear {
         alpha: ((regs.clear_color >> 16) & 0x1F) as u8,
         depth: expand_clear_depth(regs.clear_depth),
         id: ((regs.clear_color >> 24) & 0x3F) as u8,
+        // CLEAR_COLOR bit 15: the fog flag the rear plane starts with. TODO(hw-unverified): a
+        // pixel nothing draws on takes part in fog with the rear plane's flag, ID and depth
+        // (`render-effects.md`, "Unverified").
+        fog: regs.clear_color & 0x8000 != 0,
     }
 }

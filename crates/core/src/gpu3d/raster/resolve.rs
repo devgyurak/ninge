@@ -6,6 +6,7 @@
 //! and below as well as its own; it writes only its own output line, so the lines stay independent
 //! of how a `ScanlineExecutor` schedules them.
 
+use super::fog::Fog;
 use super::work::{WorkLine, WorkPixel};
 use crate::SCREEN_WIDTH;
 use crate::gpu2d::{Line3d, Pixel3d};
@@ -20,6 +21,8 @@ pub(super) struct Resolve {
     /// The polygon ID and depth of the rear plane, which a neighbour beyond the screen border has.
     pub(super) rear_id: u8,
     pub(super) rear_depth: u32,
+    /// DISP3DCNT bit 7 and the fog registers; `None` with fog off.
+    pub(super) fog: Option<Fog>,
 }
 
 /// The pixel at `(x, y)` of `work`, or the rear plane's ID and depth beyond the screen.
@@ -60,14 +63,20 @@ pub(super) fn resolve_line(y: usize, work: &[WorkLine], cfg: &Resolve, out: &mut
     (0..SCREEN_WIDTH).for_each(|x| {
         let pixel = &line[x];
         let marked = cfg.edge_marking && pixel.edge && is_edge(work, cfg, pixel, x, y);
-        let color6 = if marked {
-            cfg.edge_color[usize::from(pixel.id >> 3)]
-        } else {
-            pixel.color6
-        };
+        let mut shown = *pixel;
+        if marked {
+            shown.color6 = cfg.edge_color[usize::from(pixel.id >> 3)];
+        }
+        // Fog follows the edge marking, so it fogs the edge colour too (`render-effects.md`, "The
+        // order of the effects"). TODO(hw-unverified): that order.
+        if let Some(fog) = cfg.fog.filter(|_| pixel.fog) {
+            fog.apply(&mut shown);
+        }
         out[x] = Pixel3d {
-            color: narrow(color6[0]) | narrow(color6[1]) << 5 | narrow(color6[2]) << 10,
-            alpha: pixel.alpha,
+            color: narrow(shown.color6[0])
+                | narrow(shown.color6[1]) << 5
+                | narrow(shown.color6[2]) << 10,
+            alpha: shown.alpha,
         };
     });
 }

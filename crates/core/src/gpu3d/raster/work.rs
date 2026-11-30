@@ -21,6 +21,8 @@ pub(super) struct WorkPixel {
     /// The pixel is a possible edge: an opaque polygon drew it on its outline with edge marking on
     /// (`docs/hw/render-effects.md`, "Edge marking").
     pub(super) edge: bool,
+    /// The fog flag: fog applies to this pixel (`docs/hw/render-effects.md`, "Fog").
+    pub(super) fog: bool,
 }
 
 /// One line of work pixels.

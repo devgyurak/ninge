@@ -209,15 +209,16 @@ fogs the edge colour too.
   colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.
 - Whether the fog compares the whole 24-bit depth with the boundaries, or a scaled part of it
   (the model: the 24-bit value as it is, so FOG_OFFSET and the step, at most 7FFFh and 400h per
-  step, reach into the near part of the depth range only), and the interpolation's rounding,
-  and whether the density 127 to 128 rule and the fog-alpha glitch apply at the first
-  boundary exactly. — `gpu3d/raster/resolve.rs` — verify by a test ROM with a ramp of depths.
+  step, reach into the near part of the depth range only), the interpolation's rounding (the
+  model: truncation toward zero, also for a falling table), and whether the density 127 to 128
+  rule and the fog-alpha glitch apply at the first boundary exactly. — `gpu3d/raster/fog.rs` —
+  verify by a test ROM with a ramp of depths.
 - The order of edge marking and fog (the model: edge marking first). — `gpu3d/raster/resolve.rs`
   — verify by a test ROM with a marked edge in fog.
 - Whether a fogged pixel of the rear plane changes its colour when the rear plane's alpha is 0,
   whether such a pixel takes part in fog and edge marking with the rear plane's ID, depth and flag,
   and the fog blend's precision (the model: 6-bit channels, 5-bit alpha). —
-  `gpu3d/raster/resolve.rs` — verify by a test ROM.
+  `gpu3d/raster/fog.rs`, `setup.rs` and `rear.rs` — verify by a test ROM.
 - Everything of the anti-aliasing in "The model": the coverage's definition, its 1/32
   quantization, that only the ends of a span are partial, that horizontal edges stay sharp, that
   it reads no neighbours, how it blends, and what it does to wire frames and 1-dot polygons. —

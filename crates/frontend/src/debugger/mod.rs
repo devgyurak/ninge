@@ -23,6 +23,11 @@ use ninge_core::debug::{Disassembled, Inspect, LoggedCommand};
 /// How many instructions the disassembly view holds.
 pub const DISASM_LINES: usize = 24;
 
+/// How many commands the command list has now, for holding its scroll in range.
+pub fn gx_total(inspect: &Inspect<'_>) -> u32 {
+    inspect.gpu3d().listed_commands().len()
+}
+
 /// How many 3D commands the command view holds: more than any panel shows rows.
 pub const GX_LINES: usize = 64;
 
@@ -100,6 +105,13 @@ impl PanelState {
             Panel::GxCommands => self.gx_scroll = self.gx_scroll.saturating_add(rows).max(0),
             Panel::Registers => {}
         }
+    }
+
+    /// Holds the command scroll at the last of `total` commands, so that scrolling back up from
+    /// the end of the list moves at once.
+    pub fn clamp_gx(&mut self, total: u32) {
+        let last = i32::try_from(total.saturating_sub(1)).unwrap_or(i32::MAX);
+        self.gx_scroll = self.gx_scroll.min(last);
     }
 
     /// Back to the next instruction to run, or to the first command of the frame.
@@ -218,7 +230,8 @@ impl GxLine {
     }
 }
 
-/// The 3D commands of the last complete frame, for the command panel.
+/// The 3D commands of the last complete frame (or the one the hardware locked up in), for the
+/// command panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GxCommandsView {
     /// The window of commands, the first being number `first` of the frame.
@@ -230,6 +243,8 @@ pub struct GxCommandsView {
     pub total: u32,
     /// How many more the log could not keep, after those.
     pub dropped: u32,
+    /// The 3D hardware has locked up, so the list is the frame it locked up in.
+    pub locked: bool,
 }
 
 /// What the debugger panels show of one frame, as plain data for the render thread.
@@ -270,7 +285,8 @@ impl DebugView {
             self.gx_commands.first,
             self.gx_commands.total,
             self.gx_commands.dropped,
-        ) = (0, 0, 0);
+            self.gx_commands.locked,
+        ) = (0, 0, 0, false);
         let Some(machine) = machine else {
             return;
         };
@@ -292,7 +308,8 @@ impl DebugView {
     /// The window of the last complete frame's commands that starts at `scroll`, held so that it
     /// starts at a command that exists.
     fn fill_gx_commands(&mut self, inspect: &Inspect<'_>, scroll: i32) {
-        let log = inspect.gpu3d().command_log().last_complete();
+        let log = inspect.gpu3d().listed_commands();
+        self.gx_commands.locked = inspect.gpu3d().locked_up();
         let (total, dropped) = (log.len(), log.dropped());
         let first = u32::try_from(scroll)
             .unwrap_or(0)

@@ -435,3 +435,41 @@ fn given_a_command_with_more_words_than_a_line_keeps_when_made_a_line_then_the_c
         (0x34, 32, [0, 1, 2, 3, 4, 5, 6, 7])
     );
 }
+
+#[test]
+fn given_a_scroll_past_the_end_when_clamped_then_it_holds_at_the_last_command() {
+    let mut state = PanelState {
+        gx_scroll: 5000,
+        ..gx_focus()
+    };
+    state.clamp_gx(100);
+    assert_eq!(state.gx_scroll, 99);
+}
+
+#[test]
+fn given_a_scroll_inside_the_list_when_clamped_then_it_is_unchanged() {
+    let mut state = PanelState {
+        gx_scroll: 7,
+        ..gx_focus()
+    };
+    state.clamp_gx(100);
+    assert_eq!(state.gx_scroll, 7);
+}
+
+#[test]
+fn given_an_empty_list_when_clamped_then_the_scroll_is_zero() {
+    let mut state = PanelState {
+        gx_scroll: 7,
+        ..gx_focus()
+    };
+    state.clamp_gx(0);
+    assert_eq!(state.gx_scroll, 0);
+}
+
+#[test]
+fn given_a_machine_not_locked_up_when_the_commands_are_filled_then_the_view_is_not_marked_locked() {
+    let machine = gx_machine();
+    let mut view = DebugView::default();
+    view.fill(Some(&machine), gx_lower(), false, gx_shown());
+    assert!(!view.gx_commands.locked);
+}

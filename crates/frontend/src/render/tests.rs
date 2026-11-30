@@ -508,3 +508,12 @@ fn given_no_machine_when_drawing_the_command_panel_then_it_is_empty_but_titled()
     app.apply(Action::CycleLower);
     assert!(panel_of(app).contains("3D commands 0"));
 }
+
+#[test]
+fn given_a_locked_up_engine_when_the_title_is_made_then_it_says_so() {
+    let mut debug = DebugView::default();
+    debug.gx_commands.lines = vec![line(0x11, &[]); 2];
+    debug.gx_commands.total = 2;
+    debug.gx_commands.locked = true;
+    assert_eq!(gx_title(&debug), "3D LOCKED 1-2/2");
+}

@@ -86,7 +86,7 @@ pub enum Action {
     FocusLost,
     /// The terminal has the focus again: a paused run goes on.
     FocusGained,
-    /// The debugger stops the run: no frame runs until [`Action::Resume`] (the CPU panels, #56, bind it to a key).
+    /// The debugger stops the run: no frame runs until [`Action::Resume`] (#53 binds it to a key).
     Break,
     /// The debugger lets the run go on.
     Resume,

@@ -47,15 +47,80 @@ const FOG_STEP_BASE: u32 = 0x400;
 /// "Unverified").
 pub(super) type Toon = [[u8; 3]; 32];
 
-/// How a polygon of mode 2 takes its colour from the toon table.
+/// How a polygon's pixels take their colour from its vertices, its texture and the toon table: the
+/// polygon mode and DISP3DCNT bit 1 (`render-effects.md`, "Toon and highlight shading").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Shade {
-    /// Not a polygon of mode 2: the vertex colour is the colour.
-    None,
-    /// The table colour replaces the vertex colour.
+pub(super) enum ColorMode {
+    /// Mode 0, and mode 3 (shadow): the vertex colour, times the texel when there is one.
+    Modulate,
+    /// Mode 1: the texture blends by its alpha instead of multiplying the vertex colour.
+    Decal,
+    /// Mode 2: the table colour, indexed by the vertex red, replaces the vertex colour.
     Toon,
     /// As toon, and the table colour is added to a textured pixel.
     Highlight,
+}
+
+/// What a polygon covers: its interior, one row, its edges or one dot. A polygon that fits more
+/// than one takes the first that applies in the order dot, wire, level row, interior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shape {
+    /// The interior, by the coverage rule of `rasterizer.md`, "Which pixels a polygon covers".
+    Fill,
+    /// Every vertex is on one row: it draws that row, edges and all.
+    FlatRow,
+    /// Alpha 0 or a line segment: only the edges draw.
+    Wire,
+    /// The polygon rounds to one dot: where, in whole pixels.
+    Dot { x: i64, y: i64 },
+}
+
+/// When a polygon draws and what its pixels do to the buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pass {
+    /// Alpha 31 or 0: drawn first, in the order the polygons were made.
+    Opaque,
+    /// Alpha 1 to 30, or an A3I5 or A5I3 texture in modulation mode: drawn after the opaque
+    /// polygons and blended into the buffer where a pixel's own alpha is below 31.
+    Translucent {
+        /// A translucent pixel writes its depth (POLYGON_ATTR bit 11).
+        update_depth: bool,
+    },
+    /// A shadow polygon of ID 0, the mask pass: it draws no colour and sets the stencil.
+    ShadowMask {
+        /// The pass follows render passes: it starts a new volume and clears the stencil first.
+        new_volume: bool,
+        /// Drawn with the translucent polygons; false only for alpha 0, which draws as a wire
+        /// frame among the opaque ones.
+        translucent: bool,
+    },
+    /// Any other shadow polygon: it draws where the stencil is clear and its ID differs from the
+    /// pixel's.
+    ShadowDraw {
+        /// As for [`Pass::ShadowMask`].
+        translucent: bool,
+    },
+}
+
+impl Pass {
+    /// Drawn after the opaque polygons.
+    pub(super) fn translucent(self) -> bool {
+        match self {
+            Self::Opaque => false,
+            Self::Translucent { .. } => true,
+            Self::ShadowMask { translucent, .. } | Self::ShadowDraw { translucent } => translucent,
+        }
+    }
+
+    /// One of the two passes of a shadow polygon.
+    pub(super) fn shadow(self) -> bool {
+        matches!(self, Self::ShadowMask { .. } | Self::ShadowDraw { .. })
+    }
+
+    /// A translucent pixel of this polygon writes its depth.
+    pub(super) fn updates_depth(self) -> bool {
+        matches!(self, Self::Translucent { update_depth: true })
+    }
 }
 
 /// One vertex on the screen: a position in 1/256 pixel (y down, line 0 first) and its attributes.
@@ -74,8 +139,6 @@ pub(super) struct PolyDraw {
     pub(super) count: usize,
     /// The texture the pixels are blended with, if the polygon has one that is drawn.
     pub(super) tex: Option<Tex>,
-    /// Polygon mode 1: the texture blends by its alpha instead of multiplying the vertex colour.
-    pub(super) decal: bool,
     /// Anti-aliasing is on and the polygon is one it applies to: opaque, not a wire frame, not a
     /// shadow polygon (`render-effects.md`, "Anti-aliasing"). TODO(hw-unverified): these
     /// exclusions are the model's; GBATEK says wire frames and dots are affected by accident, and
@@ -84,18 +147,17 @@ pub(super) struct PolyDraw {
     pub(super) antialias: bool,
     /// Edge marking is on: an opaque pixel on this polygon's outline is flagged as a possible edge.
     pub(super) flag_edges: bool,
-    /// Polygon mode 2: the colour comes from the toon table, indexed by the vertex red.
-    pub(super) shade: Shade,
+    /// Where the colour comes from.
+    pub(super) color_mode: ColorMode,
+    /// What it covers.
+    pub(super) shape: Shape,
+    /// When it draws and what its pixels do to the buffers.
+    pub(super) pass: Pass,
     /// The polygon ID, 6 bits.
     pub(super) id: u8,
     /// The alpha of the polygon's pixels, 5 bits: 31 for an opaque polygon, a wire frame and a line
     /// segment, the POLYGON_ATTR alpha for a translucent one.
     pub(super) alpha: u8,
-    /// Alpha 1 to 30, or an A3I5 or A5I3 texture in modulation mode: drawn after the opaque polygons
-    /// and blended into the buffer where a pixel's own alpha is below 31.
-    pub(super) translucent: bool,
-    /// A translucent pixel writes its depth (POLYGON_ATTR bit 11).
-    pub(super) update_depth: bool,
     /// POLYGON_ATTR bit 15: the polygon's pixels set (opaque) or clear (translucent) the fog flag.
     pub(super) fog: bool,
     /// DISP3DCNT bit 3: translucent pixels blend with what is there.
@@ -103,24 +165,12 @@ pub(super) struct PolyDraw {
     /// A pixel draws only if its alpha is greater than this: ALPHA_TEST_REF with the test on, else
     /// 0.
     pub(super) alpha_ref: u8,
-    /// A shadow polygon (polygon mode 3): two passes over a stencil buffer.
-    pub(super) shadow: bool,
-    /// A shadow polygon of ID 0, the mask pass: it draws no colour and sets the stencil.
-    pub(super) mask: bool,
-    /// A mask pass that follows render passes: it starts a new volume and clears the stencil first.
-    pub(super) new_volume: bool,
-    /// Alpha 0: only the edges draw.
-    pub(super) wire: bool,
     /// The lower and right edges do not draw (`rasterizer.md`, "Which pixels a polygon covers").
     pub(super) exclude_edges: bool,
     /// The depth test passes on equal depth (within a tolerance) instead of less.
     pub(super) equal: bool,
     /// The depth is the W value, not Z (SWAP_BUFFERS bit 1).
     pub(super) w_buffer: bool,
-    /// Every vertex is on one row: it draws that row, edges and all.
-    pub(super) flat: bool,
-    /// The polygon rounds to one dot: where, in whole pixels.
-    pub(super) dot: Option<(i64, i64)>,
     /// The vertical extent in 1/256 pixel.
     pub(super) y_min: i64,
     pub(super) y_max: i64,
@@ -245,8 +295,6 @@ fn poly_draw(
     swap_bits: u8,
 ) -> Option<Placed> {
     let alpha = (p.attr >> ATTR_ALPHA_SHIFT) & 0x1F;
-    let mode = (p.attr >> ATTR_MODE_SHIFT) & 3;
-    let shadow = mode == MODE_SHADOW;
     let n = usize::from(p.count).min(MAX_POLYGON_VERTICES);
     let mut source = [Vertex::default(); MAX_POLYGON_VERTICES];
     let mut screen = [ScreenVertex::default(); MAX_POLYGON_VERTICES];
@@ -306,26 +354,14 @@ fn poly_draw(
     let y_min_fix = shown.iter().map(|v| v.y).min().unwrap_or(0);
     let y_max_fix = shown.iter().map(|v| v.y).max().unwrap_or(0);
     let wire = alpha == 0 || segment;
-    // A wire frame (alpha 0) draws at alpha 31; a line segment of alpha 1 to 30 is translucent
-    // like any polygon, and a shadow polygon is translucent whatever its alpha: it draws after
-    // the opaque ones (`rasterizer.md`, "Which pixels a polygon covers", "Shadow polygons").
-    let by_alpha = alpha != 0 && (alpha != OPAQUE || shadow);
-    // TODO(hw-unverified): a shadow polygon draws no texture (`textures.md`, "Unverified").
-    let decal = mode == MODE_DECAL;
-    let shade = match (mode == MODE_TOON, disp3dcnt & disp3dcnt::HIGHLIGHT != 0) {
-        (false, _) => Shade::None,
-        (true, false) => Shade::Toon,
-        (true, true) => Shade::Highlight,
-    };
+    let color_mode = color_mode_of(p.attr, disp3dcnt);
+    let shadow = mode_of(p.attr) == MODE_SHADOW;
     let tex = if !shadow && disp3dcnt & disp3dcnt::TEXTURE != 0 {
         Tex::parse(p.texture, p.palette)
     } else {
         None
     };
-    // A polygon whose texels can hold a partial alpha draws with the translucent ones, but only
-    // where that alpha reaches the pixel: decal ignores it (`textures.md`, "Texture alpha,
-    // translucency and the buffers"). TODO(hw-unverified): the draw order of such a polygon.
-    let translucent = by_alpha || (!decal && tex.is_some_and(|t| t.has_alpha()));
+    let pass = pass_of(p.attr, color_mode, tex);
     let blend = disp3dcnt & disp3dcnt::BLEND != 0;
     let marked = disp3dcnt & (disp3dcnt::EDGE_MARKING | disp3dcnt::ANTIALIAS) != 0;
     let flat = y_min_fix == y_max_fix;
@@ -338,23 +374,25 @@ fn poly_draw(
         shown.iter_mut().for_each(|v| v.y = line);
         (y_min, y_max) = (line, line);
     }
+    let translucent = pass.translucent();
     let draw = PolyDraw {
         first: 0,
         count: n,
         tex,
-        decal,
-        shade,
+        color_mode,
+        shape: shape_of(dot, wire, flat),
+        pass,
         flag_edges: disp3dcnt & disp3dcnt::EDGE_MARKING != 0,
         antialias: disp3dcnt & disp3dcnt::ANTIALIAS != 0 && !wire && !translucent && !shadow,
         id: ((p.attr >> ATTR_ID_SHIFT) & 0x3F) as u8,
+        // A wire frame (alpha 0) draws at alpha 31, as does an opaque polygon.
         // TODO(hw-unverified): a wire frame (alpha 31 here) goes through the alpha test like
         // any pixel (`rasterizer.md`, "Unverified").
-        alpha: if by_alpha { alpha as u8 } else { OPAQUE as u8 },
-        shadow,
-        mask: shadow && (p.attr >> ATTR_ID_SHIFT) & 0x3F == 0,
-        new_volume: false,
-        translucent,
-        update_depth: p.attr & ATTR_UPDATE_DEPTH != 0,
+        alpha: if alpha_translucent(alpha, shadow) {
+            alpha as u8
+        } else {
+            OPAQUE as u8
+        },
         fog: p.attr & ATTR_FOG != 0,
         blend,
         alpha_ref: if disp3dcnt & disp3dcnt::ALPHA_TEST != 0 {
@@ -362,7 +400,6 @@ fn poly_draw(
         } else {
             0
         },
-        wire,
         // Opaque polygons without edge marking and anti-aliasing, and translucent ones with
         // blending off, drop their lower and right edges (`rasterizer.md`).
         // TODO(hw-unverified): a polygon with an alpha-format texture follows the translucent
@@ -370,12 +407,77 @@ fn poly_draw(
         exclude_edges: !wire && if translucent { !blend } else { !marked },
         equal: p.attr & ATTR_DEPTH_EQUAL != 0,
         w_buffer: swap_bits & SWAP_W_BUFFER != 0,
-        flat,
-        dot,
         y_min,
         y_max,
     };
     Some(Placed { draw, screen })
+}
+
+/// The polygon mode, POLYGON_ATTR bits 4-5.
+fn mode_of(attr: u32) -> u32 {
+    (attr >> ATTR_MODE_SHIFT) & 3
+}
+
+/// A polygon alpha of 1 to 30, or any non-zero alpha of a shadow polygon: translucent by its own
+/// alpha, and drawn at it. A wire frame (alpha 0) and an alpha of 31 draw opaque (`rasterizer.md`,
+/// "Which pixels a polygon covers", "Shadow polygons").
+fn alpha_translucent(alpha: u32, shadow: bool) -> bool {
+    alpha != 0 && (alpha != OPAQUE || shadow)
+}
+
+/// The colour mode of a polygon of POLYGON_ATTR `attr` under DISP3DCNT `disp3dcnt`.
+pub(super) fn color_mode_of(attr: u32, disp3dcnt: u16) -> ColorMode {
+    // TODO(hw-unverified): a shadow polygon draws no texture (`textures.md`, "Unverified").
+    match (mode_of(attr), disp3dcnt & disp3dcnt::HIGHLIGHT != 0) {
+        (MODE_DECAL, _) => ColorMode::Decal,
+        (MODE_TOON, false) => ColorMode::Toon,
+        (MODE_TOON, true) => ColorMode::Highlight,
+        _ => ColorMode::Modulate,
+    }
+}
+
+/// The pass of a polygon of POLYGON_ATTR `attr`, colour mode `color_mode` and texture `tex`. A
+/// shadow polygon of ID 0 is the mask pass, which has not started a new volume yet
+/// (`mark_new_volumes` decides that on the final order).
+pub(super) fn pass_of(attr: u32, color_mode: ColorMode, tex: Option<Tex>) -> Pass {
+    let alpha = (attr >> ATTR_ALPHA_SHIFT) & 0x1F;
+    let shadow = mode_of(attr) == MODE_SHADOW;
+    // A shadow polygon is translucent whatever its alpha but 0: it draws after the opaque ones.
+    let by_alpha = alpha_translucent(alpha, shadow);
+    match (shadow, (attr >> ATTR_ID_SHIFT) & 0x3F) {
+        (true, 0) => Pass::ShadowMask {
+            new_volume: false,
+            translucent: by_alpha,
+        },
+        (true, _) => Pass::ShadowDraw {
+            translucent: by_alpha,
+        },
+        // A polygon whose texels can hold a partial alpha draws with the translucent ones, but
+        // only where that alpha reaches the pixel: decal ignores it (`textures.md`, "Texture
+        // alpha, translucency and the buffers"). TODO(hw-unverified): the draw order of such a
+        // polygon.
+        (false, _) => {
+            let by_texture = color_mode != ColorMode::Decal && tex.is_some_and(|t| t.has_alpha());
+            if by_alpha || by_texture {
+                Pass::Translucent {
+                    update_depth: attr & ATTR_UPDATE_DEPTH != 0,
+                }
+            } else {
+                Pass::Opaque
+            }
+        }
+    }
+}
+
+/// The shape of a polygon: a one-dot polygon is a dot whatever else it is, a wire frame or line
+/// segment is a wire, and a polygon on one row is level.
+pub(super) fn shape_of(dot: Option<(i64, i64)>, wire: bool, flat: bool) -> Shape {
+    match (dot, wire, flat) {
+        (Some((x, y)), _, _) => Shape::Dot { x, y },
+        (None, true, _) => Shape::Wire,
+        (None, false, true) => Shape::FlatRow,
+        (None, false, false) => Shape::Fill,
+    }
 }
 
 /// Opaque polygons first, then the translucent ones, sorted by their top line unless the swap
@@ -384,8 +486,12 @@ fn poly_draw(
 fn order_polygons(polygons: &mut [PolyDraw], manual: bool) {
     polygons.sort_by_key(|p| {
         (
-            p.translucent,
-            if p.translucent && !manual { p.y_min } else { 0 },
+            p.pass.translucent(),
+            if p.pass.translucent() && !manual {
+                p.y_min
+            } else {
+                0
+            },
         )
     });
 }
@@ -396,13 +502,13 @@ fn order_polygons(polygons: &mut [PolyDraw], manual: bool) {
 /// when the stencil is cleared (`rasterizer.md`, "Unverified").
 fn mark_new_volumes(polygons: &mut [PolyDraw]) {
     let mut render_seen = false;
-    polygons.iter_mut().filter(|p| p.shadow).for_each(|p| {
-        if p.mask {
-            p.new_volume = render_seen;
+    polygons.iter_mut().for_each(|p| match &mut p.pass {
+        Pass::ShadowMask { new_volume, .. } => {
+            *new_volume = render_seen;
             render_seen = false;
-        } else {
-            render_seen = true;
         }
+        Pass::ShadowDraw { .. } => render_seen = true,
+        Pass::Opaque | Pass::Translucent { .. } => {}
     });
 }
 

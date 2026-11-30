@@ -12,8 +12,8 @@
 
 use super::LineState;
 use super::setup::{
-    ATTRS, Attrs, DEPTH, FRAC, IW, IW_ONE, MAX_DEPTH, ONE, OPAQUE, PolyDraw, S, ScreenVertex,
-    Shade, T, Toon,
+    ATTRS, Attrs, ColorMode, DEPTH, FRAC, IW, IW_ONE, MAX_DEPTH, ONE, OPAQUE, Pass, PolyDraw, S,
+    ScreenVertex, Shape, T, Toon,
 };
 use super::texture;
 use super::work::{WorkLine, WorkPixel};
@@ -181,20 +181,19 @@ fn plot(
     // red is a widened 5-bit one, so `>> 1` gives the entry (`render-effects.md`, "Toon and
     // highlight shading"). TODO(hw-unverified): the index and the table's widening are the model's
     // (`render-effects.md`, "Unverified").
-    let shade = if poly.shade == Shade::None {
-        vertex
-    } else {
-        toon[usize::from(vertex[0] >> 1)]
+    let shade = match poly.color_mode {
+        ColorMode::Modulate | ColorMode::Decal => vertex,
+        ColorMode::Toon | ColorMode::Highlight => toon[usize::from(vertex[0] >> 1)],
     };
     let (own, alpha) = match &poly.tex {
         Some(tex) => {
             let texel = tex.texel(textures, round_div(attrs[S], iw), round_div(attrs[T], iw));
-            if poly.decal {
+            if poly.color_mode == ColorMode::Decal {
                 texture::decal(texel, vertex, poly.alpha)
             } else {
                 let (color, alpha) = texture::modulate(texel, shade, poly.alpha);
                 // Highlight adds the table colour to the modulated one, held at 63.
-                let add = if poly.shade == Shade::Highlight {
+                let add = if poly.color_mode == ColorMode::Highlight {
                     shade
                 } else {
                     [0; 3]
@@ -218,32 +217,33 @@ fn plot(
     // translucent polygon (`textures.md`). It then takes the opaque path: no blend, depth written.
     // TODO(hw-unverified): so a solid texel can overwrite a nearer translucent pixel that wrote no
     // depth (`textures.md`, "Unverified").
-    let translucent = poly.translucent && (u32::from(alpha) != OPAQUE || poly.shadow);
+    let shadow = poly.pass.shadow();
+    let translucent = poly.pass.translucent() && (u32::from(alpha) != OPAQUE || shadow);
     // A translucent pixel does not draw over a pixel another translucent pixel of its own ID
     // wrote. TODO(hw-unverified): the rule for ordinary translucent polygons is the model's
     // (`rasterizer.md`, "Unverified").
-    if translucent && !poly.shadow && state.translucent[x] && out[x].id == poly.id {
+    if translucent && !shadow && state.translucent[x] && out[x].id == poly.id {
         return;
     }
-    if poly.shadow {
-        // The mask pass only sets the stencil where it passes the depth test. The render pass draws
-        // nothing where the flag is set, whichever face of the volume it is, and where the flag is
-        // clear it draws if its ID differs from the pixel's; the flags are cleared when the next
-        // volume's mask pass begins (`rasterizer.md`, "Shadow polygons"). The fog flag of a shadowed
-        // pixel is the old flag ANDed with the polygon's, as for any translucent pixel.
-        // TODO(hw-unverified): the stencil is checked only where the depth test passes, neither
-        // pass writes depth, a shadow polygon of alpha 0 or a line segment goes the wire path, and
-        // the alpha test hides the mask pass too (`rasterizer.md`, "Unverified").
-        if poly.mask {
+    // The shadow polygon's two passes (`rasterizer.md`, "Shadow polygons"). The mask pass only sets
+    // the stencil where it passes the depth test. The render pass draws nothing where the flag is
+    // set, whichever face of the volume it is, and where the flag is clear it draws if its ID
+    // differs from the pixel's; the flags are cleared when the next volume's mask pass begins. The
+    // fog flag of a shadowed pixel is the old flag ANDed with the polygon's, as for any translucent
+    // pixel. TODO(hw-unverified): the stencil is checked only where the depth test passes, neither
+    // pass writes depth, a shadow polygon of alpha 0 or a line segment goes the wire path, and
+    // the alpha test hides the mask pass too (`rasterizer.md`, "Unverified").
+    match poly.pass {
+        Pass::ShadowMask { .. } => {
             state.stencil[x] = true;
             return;
         }
-        if state.stencil[x] {
-            return;
+        Pass::ShadowDraw { .. } => {
+            if state.stencil[x] || out[x].id == poly.id {
+                return;
+            }
         }
-        if out[x].id == poly.id {
-            return;
-        }
+        Pass::Opaque | Pass::Translucent { .. } => {}
     }
     // The alpha already in the work line stands for the buffer's alpha.
     let below = out[x].alpha;
@@ -270,7 +270,7 @@ fn plot(
     };
     // A shadow polygon writes no depth in either pass (`rasterizer.md`, "Shadow polygons"). The
     // 6-bit colour narrows to the 15-bit output in the resolve pass (`rasterizer.md`, "The output").
-    let write_depth = !poly.shadow && (!translucent || poly.update_depth);
+    let write_depth = !shadow && (!translucent || poly.pass.updates_depth());
     out[x] = WorkPixel {
         color6,
         alpha: if blended { alpha.max(below) } else { alpha },
@@ -306,7 +306,13 @@ pub(super) fn draw_polygon(
     };
     // A new shadow volume starts with a clear stencil on every line, whether or not its mask
     // polygon reaches this one.
-    if poly.new_volume {
+    if matches!(
+        poly.pass,
+        Pass::ShadowMask {
+            new_volume: true,
+            ..
+        }
+    ) {
         state.stencil = [false; SCREEN_WIDTH];
     }
     let row = (y as i64) << FRAC;
@@ -315,25 +321,16 @@ pub(super) fn draw_polygon(
     }
     // A polygon whose vertices all round to one dot draws that dot at its first vertex's depth and
     // colour (`rasterizer.md`), whatever its type.
-    if let Some((dot_x, dot_y)) = poly.dot {
-        if dot_y == y as i64 {
-            // TODO(hw-unverified): a one-dot polygon is all edge (`render-effects.md`, "Unverified").
-            plot(
-                dot_x,
-                &vs[0].attrs,
-                Site::whole(true),
-                poly,
-                env,
-                state,
-                out,
-            );
+    match poly.shape {
+        Shape::Dot { x, y: dot_y } => {
+            if dot_y == y as i64 {
+                // TODO(hw-unverified): a one-dot polygon is all edge (`render-effects.md`,
+                // "Unverified").
+                plot(x, &vs[0].attrs, Site::whole(true), poly, env, state, out);
+            }
         }
-        return;
-    }
-    if poly.wire {
-        wire(poly, vs, row, env, state, out);
-    } else {
-        fill(poly, vs, row, env, state, out);
+        Shape::Wire => wire(poly, vs, row, env, state, out),
+        Shape::Fill | Shape::FlatRow => fill(poly, vs, row, env, state, out),
     }
 }
 
@@ -346,7 +343,9 @@ fn fill(
     state: &mut LineState,
     out: &mut WorkLine,
 ) {
-    let Some((left, right)) = crossings(vs, row, !poly.exclude_edges || poly.flat) else {
+    let Some((left, right)) =
+        crossings(vs, row, !poly.exclude_edges || poly.shape == Shape::FlatRow)
+    else {
         return;
     };
     // First whole x at or right of the left crossing; the last one left of the right crossing, or

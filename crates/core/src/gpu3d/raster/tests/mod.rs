@@ -5,6 +5,7 @@
 
 mod aa;
 mod alpha;
+mod axes;
 mod depth;
 mod edge;
 mod fill;

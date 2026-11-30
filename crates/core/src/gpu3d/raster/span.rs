@@ -106,18 +106,26 @@ fn round_div(n: i64, d: i64) -> i64 {
 /// "Depth").
 const EQUAL_TOLERANCE: u32 = 0x200;
 
+/// What the pixel code reads besides the polygon: the texture memory and the toon table.
+#[derive(Clone, Copy)]
+pub(super) struct Env<'a> {
+    pub(super) textures: &'a Textures<'a>,
+    pub(super) toon: &'a Toon,
+}
+
 /// Writes one pixel of attributes `attrs` at `x` if it passes the depth test: closer than what the
 /// line holds, or equal to it within [`EQUAL_TOLERANCE`] for a polygon that asks for that
 /// (`rasterizer.md`, "Depth").
 fn plot(
     x: i64,
     attrs: &Attrs,
+    on_edge: bool,
     poly: &PolyDraw,
-    textures: &Textures<'_>,
-    toon: &Toon,
+    env: &Env<'_>,
     state: &mut LineState,
     out: &mut WorkLine,
 ) {
+    let Env { textures, toon } = *env;
     let Ok(x) = usize::try_from(x) else { return };
     if x >= SCREEN_WIDTH {
         return;
@@ -243,6 +251,15 @@ fn plot(
         alpha: if blended { alpha.max(below) } else { alpha },
         depth: if write_depth { depth } else { out[x].depth },
         id: poly.id,
+        // An opaque pixel on its polygon's outline is a possible edge, any other opaque pixel is
+        // not; a translucent pixel leaves the flag of what it covers (`render-effects.md`, "Edge
+        // marking"). TODO(hw-unverified): that keep and clear rule is the model's
+        // (`render-effects.md`, "Unverified").
+        edge: if translucent {
+            out[x].edge
+        } else {
+            on_edge && poly.flag_edges
+        },
     };
     state.translucent[x] = translucent;
 }
@@ -252,8 +269,7 @@ pub(super) fn draw_polygon(
     poly: &PolyDraw,
     vertices: &[ScreenVertex],
     y: usize,
-    textures: &Textures<'_>,
-    toon: &Toon,
+    env: &Env<'_>,
     state: &mut LineState,
     out: &mut WorkLine,
 ) {
@@ -273,14 +289,15 @@ pub(super) fn draw_polygon(
     // colour (`rasterizer.md`), whatever its type.
     if let Some((dot_x, dot_y)) = poly.dot {
         if dot_y == y as i64 {
-            plot(dot_x, &vs[0].attrs, poly, textures, toon, state, out);
+            // TODO(hw-unverified): a one-dot polygon is all edge (`render-effects.md`, "Unverified").
+            plot(dot_x, &vs[0].attrs, true, poly, env, state, out);
         }
         return;
     }
     if poly.wire {
-        wire(poly, vs, row, textures, toon, state, out);
+        wire(poly, vs, row, env, state, out);
     } else {
-        fill(poly, vs, row, textures, toon, state, out);
+        fill(poly, vs, row, env, state, out);
     }
 }
 
@@ -289,8 +306,7 @@ fn fill(
     poly: &PolyDraw,
     vs: &[ScreenVertex],
     row: i64,
-    textures: &Textures<'_>,
-    toon: &Toon,
+    env: &Env<'_>,
     state: &mut LineState,
     out: &mut WorkLine,
 ) {
@@ -311,14 +327,20 @@ fn fill(
     // TODO(hw-unverified): that a sliver of a larger polygon is widened the same way.
     let last = last.max(first);
     let span = right.x - left.x;
+    // The outline: the first and last pixel of the span, and every pixel of the polygon's first and
+    // last row (`render-effects.md`, "Edge marking"). TODO(hw-unverified): which pixels are flagged.
+    // The first row the polygon fills is the first whole row at or below its top, the last the last
+    // whole row at or above its bottom, whatever fraction the vertices have.
+    let outline_row = row - ONE < poly.y_min || row + ONE > poly.y_max;
     (first.max(0)..=last.min(SCREEN_WIDTH as i64 - 1)).for_each(|x| {
+        let on_edge = outline_row || x == first || x == last;
         let t = if span == 0 {
             0
         } else {
             (((x << FRAC) - left.x) << 16) / span
         };
         let attrs = lerp(&left.attrs, &right.attrs, t.clamp(0, WEIGHT_ONE));
-        plot(x, &attrs, poly, textures, toon, state, out);
+        plot(x, &attrs, on_edge, poly, env, state, out);
     });
 }
 
@@ -329,8 +351,7 @@ fn wire(
     poly: &PolyDraw,
     vs: &[ScreenVertex],
     row: i64,
-    textures: &Textures<'_>,
-    toon: &Toon,
+    env: &Env<'_>,
     state: &mut LineState,
     out: &mut WorkLine,
 ) {
@@ -369,15 +390,7 @@ fn wire(
                 let along = ((((x << FRAC) - xa) << 16) / (xb - xa)).clamp(0, WEIGHT_ONE);
                 ta + (((tb - ta) * along) >> 16)
             };
-            plot(
-                x,
-                &lerp(&a.attrs, &b.attrs, t),
-                poly,
-                textures,
-                toon,
-                state,
-                out,
-            );
+            plot(x, &lerp(&a.attrs, &b.attrs, t), true, poly, env, state, out);
         });
     });
 }

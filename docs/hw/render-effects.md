@@ -84,10 +84,10 @@ A pixel carries an **edge flag** in the frame's working state. An opaque pixel t
 depth test sets the flag when it lies on its polygon's edge, and clears it otherwise; a
 translucent pixel leaves the flag as it is. A pixel is on the edge when it is the first or last
 pixel of the polygon's span on its line, or the line is the first or last line of the polygon;
-every pixel of a wire frame is. The marking runs over the whole frame after all polygons, the translucent ones
-included, from the frame's ID and depth, so it reads the line above and the line below (the
-frame's second pass, `rasterizer.md`, "Edge marking and fog read neighbours"). A marked pixel
-takes the edge colour's colour and keeps its alpha.
+every pixel of a wire frame or a one-dot polygon is. The marking runs over the whole frame after all
+polygons, the translucent ones included, from the frame's ID and depth, so it reads the line
+above and the line below (the frame's second pass, `rasterizer.md`, "Edge marking and fog read
+neighbours"). A marked pixel takes the edge colour's colour and keeps its alpha.
 
 ## Fog (DISP3DCNT bit 7)
 
@@ -197,13 +197,26 @@ fogs the edge colour too.
 - Whether the edge, fog and toon colours of the registers are widened to 6 bits as a vertex colour
   is (the model: yes, so the 15-bit output shows the register's value). — `gpu3d/raster/` —
   verify by a test ROM.
-- Which pixels are flagged as edges (the model: the ends of every span and the polygon's first
-  and last line), and that an opaque pixel clears the flag where it is not on an edge while a
+- Which pixels are flagged as edges (the model: the ends of every span, the polygon's first
+  and last line, every pixel of a wire frame or a one-dot polygon), and that an opaque pixel clears the flag where it is not on an edge while a
   translucent pixel keeps it. — `gpu3d/raster/span.rs` — verify by a test ROM.
 - Whether the edge pixel's neighbours at the screen border have the rear plane's depth as well as
-  its ID, whether the marking compares against the rear bitmap's depth in that case, and whether
-  the marking reads the translucent pixels' IDs and depths (the model: yes to all). —
+  its ID (the model: yes, the depth of CLEAR_DEPTH, also when the rear plane is the bitmaps, whose
+  per-pixel depth the border does not use), and whether the marking reads the translucent pixels'
+  IDs and depths (the model: yes). —
   `gpu3d/raster/resolve.rs` — verify by a test ROM.
+- GBATEK words the condition two ways: the new polygon's ID differs from the old ID in the
+  attribute buffer when it is drawn, and (when the pass runs) a neighbour has another ID and a
+  greater depth. The model uses only the second, from the finished buffer. — `gpu3d/raster/resolve.rs`
+  — verify by a test ROM where a polygon is drawn over another of its ID after a different one.
+- GBATEK flags "the wire-frame region" of a polygon. The model flags the ends of each span and the
+  first and last line, so a gently sloped edge can leave pixels between its flagged ends unflagged;
+  a flagged region the width of the whole outline line would not. — `gpu3d/raster/span.rs` — verify
+  by a test ROM with a long shallow edge.
+- A translucent polygon that writes no depth (POLYGON_ATTR bit 11 clear) still overwrites the
+  pixel's polygon ID in the model, so it changes the neighbours edge marking compares; GBATEK says
+  only that such polygons spoil the depth comparison when they do write it. — `gpu3d/raster/span.rs`
+  — verify by a test ROM.
 - Whether edge marking keeps a translucent pixel's alpha (the model: yes) and overwrites its
   colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.
 - Whether the fog compares the whole 24-bit depth with the boundaries, or a scaled part of it

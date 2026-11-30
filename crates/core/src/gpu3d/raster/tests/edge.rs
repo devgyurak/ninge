@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Edge marking through the rasterizer, worked out by hand from `docs/hw/render-effects.md` ("Edge
+//! marking").
+//!
+//! With edge marking on, a quad from `(x0, y0)` to `(x1, y1)` covers columns `x0..x1` and lines
+//! `y0..=y1` (it keeps its lower edge, not a vertical right one) and its outline is the first and
+//! last column and the first and last line. An outline pixel takes the EDGE_COLOR of its polygon ID
+//! (`ID >> 3`) when a neighbour has another ID and a greater depth.
+
+use super::*;
+
+/// DISP3DCNT bit 5.
+const EDGE_MARKING: u16 = 1 << 5;
+/// DISP3DCNT bit 3: blending.
+const BLENDING: u16 = 1 << 3;
+const EDGE: u16 = 0x1234;
+const EDGE_1: u16 = 0x2345;
+
+/// Registers with edge colour 0 and 1 set.
+fn edge_regs() -> RenderRegs {
+    let mut regs = regs();
+    regs.edge_color[0] = EDGE;
+    regs.edge_color[1] = EDGE_1;
+    regs
+}
+
+fn opaque_quad(id: u32, x0: i32, x1: i32, z: i32, color: u16) -> (u32, Vec<Vertex>) {
+    (opaque(id), quad(x0, 10, x1, 20, z, color))
+}
+
+/// The colours of the pixels at `points`.
+fn colors(lines: &[Line3d], points: &[(usize, usize)]) -> Vec<u16> {
+    points.iter().map(|&(x, y)| at(lines, x, y).color).collect()
+}
+
+#[test]
+fn given_an_opaque_quad_when_edge_marking_is_on_then_its_outline_has_the_edge_colour() {
+    let ram = scene(&[opaque_quad(1, 10, 20, 0, RED)]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    // The first and last column and line, corners included.
+    let outline = [(10, 15), (19, 15), (15, 10), (15, 20), (10, 10), (19, 20)];
+    assert_eq!(colors(&lines, &outline), vec![EDGE; 6]);
+}
+
+#[test]
+fn given_an_opaque_quad_when_edge_marking_is_on_then_its_inside_keeps_its_colour() {
+    let ram = scene(&[opaque_quad(1, 10, 20, 0, RED)]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(
+        colors(&lines, &[(11, 11), (15, 15), (18, 19)]),
+        vec![RED; 3]
+    );
+}
+
+#[test]
+fn given_edge_marking_off_when_an_opaque_quad_is_drawn_then_no_pixel_has_the_edge_colour() {
+    let ram = scene(&[opaque_quad(1, 10, 20, 0, RED)]);
+    let lines = draw(&ram, 0, &edge_regs());
+    assert_eq!(colors(&lines, &[(10, 15), (15, 10)]), vec![RED; 2]);
+}
+
+#[test]
+fn given_a_quad_of_the_rear_planes_id_when_edge_marking_is_on_then_it_has_no_edge() {
+    // The rear plane's ID is 0, so no neighbour differs.
+    let ram = scene(&[opaque_quad(0, 10, 20, 0, RED)]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(10, 15), (15, 10)]), vec![RED; 2]);
+}
+
+#[test]
+fn given_a_polygon_id_of_9_when_edge_marking_is_on_then_the_outline_takes_edge_colour_1() {
+    let ram = scene(&[opaque_quad(9, 10, 20, 0, RED)]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(10, 15)]), vec![EDGE_1]);
+}
+
+#[test]
+fn given_two_quads_of_one_id_when_they_touch_then_no_edge_is_marked_between_them() {
+    let ram = scene(&[
+        opaque_quad(1, 10, 20, 0, RED),
+        opaque_quad(1, 20, 30, 0, GREEN),
+    ]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(19, 15), (20, 15)]), vec![RED, GREEN]);
+}
+
+#[test]
+fn given_two_quads_of_other_ids_at_one_depth_when_they_touch_then_no_edge_is_marked_between_them() {
+    // The depth of the edge pixel is not less than its neighbour's.
+    let ram = scene(&[
+        opaque_quad(1, 10, 20, 0, RED),
+        opaque_quad(2, 20, 30, 0, GREEN),
+    ]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(19, 15), (20, 15)]), vec![RED, GREEN]);
+}
+
+#[test]
+fn given_a_near_quad_beside_a_far_one_of_another_id_when_edge_marking_is_on_then_only_the_near_side_is_marked()
+ {
+    let ram = scene(&[
+        opaque_quad(1, 10, 20, 500, RED),
+        opaque_quad(2, 20, 30, -500, GREEN),
+    ]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(19, 15), (20, 15)]), vec![RED, EDGE]);
+}
+
+#[test]
+fn given_a_translucent_quad_over_an_opaque_one_when_edge_marking_is_on_then_it_has_no_edge_of_its_own()
+ {
+    // The translucent quad flags nothing: its first column inside the red quad is not on the red
+    // quad's outline, so the pixel stays a blend.
+    let translucent = (
+        (15 << 16) | FRONT_BACK | (2 << 24),
+        quad(12, 12, 18, 18, -100, GREEN),
+    );
+    let ram = scene(&[opaque_quad(1, 10, 20, 0, RED), translucent]);
+    let lines = draw(&ram, EDGE_MARKING | BLENDING, &edge_regs());
+    assert_ne!(at(&lines, 12, 15).color, EDGE);
+}
+
+#[test]
+fn given_an_outline_pixel_under_a_translucent_one_when_edge_marking_is_on_then_it_takes_the_edge_colour_and_keeps_its_alpha()
+ {
+    // The translucent quad covers columns 10-13 of lines 12-13: its pixel at (10, 13) lies on the red
+    // quad's first column, takes the translucent polygon's ID, and has the rear plane (ID 0, far) to
+    // its left. The pixel is still flagged, so it takes the edge colour and keeps its alpha.
+    let translucent = (
+        (15 << 16) | FRONT_BACK | (2 << 24),
+        quad(10, 12, 14, 13, -100, GREEN),
+    );
+    let ram = scene(&[opaque_quad(1, 10, 20, 0, RED), translucent]);
+    let lines = draw(&ram, EDGE_MARKING | BLENDING, &edge_regs());
+    let pixel = at(&lines, 10, 13);
+    assert_eq!((pixel.color, pixel.alpha), (EDGE, 31));
+}
+
+#[test]
+fn given_a_wire_frame_when_edge_marking_is_on_then_its_outline_is_marked() {
+    let ram = scene(&[(FRONT_BACK | (1 << 24), quad(10, 10, 20, 20, 0, RED))]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(10, 15), (15, 10)]), vec![EDGE; 2]);
+}
+
+#[test]
+fn given_a_quad_at_the_screen_border_when_edge_marking_is_on_then_the_border_compares_with_the_rear_plane()
+ {
+    // The quad reaches the left edge: its first column's missing neighbour is the rear plane (ID 0).
+    let ram = scene(&[opaque_quad(1, 0, 10, 0, RED)]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(0, 15)]), vec![EDGE]);
+}
+
+#[test]
+fn given_vertices_between_lines_when_edge_marking_is_on_then_the_first_and_last_filled_lines_are_outlined()
+ {
+    // The quad runs from line 10.25 to 20.75, so it fills lines 11 to 20 (the lower edge counts).
+    let at_quarter = |x: i32, row4: i32| Vertex {
+        y: 32 * (768 - row4) - W,
+        ..vertex(x, 0, 0, RED)
+    };
+    let corners = vec![
+        at_quarter(10, 41),
+        at_quarter(10, 83),
+        at_quarter(20, 83),
+        at_quarter(20, 41),
+    ];
+    let lines = draw(&scene(&[(opaque(1), corners)]), EDGE_MARKING, &edge_regs());
+    assert_eq!(
+        colors(&lines, &[(15, 11), (15, 20), (15, 15)]),
+        vec![EDGE, EDGE, RED]
+    );
+}

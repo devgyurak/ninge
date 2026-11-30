@@ -12,7 +12,7 @@
 //! call, never on the pixel path. The snapshot and the buffer are pure functions of the scene, the
 //! registers and the texture memory, so they are never saved; only the finished output is
 //! (`Machine::frame3d`).
-// TODO(phase7): the resolve pass (edge marking, fog, anti-aliasing) is #51.
+// TODO(phase7): fog and anti-aliasing in the resolve pass are #51.
 
 mod rear;
 mod resolve;
@@ -28,6 +28,7 @@ use super::render::{RenderRegs, Scene};
 use crate::SCREEN_WIDTH;
 use crate::bus::Textures;
 use crate::gpu2d::Line3d;
+use resolve::Resolve;
 use setup::{Clear, PolyDraw, ScreenVertex, Toon};
 use work::{WorkLine, WorkPixel};
 
@@ -42,6 +43,8 @@ pub(crate) struct Frame {
     clear: Clear,
     /// TOON_TABLE as 6-bit channels, for the polygons of mode 2.
     toon: Toon,
+    /// What the resolve pass reads.
+    resolve: Resolve,
 }
 
 /// The working state of one line that is not part of the work buffer: what the same-ID rule and the
@@ -67,6 +70,7 @@ impl Frame {
             alpha: self.clear.alpha,
             depth: self.clear.depth,
             id: self.clear.id,
+            edge: false,
         });
         let mut state = LineState {
             translucent: [false; SCREEN_WIDTH],
@@ -75,16 +79,12 @@ impl Frame {
         if let Some(bitmap) = &self.clear.bitmap {
             rear::fill(y, bitmap, textures, out);
         }
+        let env = span::Env {
+            textures,
+            toon: &self.toon,
+        };
         self.polygons.iter().for_each(|poly| {
-            span::draw_polygon(
-                poly,
-                &self.vertices,
-                y,
-                textures,
-                &self.toon,
-                &mut state,
-                out,
-            );
+            span::draw_polygon(poly, &self.vertices, y, &env, &mut state, out);
         });
     }
 
@@ -101,6 +101,8 @@ impl Frame {
     ) {
         let mut work = vec![[WorkPixel::default(); SCREEN_WIDTH]; lines.len()];
         executor.for_each_line(&mut work, |y, line| self.draw_line(y, textures, line));
-        executor.for_each_line(lines, |y, line| resolve::resolve_line(y, &work, line));
+        executor.for_each_line(lines, |y, line| {
+            resolve::resolve_line(y, &work, &self.resolve, line)
+        });
     }
 }

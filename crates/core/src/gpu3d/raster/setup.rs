@@ -4,6 +4,7 @@
 //! coordinates to the screen", "Which pixels a polygon covers", "The rear plane").
 
 use super::Frame;
+use super::resolve::Resolve;
 use super::texture::{self, Tex};
 use crate::gpu3d::polygon::{MAX_POLYGON_VERTICES, Vertex};
 use crate::gpu3d::render::{RenderRegs, Scene};
@@ -62,7 +63,7 @@ pub(super) const OPAQUE: u32 = texture::OPAQUE as u32;
 /// and 3.
 const DISP3DCNT_TEXTURE: u16 = 1;
 const DISP3DCNT_REAR_BITMAP: u16 = 1 << 14;
-// DISP3DCNT bits that change which edges draw.
+// DISP3DCNT bits that change which edges draw. Bit 5 is edge marking.
 const DISP3DCNT_ANTIALIAS: u16 = 1 << 4;
 const DISP3DCNT_EDGE_MARKING: u16 = 1 << 5;
 
@@ -99,6 +100,8 @@ pub(super) struct PolyDraw {
     pub(super) tex: Option<Tex>,
     /// Polygon mode 1: the texture blends by its alpha instead of multiplying the vertex colour.
     pub(super) decal: bool,
+    /// Edge marking is on: an opaque pixel on this polygon's outline is flagged as a possible edge.
+    pub(super) flag_edges: bool,
     /// Polygon mode 2: the colour comes from the toon table, indexed by the vertex red.
     pub(super) shade: Shade,
     /// The polygon ID, 6 bits.
@@ -231,6 +234,16 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
         vertices: Vec::with_capacity(ram.vertices.len()),
         polygons: Vec::with_capacity(ram.polygons.len()),
         clear: clear_from(regs, disp3dcnt),
+        resolve: Resolve {
+            edge_marking: disp3dcnt & DISP3DCNT_EDGE_MARKING != 0,
+            // TODO(hw-unverified): the edge colours widen to 6 bits as a vertex colour does
+            // (`render-effects.md`, "Unverified").
+            edge_color: regs
+                .edge_color
+                .map(|c| [0, 5, 10].map(|shift| texture::expand6((c >> shift) & 0x1F))),
+            rear_id: ((regs.clear_color >> 24) & 0x3F) as u8,
+            rear_depth: expand_clear_depth(regs.clear_depth),
+        },
         // TODO(hw-unverified): the table's colours widen to 6 bits as a vertex colour does
         // (`render-effects.md`, "Unverified").
         toon: regs
@@ -332,6 +345,7 @@ pub(super) fn build(scene: Scene<'_>, regs: &RenderRegs, disp3dcnt: u16) -> Fram
             tex,
             decal,
             shade,
+            flag_edges: disp3dcnt & DISP3DCNT_EDGE_MARKING != 0,
             id: ((p.attr >> ATTR_ID_SHIFT) & 0x3F) as u8,
             // TODO(hw-unverified): a wire frame (alpha 31 here) goes through the alpha test like
             // any pixel (`rasterizer.md`, "Unverified").

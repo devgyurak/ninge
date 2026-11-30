@@ -52,9 +52,11 @@ fn drawn<E: ScanlineExecutor>(frame: &Frame, executor: &E) -> Vec<WorkLine> {
 }
 
 /// The resolve pass over `work`, through `executor`.
-fn resolved<E: ScanlineExecutor>(work: &[WorkLine], executor: &E) -> Vec<Line3d> {
+fn resolved<E: ScanlineExecutor>(frame: &Frame, work: &[WorkLine], executor: &E) -> Vec<Line3d> {
     let mut lines = vec![[Pixel3d::default(); SCREEN_WIDTH]; crate::SCREEN_HEIGHT];
-    executor.for_each_line(&mut lines, |y, line| resolve_line(y, work, line));
+    executor.for_each_line(&mut lines, |y, line| {
+        resolve_line(y, work, &frame.resolve, line)
+    });
     lines
 }
 
@@ -88,7 +90,9 @@ fn given_the_lines_visited_in_reverse_when_the_draw_pass_runs_then_the_work_buff
 fn given_the_lines_visited_in_reverse_when_the_resolve_pass_runs_then_the_output_is_the_same() {
     let frame = frame_of(&busy_scene());
     let work = drawn(&frame, &SequentialExecutor);
-    assert!(resolved(&work, &ReverseExecutor) == resolved(&work, &SequentialExecutor));
+    assert!(
+        resolved(&frame, &work, &ReverseExecutor) == resolved(&frame, &work, &SequentialExecutor)
+    );
 }
 
 #[test]

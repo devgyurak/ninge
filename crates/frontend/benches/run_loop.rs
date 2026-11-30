@@ -8,6 +8,7 @@
 //! plus 560,190 ARM7 instructions once the ARM7 runs).
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use ninge::executor::FrameExecutor;
 use ninge_core::Machine;
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -50,20 +51,36 @@ const ROMS_3D: [&str; 6] = [
     "gxtexalpha",
     "gxtoon",
 ];
+/// Pool sizes timed beside the sequential draw (`--3d-threads`).
+const POOL_THREADS: [usize; 3] = [2, 4, 8];
+
+/// `run_frame_with` on `rom` through `executor`, named `label` in the group.
+fn bench_executor(
+    group: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
+    rom_name: &str,
+    label: &str,
+    executor: &FrameExecutor,
+) {
+    let mut machine = Machine::new();
+    machine
+        .load_rom(rom(rom_name))
+        .expect("test ROM has a valid header");
+    (0..WARM_UP_FRAMES).for_each(|_| machine.run_frame_with(ninge_core::Input::new(), executor));
+    group.bench_function(format!("{rom_name}/{label}"), |b| {
+        b.iter(|| {
+            machine.run_frame_with(ninge_core::Input::new(), executor);
+            black_box(machine.frame_count())
+        });
+    });
+}
 
 fn bench_3d(c: &mut Criterion) {
     let mut group = c.benchmark_group("render_3d");
     ROMS_3D.iter().for_each(|name| {
-        let mut machine = Machine::new();
-        machine
-            .load_rom(rom(name))
-            .expect("test ROM has a valid header");
-        (0..WARM_UP_FRAMES).for_each(|_| machine.run_frame(ninge_core::Input::new()));
-        group.bench_function(*name, |b| {
-            b.iter(|| {
-                machine.run_frame(ninge_core::Input::new());
-                black_box(machine.frame_count())
-            });
+        bench_executor(&mut group, name, "sequential", &FrameExecutor::sequential());
+        POOL_THREADS.iter().for_each(|&threads| {
+            let executor = FrameExecutor::with_threads(threads).expect("a thread pool");
+            bench_executor(&mut group, name, &format!("pool-{threads}"), &executor);
         });
     });
     group.finish();

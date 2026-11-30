@@ -277,6 +277,22 @@ fn poweroff_app() -> App {
 }
 
 #[test]
+fn given_an_app_with_a_thread_pool_when_frames_run_then_the_machine_state_equals_the_sequential_app()
+ {
+    let pool = crate::executor::FrameExecutor::with_threads(2).expect("a pool of two threads");
+    // A fixed clock: the machine's clock chip reads the host's time, and two apps would otherwise
+    // see different seconds.
+    let mut pooled = poweroff_app().with_executor(pool).with_clock(|| 0);
+    let mut plain = poweroff_app().with_clock(|| 0);
+    run_frames(&mut pooled, 3);
+    run_frames(&mut plain, 3);
+    assert_eq!(
+        pooled.machine().map(ninge_core::Machine::save_state),
+        plain.machine().map(ninge_core::Machine::save_state)
+    );
+}
+
+#[test]
 fn given_a_lit_screen_when_choosing_the_pixels_then_they_are_unchanged() {
     let mut shown = Vec::new();
     show_pixels(&mut shown, &[1, 2, 0x00FF_FFFF], true);

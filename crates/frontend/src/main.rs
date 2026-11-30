@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `ninge` binary.
 
+use ninge::executor::FrameExecutor;
 use ninge::source::{StartError, open_recording, start as start_source};
 use std::process::ExitCode;
 
@@ -20,12 +21,15 @@ fn start() -> Result<(), StartError> {
     let options = ninge::cli::parse_args(std::env::args_os().skip(1)).map_err(StartError::Usage)?;
     let (source, save) = start_source(&options)?;
     let recorder = open_recording(&options, &source)?;
+    let executor = FrameExecutor::from_option(options.threads_3d)
+        .map_err(|e| StartError::Run(format!("starting the 3D thread pool: {e}")))?;
     let note = ninge::term::run(
         source,
         save,
         recorder,
         !options.no_audio,
         options.focus_pause,
+        executor,
     )
     .map_err(|e| StartError::Run(format!("{e:#}")))?;
     // After the terminal is restored, so a wrong detection is visible to the user.

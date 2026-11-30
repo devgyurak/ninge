@@ -84,7 +84,7 @@ Consequence for the model: a rasterizer that "writes only its own line" is not e
 marking is on. The model draws all polygons of the frame into depth, ID and edge-flag buffers,
 then resolves edges and fog into the colour and alpha buffer, so the resolve comes after the
 translucent polygons as well (the "reportedly" reading; see "Unverified"). For the line
-parallelism #52 wants, the per-line work is independent only after the neighbours' ID and depth
+parallelism of #52 (the frontend's thread pool), the per-line work is independent only after the neighbours' ID and depth
 lines exist: the pass is two phases, draw then resolve.
 
 ## Where the buffer lives and whether it is saved

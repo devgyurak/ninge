@@ -113,8 +113,8 @@ fn data_routine<const ARM9: bool, B: Bus>(number: u8, cpu: &mut Cpu<ARM9>, bus: 
             regs.set(3, absolute);
         }
         SQRT => cpu.regs_mut().set(0, math::sqrt(r0)),
-        CPU_SET => copy::cpu_set(bus, r0, r1, r2),
-        CPU_FAST_SET => copy::cpu_fast_set(bus, r0, r1, r2),
+        CPU_SET => copy::cpu_set::<ARM9, B>(bus, r0, r1, r2),
+        CPU_FAST_SET => copy::cpu_fast_set::<ARM9, B>(bus, r0, r1, r2),
         GET_CRC16 => {
             // The initial value is the low half of R0.
             let crc = misc::crc16_halfwords(bus, r0 as u16, r1, r2);

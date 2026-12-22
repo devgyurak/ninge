@@ -236,8 +236,16 @@ to the destination, in increasing order. Fill reads one unit at the source and w
 times. The addresses are used with their low bits dropped to the unit size (the bus ignores them,
 `arm9-memory-map.md`, "Alignment"). A count of 0 does nothing. The registers are left as they were.
 
-**CpuFastSet.** The same, but always 32-bit units, and the count is rounded up to a multiple of 8
-words: a count of 9 moves 16 words, a count of 1 fills 8.
+**CpuFastSet.** The same, but always 32-bit units. The count is any number of words: the DS moves
+what is left after the last block of 8 words one word at a time (the GBA rounded the count up to a
+multiple of 8). A count of 5 moves 5 words.
+
+**The ARM7's source check.** On the ARM7 both routines do nothing at all when the source starts or
+ends in the BIOS area (`0000_0000h`-`0000_3FFFh`), so that a program cannot copy the BIOS out. The
+ARM9 has no such check. This and the exact count are GBATEK's ("BIOS Memory Copy"). On a DS Lite
+cleancart.nds (#321) measured CpuFastSet copies of 5 and 13 words on the ARM9 (`ledgerine` item
+`bios-fastset-any-count`) and an ARM7 CpuSet from `1000h` (`bios-arm7-guard`); CpuFastSet's check and
+a source that only ends in the area were not measured.
 
 **GetCRC16.** CRC-16/MODBUS (`cart-header.md`, "The header CRC16") continued from `R0`, over `R2`
 bytes read as halfwords from `R1`: for each halfword the low byte, then the high byte. `R2` is
@@ -476,12 +484,12 @@ checks").
   `R3 = 1`, and for the overflow case the wrapped result (`R0 = 80000000h`, `R1 = 0`,
   `R3 = 80000000h`); both are choices, not findings. — `hle::swi::math::divide` — verify by a
   test ROM on hardware.
-- **CpuSet and CpuFastSet details.** That a count of 0 does nothing, that `R2` bits other than 0-20,
-  24 and 26 are ignored, and that CpuFastSet rounds its count up to a multiple of 8 words are the
-  model's (GBATEK may state the multiple of 8 as a requirement on the caller instead of a
-  round-up). Misaligned addresses are aligned down by the bus; the registers after the call are
-  left unchanged although the BIOS leaves them undefined; the source of a fill at an unaligned
-  address is aligned down. — `hle::swi::copy` — verify likewise.
+- **CpuSet and CpuFastSet details.** That a count of 0 does nothing and that `R2` bits other than
+  0-20, 24 and 26 are ignored are the model's. So is the exact extent of the ARM7's source check:
+  the model takes the end as the address after the last unit, and checks a fill over its whole
+  count although it reads one unit. Misaligned addresses are aligned down by the bus; the registers
+  after the call are left unchanged although the BIOS leaves them undefined; the source of a fill at
+  an unaligned address is aligned down. — `hle::swi::copy` — verify likewise.
 - **GetCRC16.** `R2` bytes are taken as `R2 / 2` halfwords, so an odd length leaves its last byte
   out; only `R0` is set and `R1`-`R3` are left as they were. — `hle::swi::misc` — verify
   likewise.

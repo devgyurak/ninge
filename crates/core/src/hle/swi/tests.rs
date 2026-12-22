@@ -212,7 +212,7 @@ proptest! {
 #[test]
 fn given_a_16_bit_copy_when_run_then_halfwords_move_and_nothing_else_is_written() {
     let mut bus = bus_with_words(&[0x2222_1111, 0x4444_3333]);
-    cpu_set(&mut bus, SRC, DST, 3);
+    cpu_set::<true, _>(&mut bus, SRC, DST, 3);
     assert_eq!(
         (
             words_at(&bus, DST, 2),
@@ -225,7 +225,7 @@ fn given_a_16_bit_copy_when_run_then_halfwords_move_and_nothing_else_is_written(
 #[test]
 fn given_a_32_bit_copy_when_run_then_words_move_in_order() {
     let mut bus = bus_with_words(&[1, 2, 3, 4]);
-    cpu_set(&mut bus, SRC, DST, WORD | 3);
+    cpu_set::<true, _>(&mut bus, SRC, DST, WORD | 3);
     assert_eq!(
         (
             words_at(&bus, DST, 4),
@@ -238,7 +238,7 @@ fn given_a_32_bit_copy_when_run_then_words_move_in_order() {
 #[test]
 fn given_a_16_bit_fill_when_run_then_the_source_is_read_once_and_written_count_times() {
     let mut bus = bus_with_words(&[0x0000_BEEF, 0x1111_1111]);
-    cpu_set(&mut bus, SRC, DST, FILL | 3);
+    cpu_set::<true, _>(&mut bus, SRC, DST, FILL | 3);
     assert_eq!(
         (words_at(&bus, DST, 2), bus.reads.len(), bus.writes.len()),
         (vec![0xBEEF_BEEF, 0xAAAA_BEEF], 1, 3)
@@ -248,7 +248,7 @@ fn given_a_16_bit_fill_when_run_then_the_source_is_read_once_and_written_count_t
 #[test]
 fn given_a_32_bit_fill_when_run_then_the_source_word_fills_count_words() {
     let mut bus = bus_with_words(&[0xDEAD_BEEF, 0x1111_1111]);
-    cpu_set(&mut bus, SRC, DST, FILL | WORD | 3);
+    cpu_set::<true, _>(&mut bus, SRC, DST, FILL | WORD | 3);
     assert_eq!(
         (words_at(&bus, DST, 4), bus.reads.len()),
         (
@@ -267,8 +267,8 @@ fn given_a_count_of_zero_when_run_in_every_mode_then_the_bus_is_not_touched() {
         .iter()
         .map(|&mode| {
             let mut bus = bus_with_words(&[1, 2]);
-            cpu_set(&mut bus, SRC, DST, mode);
-            cpu_fast_set(&mut bus, SRC, DST, mode);
+            cpu_set::<true, _>(&mut bus, SRC, DST, mode);
+            cpu_fast_set::<true, _>(&mut bus, SRC, DST, mode);
             bus.reads.len() + bus.writes.len()
         })
         .collect();
@@ -279,7 +279,7 @@ fn given_a_count_of_zero_when_run_in_every_mode_then_the_bus_is_not_touched() {
 fn given_control_bits_other_than_the_count_fill_and_width_when_run_then_they_are_ignored() {
     let mut bus = bus_with_words(&[0x0002_0001, 0x0004_0003]);
     // Bits 21-23, 25, 29 and 31 set (not 24 or 26): the count stays 2 and the copy is 16-bit.
-    cpu_set(&mut bus, SRC, DST, 0xA2E0_0002);
+    cpu_set::<true, _>(&mut bus, SRC, DST, 0xA2E0_0002);
     assert_eq!(
         (words_at(&bus, DST, 2), bus.writes.len()),
         (vec![0x0002_0001, 0xAAAA_AAAA], 2)
@@ -289,44 +289,38 @@ fn given_control_bits_other_than_the_count_fill_and_width_when_run_then_they_are
 #[test]
 fn given_unaligned_addresses_when_copying_words_then_both_are_aligned_down() {
     let mut bus = bus_with_words(&[0x0403_0201, 0x0807_0605]);
-    cpu_set(&mut bus, SRC + 1, DST + 3, WORD | 1);
+    cpu_set::<true, _>(&mut bus, SRC + 1, DST + 3, WORD | 1);
     assert_eq!(words_at(&bus, DST, 2), vec![0x0403_0201, 0xAAAA_AAAA]);
 }
 
-#[test]
-fn given_a_fast_copy_when_the_count_is_not_a_multiple_of_8_then_it_rounds_up_to_the_next_8_words() {
-    let source: Vec<u32> = (1..=20).collect();
-    let moved: Vec<u32> = [1, 8, 9, 16, 17]
-        .iter()
-        .map(|&count| {
-            let mut bus = bus_with_words(&source);
-            cpu_fast_set(&mut bus, SRC, DST, count);
-            bus.writes.len() as u32
-        })
-        .collect();
-    assert_eq!(moved, [8, 8, 16, 16, 24]);
-}
-
-#[test]
-fn given_a_fast_copy_of_nine_words_when_run_then_sixteen_words_are_copied_and_the_17th_is_untouched()
- {
+/// The destination of a CpuFastSet of `count` words, up to the first word it left alone.
+fn fast_copied(count: u32) -> Vec<u32> {
     let source: Vec<u32> = (1..=20).collect();
     let mut bus = bus_with_words(&source);
-    cpu_fast_set(&mut bus, SRC, DST, 9);
-    assert_eq!(
-        (words_at(&bus, DST, 16), words_at(&bus, DST + 64, 1)),
-        ((1..=16).collect::<Vec<u32>>(), vec![0xAAAA_AAAA])
-    );
+    cpu_fast_set::<true, _>(&mut bus, SRC, DST, count);
+    words_at(&bus, DST, 21)
+        .into_iter()
+        .take_while(|&word| word != 0xAAAA_AAAA)
+        .collect()
 }
 
 #[test]
-fn given_a_fast_fill_of_one_word_when_run_then_eight_words_are_filled_from_one_read() {
+fn given_a_fast_copy_of_any_count_when_run_then_exactly_that_many_words_move() {
+    let moved: Vec<Vec<u32>> = [1, 5, 8, 9, 13, 16].map(fast_copied).to_vec();
+    let expected: Vec<Vec<u32>> = [1, 5, 8, 9, 13, 16]
+        .map(|count| (1..=count).collect())
+        .to_vec();
+    assert_eq!(moved, expected);
+}
+
+#[test]
+fn given_a_fast_fill_of_five_words_when_run_then_five_words_are_filled_from_one_read() {
     let mut bus = bus_with_words(&[0x1234_5678, 0]);
-    cpu_fast_set(&mut bus, SRC, DST, FILL | 1);
+    cpu_fast_set::<true, _>(&mut bus, SRC, DST, FILL | 5);
     assert_eq!(
-        (words_at(&bus, DST, 9), bus.reads.len()),
+        (words_at(&bus, DST, 6), bus.reads.len()),
         (
-            vec![0x1234_5678; 8]
+            vec![0x1234_5678; 5]
                 .into_iter()
                 .chain([0xAAAA_AAAA])
                 .collect(),
@@ -335,14 +329,42 @@ fn given_a_fast_fill_of_one_word_when_run_then_eight_words_are_filled_from_one_r
     );
 }
 
+/// The accesses a copy of 8 words makes from each source in `sources`, by CpuSet and by CpuFastSet.
+fn accesses_from<const ARM9: bool>(sources: &[u32]) -> Vec<(usize, usize)> {
+    sources
+        .iter()
+        .map(|&src| {
+            let mut slow = bus_with_words(&[]);
+            cpu_set::<ARM9, _>(&mut slow, src, DST, WORD | 8);
+            let mut fast = bus_with_words(&[]);
+            cpu_fast_set::<ARM9, _>(&mut fast, src, DST, 8);
+            (slow.writes.len(), fast.writes.len())
+        })
+        .collect()
+}
+
+/// Sources in the ARM7's BIOS area, at its last word, and running into it from the top of memory;
+/// then the first address past the area.
+const BIOS_SOURCES: [u32; 4] = [0x1000, 0x3FFC, 0xFFFF_FFF0, 0x4000];
+
+#[test]
+fn given_a_source_in_the_bios_area_when_the_arm7_copies_then_nothing_is_written() {
+    assert_eq!(
+        accesses_from::<false>(&BIOS_SOURCES),
+        [(0, 0), (0, 0), (0, 0), (8, 8)]
+    );
+}
+
+#[test]
+fn given_the_same_sources_when_the_arm9_copies_then_every_copy_runs() {
+    assert_eq!(accesses_from::<true>(&BIOS_SOURCES), [(8, 8); 4]);
+}
+
 #[test]
 fn given_the_width_bit_when_the_fast_set_runs_then_the_units_are_always_words() {
     let mut bus = bus_with_words(&[7, 8]);
-    cpu_fast_set(&mut bus, SRC, DST, 1);
-    assert_eq!(
-        bus.writes.iter().map(|w| w.0).collect::<Vec<_>>(),
-        vec![4; 8]
-    );
+    cpu_fast_set::<true, _>(&mut bus, SRC, DST, 1);
+    assert_eq!(bus.writes, [(4, DST)]);
 }
 
 // ------------------------------------------------------------------------------- GetCRC16

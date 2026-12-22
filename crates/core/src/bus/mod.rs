@@ -3,8 +3,10 @@
 //! and the shared WRAM in `Memory`, the registers in `Io` (`docs/hw/arm9-memory-map.md`,
 //! `docs/hw/vram-banks.md`, `docs/hw/wramcnt.md`).
 
+mod access;
 mod memory;
 mod view;
+pub(crate) use access::{Arm7Timing, MAX_ARM7_STEP};
 
 #[cfg(test)]
 pub use memory::Region;

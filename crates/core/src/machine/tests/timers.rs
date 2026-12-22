@@ -443,11 +443,12 @@ fn given_a_timer_started_by_a_rom_store_when_the_store_has_run_then_the_event_is
 #[test]
 fn given_a_timer_started_by_an_arm7_rom_store_when_the_store_has_run_then_the_event_is_32_cycles_after_it()
  {
-    // The ARM7 runs one instruction per 2 cycles: the sixth is at its clock 10, and it is
-    // executed once the ARM9 has reached 11.
+    // The ARM7's first instruction takes 18 master cycles and the next four 4 each
+    // (`memory-timing.md`, "ARM7"): the sixth is at its clock 34, and it is executed once the ARM9
+    // has reached 35.
     let mut m = booted(&rom_with(&SPIN, &TIMER_WRITER));
-    step(&mut m, 11);
-    assert_eq!(timer_events(&m), vec![(10 + 32, kind7(0))]);
+    step(&mut m, 35);
+    assert_eq!(timer_events(&m), vec![(34 + 32, kind7(0))]);
 }
 
 // ---------------------------------------------------------------------------- scheduler ties
@@ -758,7 +759,9 @@ fn given_the_arm9_queues_an_event_past_the_target_when_a_round_runs_then_both_cp
     run_round(&mut m);
     assert_eq!(
         (m.scheduler.now(), m.inspect().arm7_clock()),
-        (SLICE, SLICE)
+        // The ARM7's two `mov` take 18 and 4 and each `b .` 4 + 18 + 4 (`memory-timing.md`, "ARM7"):
+        // the second `b .` starts at 48, inside the slice, and ends past it.
+        (SLICE, 18 + 4 + 2 * 26)
     );
 }
 
@@ -784,8 +787,8 @@ fn rounds_until_now_reaches(m: &mut Machine, time: u64) {
 fn given_the_arm9_queues_an_event_mid_round_when_the_round_ends_then_the_arm7_ran_only_up_to_that_event()
  {
     // The ARM9 queues the overflow at 7 during the first round. The ARM7 runs to 7, not to the
-    // old target 64: its instructions start at clocks 0, 2, 4 and 6, and the one at 6 finishes
-    // at 8, past the event (`scheduler.md`, "Cost per instruction"). `mov` + 3 `add` give r0 = 3.
+    // old target 64: its first instruction, the `mov`, takes 18 (`memory-timing.md`, "ARM7"), so no
+    // `add` runs. Up to 64 it would run 12 of them.
     let mut m = booted(&rom_with(&ONE_TICK_WRITER, &arm7_counter()));
     rounds_until_now_reaches(&mut m, ONE_TICK_OVERFLOW_AT);
     assert_eq!(
@@ -794,7 +797,7 @@ fn given_the_arm9_queues_an_event_mid_round_when_the_round_ends_then_the_arm7_ra
             m.inspect().arm7_clock(),
             m.scheduler.now()
         ),
-        (3, 8, ONE_TICK_OVERFLOW_AT)
+        (0, 18, ONE_TICK_OVERFLOW_AT)
     );
 }
 
@@ -970,4 +973,23 @@ fn given_a_state_whose_timer_control_is_valid_when_patched_to_the_same_value_the
     // proves the harness finds the right byte, so the refusal above is about the unused bit.
     let bytes = bytes_with_arm9_control(0x04).expect("the timer block is found once");
     assert_eq!(machine().load_state(&bytes), Ok(()));
+}
+
+#[test]
+fn given_an_arm7_ahead_of_an_overflow_when_it_is_stepped_then_the_instruction_sees_the_irq() {
+    // The ARM7 is 40 cycles into the future, past its timer's overflow at 32, as after a long
+    // instruction. A round would fire the overflow before the ARM7 runs on, and so does a step.
+    let mut m = booted(&rom_with(
+        &SPIN,
+        &[
+            0xE3A0_0404, // mov r0, #0x04000000
+            0xE590_1214, // ldr r1, [r0, #0x214]: IF
+            B_SELF,
+        ],
+    ));
+    m.step_arm7();
+    set7(&mut m, 0, RELOAD_16_TICKS, START | IRQ);
+    m.arm7_clock += 40;
+    m.step_arm7();
+    assert_eq!(m.inspect().arm7().regs().get(1), 1 << 3);
 }

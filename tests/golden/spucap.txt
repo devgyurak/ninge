@@ -6,4 +6,5 @@
 # every output sample, the settling between plateaus included. Phase E (the addition for the mixer) is this
 # emulator's model, unverified on hardware (docs/hw/sound-capture.md).
 # Each start of a channel is silent for its first 3 samples (docs/hw/spu.md, "Position").
-frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=8a65bbc42e133c80
+# The phases are 195 ticks of timer 0 at F/1024 apart.
+frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=5622512f77913bc0

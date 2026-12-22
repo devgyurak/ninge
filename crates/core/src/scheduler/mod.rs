@@ -384,7 +384,7 @@ pub(crate) fn run_round<P: Participants>(participants: &mut P) {
 }
 
 /// Brings the ARM9 and the events up to an ARM7 clock that a lone ARM7 step moved ahead: the master
-/// clock follows it until the ARM7 leads by less than one instruction, the settled state a
+/// clock follows it until the ARM7 leads by less than its shortest instruction, a settled state a
 /// savestate load accepts (`scheduler.md`, "Debugger single-step"). It ends when a pass moved
 /// neither the clock nor an event: a pass that only fired due events (the clock stands at an
 /// event's time) still counts as progress, since the next pass can then run the ARM9 on.

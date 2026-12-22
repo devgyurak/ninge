@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The whole emulated machine: [`Machine`], the one struct that owns all emulator state.
 
-use crate::bus::{Arm7View, Arm9View, Memory, TcmConfig};
+use crate::bus::{Arm7Timing, Arm7View, Arm9View, Memory, TcmConfig};
 use crate::cart::{Header, SaveError, SaveType};
 use crate::cpu::{ARM7_INSTRUCTION_COST, ARM9_INSTRUCTION_COST, Cpu};
 use crate::gpu2d::Pixel3d;
@@ -77,6 +77,8 @@ pub struct Machine {
     // The ARM7 and its clock in master cycles; the scheduler (`docs/hw/scheduler.md`).
     pub(crate) arm7: Cpu<false>,
     pub(crate) arm7_clock: u64,
+    // Where the ARM7's next opcode fetch continues the last (`docs/hw/memory-timing.md`).
+    pub(crate) arm7_timing: Arm7Timing,
     // The master time the ARM9 is held until by a full geometry FIFO; 0 or the past: not held.
     pub(crate) arm9_hold_until: u64,
     pub(crate) scheduler: Scheduler,
@@ -160,11 +162,19 @@ fn arm7_instruction(arm7: &mut Cpu<false>, bios: &mut SwiRecord, view: &mut Arm7
     }
     let irq = view.io().irq7().line();
     view.begin_step(view.clock(), view.master_clock());
+    // An instruction, and an interrupt entry, take what their accesses take, the fetch included, and
+    // no less than one cycle; the BIOS's work has its own cost (`docs/hw/memory-timing.md`).
+    // TODO(hw-unverified): that an entry costs its two fetches and no more (`memory-timing.md`,
+    // "Unverified").
+    let accesses = |cost: u64, view: &Arm7View<'_>| cost.max(view.timing().spent());
     let cost = match arm7.take_interrupt(view, irq, false) {
-        Some(cost) => cost,
+        Some(cost) => accesses(cost, view),
         None => match crate::hle::enter(arm7, view, bios) {
             Some(cost) => cost,
-            None => arm7.step(view),
+            None => {
+                let cost = arm7.step(view);
+                accesses(cost, view)
+            }
         },
     };
     // The next instruction must not run: the halt takes effect between the two.
@@ -174,8 +184,8 @@ fn arm7_instruction(arm7: &mut Cpu<false>, bios: &mut SwiRecord, view: &mut Arm7
 
 /// Halts the ARM7 when a write through `view` asked it to: a HALTCNT write of the halt mode, from
 /// an instruction, a DMA unit or a sound capture (`docs/hw/interrupts.md`, "HALTCNT"). The one
-/// place that takes the request; [`Machine::with_arm7_bus`] calls it after any work on the ARM7's
-/// bus, and the instruction loop after each instruction as well.
+/// place that takes the request; [`Machine::with_arm7_bus`] and [`Machine::with_arm7_unit_bus`] call
+/// it after any work on the ARM7's bus, and the instruction loop after each instruction as well.
 fn halt_if_asked(arm7: &mut Cpu<false>, view: &mut Arm7View<'_>) {
     if view.take_halt() {
         arm7.set_halted(true);
@@ -208,6 +218,7 @@ impl Machine {
             io: Io::new(),
             arm7: Cpu::new(),
             arm7_clock: 0,
+            arm7_timing: Arm7Timing::default(),
             arm9_hold_until: 0,
             scheduler: Scheduler::new(),
             round: None,
@@ -441,10 +452,12 @@ impl Machine {
             return;
         }
         self.finish_round();
+        // The ARM7 may be ahead already, by what is left of its last instruction: the ARM9 and the
+        // events come first, as in a round, so the step sees what they did in that time.
+        crate::scheduler::catch_up(self, self.arm7_clock);
         self.step_arm7_instruction();
-        // The ARM9 and the events catch up to the ARM7's clock, which the step moved ahead.
-        let target = self.arm7_clock;
-        crate::scheduler::catch_up(self, target);
+        // They catch up to the ARM7's clock again, which the step moved ahead.
+        crate::scheduler::catch_up(self, self.arm7_clock);
     }
 
     /// Runs what is left of the round a stop of [`Machine::run_until`] interrupted, with no stop
@@ -462,10 +475,28 @@ impl Machine {
         self.with_arm7_bus(arm7_instruction);
     }
 
+    /// Runs `work`, a DMA unit or a sound capture, on the ARM7's bus view at the master clock: it is
+    /// not the ARM7, so it neither takes the ARM7's time nor waits for the end of the instruction
+    /// the ARM7 is in, which its clock may already be past. Halts the ARM7 as
+    /// [`Machine::with_arm7_bus`] does.
+    fn with_arm7_unit_bus<R>(&mut self, work: impl FnOnce(&mut Arm7View<'_>) -> R) -> R {
+        let now = self.scheduler.now();
+        let mut view = Arm7View::new(
+            &mut self.memory,
+            &mut self.io,
+            &mut self.scheduler,
+            &self.rom,
+            now,
+        );
+        let result = work(&mut view);
+        halt_if_asked(&mut self.arm7, &mut view);
+        result
+    }
+
     /// Runs `work` on the ARM7's bus view at the ARM7's clock, keeps the clock the view leaves and
     /// then halts the ARM7 if a write in `work` asked to ([`halt_if_asked`]). Every path that
-    /// writes through the ARM7's bus while the machine runs (its instructions, a DMA unit, a sound
-    /// capture) builds its view here, so a new one acts on the halt request without naming it.
+    /// writes through the ARM7's bus while the machine runs builds its view here or in
+    /// [`Machine::with_arm7_unit_bus`], so a new one acts on the halt request without naming it.
     pub(crate) fn with_arm7_bus<R>(
         &mut self,
         work: impl FnOnce(&mut Cpu<false>, &mut SwiRecord, &mut Arm7View<'_>) -> R,
@@ -476,10 +507,12 @@ impl Machine {
             &mut self.scheduler,
             &self.rom,
             self.arm7_clock,
-        );
+        )
+        .with_timing(self.arm7_timing);
         let result = work(&mut self.arm7, &mut self.bios.arm7, &mut view);
         halt_if_asked(&mut self.arm7, &mut view);
         self.arm7_clock = view.clock();
+        self.arm7_timing = view.timing();
         result
     }
 

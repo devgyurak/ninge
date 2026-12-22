@@ -4,6 +4,7 @@
 //! the TCM configuration copied from CP15 before the step.
 
 use super::Memory;
+use super::access::Arm7Timing;
 use crate::cpu::{Bus, Cp15, Tcm};
 use crate::io::device::{Width, Written};
 use crate::io::map::{Owner, decode};
@@ -409,6 +410,8 @@ pub struct Arm7View<'a> {
     /// A write asked the ARM7 to halt and the owner of the view has not taken it yet
     /// ([`Arm7View::take_halt`]).
     halt: bool,
+    /// What the accesses of the instruction in progress have cost.
+    timing: Arm7Timing,
 }
 
 impl<'a> Arm7View<'a> {
@@ -433,7 +436,19 @@ impl<'a> Arm7View<'a> {
             now: clock,
             floor,
             halt: false,
+            timing: Arm7Timing::default(),
         }
+    }
+
+    /// Goes on from the timing state `timing`, which the machine kept from the last instruction.
+    pub(crate) fn with_timing(mut self, timing: Arm7Timing) -> Self {
+        self.timing = timing;
+        self
+    }
+
+    /// The timing state to keep for the next instruction, and what this one's accesses took.
+    pub(crate) fn timing(&self) -> Arm7Timing {
+        self.timing
     }
 
     /// A new instruction starts at the ARM7 clock `now`; an event it schedules fires no earlier
@@ -441,6 +456,7 @@ impl<'a> Arm7View<'a> {
     pub(crate) fn begin_step(&mut self, now: u64, floor: u64) {
         self.now = now;
         self.floor = floor;
+        self.timing.begin();
     }
 
     /// The register devices, for the interrupt line and the wake test between instructions.
@@ -484,33 +500,44 @@ impl<'a> Arm7View<'a> {
 }
 
 impl Bus for Arm7View<'_> {
+    fn branch(&mut self) {
+        self.timing.branch();
+    }
     fn fetch32(&mut self, addr: u32) -> u32 {
+        self.timing.fetch(addr, 4);
         u32::from_le_bytes(self.access().fetch(addr))
     }
     fn fetch16(&mut self, addr: u32) -> u16 {
+        self.timing.fetch(addr, 2);
         u16::from_le_bytes(self.access().fetch(addr))
     }
     fn read8(&mut self, addr: u32) -> u8 {
+        self.timing.data(addr, 1);
         u8::from_le_bytes(self.access().read(addr))
     }
     fn read16(&mut self, addr: u32) -> u16 {
+        self.timing.data(addr, 2);
         u16::from_le_bytes(self.access().read(addr))
     }
     fn read32(&mut self, addr: u32) -> u32 {
+        self.timing.data(addr, 4);
         u32::from_le_bytes(self.access().read(addr))
     }
     // The ARM7 cannot reach the geometry block, the only source of a stall.
     fn write8(&mut self, addr: u32, value: u8) {
+        self.timing.data(addr, 1);
         let written = self.access().write(addr, value.to_le_bytes());
         debug_assert_eq!(written.stall, 0, "the ARM7 never stalls");
         self.halt |= written.halt;
     }
     fn write16(&mut self, addr: u32, value: u16) {
+        self.timing.data(addr, 2);
         let written = self.access().write(addr, value.to_le_bytes());
         debug_assert_eq!(written.stall, 0, "the ARM7 never stalls");
         self.halt |= written.halt;
     }
     fn write32(&mut self, addr: u32, value: u32) {
+        self.timing.data(addr, 4);
         let written = self.access().write(addr, value.to_le_bytes());
         debug_assert_eq!(written.stall, 0, "the ARM7 never stalls");
         self.halt |= written.halt;

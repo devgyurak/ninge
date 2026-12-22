@@ -384,9 +384,11 @@ fn given_waitbyloop_with_a_count_of_3_when_twelve_loop_steps_ran_then_the_caller
 }
 
 #[test]
-fn given_waitbyloop_with_a_count_of_3_on_the_arm7_when_it_returns_then_its_clock_moved_by_15_instructions()
+fn given_waitbyloop_with_a_count_of_3_on_the_arm7_when_it_returns_then_its_clock_moved_by_52_cycles()
  {
-    // The entry is 3 instructions and the loop 4 * 3; an ARM7 instruction is 2 master cycles.
+    // In bus cycles of 2 master cycles (`memory-timing.md`, "ARM7"): the `mov` in main RAM is a
+    // first fetch, 9; the `swi` a following fetch, 2, and two from the BIOS, 1 each. The trap and
+    // the loop are the BIOS's own work: 1 and 4 * 3.
     let mut m = arm7_running(&wait_by_loop_program(mov_r0(3)));
     let started = m.inspect().arm7_clock();
     step7(&mut m, WAIT_ENTRY_STEPS + 12);
@@ -397,7 +399,7 @@ fn given_waitbyloop_with_a_count_of_3_on_the_arm7_when_it_returns_then_its_clock
             regs.get(15),
             regs.get(0)
         ),
-        (30, AFTER_SWI_PC7, 0)
+        (2 * (9 + 4 + 1 + 12), AFTER_SWI_PC7, 0)
     );
 }
 

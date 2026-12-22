@@ -14,6 +14,9 @@
 ///
 /// Decided in #76.
 pub trait Bus {
+    /// The PC was written: the next fetch follows no other one, wherever it goes. Only a bus that
+    /// times its accesses needs to know (`docs/hw/memory-timing.md`).
+    fn branch(&mut self) {}
     /// Fetches a 32-bit ARM opcode from `addr`.
     fn fetch32(&mut self, addr: u32) -> u32;
     /// Fetches a 16-bit Thumb opcode from `addr`.

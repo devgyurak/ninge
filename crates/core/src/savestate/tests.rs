@@ -19,8 +19,8 @@ use crate::scheduler::LineEvent;
 use crate::{Buttons, Input, Machine, Screen, StopReason, StopSet};
 
 /// Length and FNV-1a 64 of a power-on machine's savestate: pins the layout (see the test).
-const PINNED_LEN: usize = 5_578_236;
-const PINNED_HASH: u64 = 0x0026_0f15_4bb2_1fdc;
+const PINNED_LEN: usize = 5_578_237;
+const PINNED_HASH: u64 = 0x10e1_61f5_a3d7_b501;
 /// The same pin for `counter_rom` after 2 frames: a non-`None` header, non-zero registers and RAM,
 /// so a reordered `Header` or `Cpu` field changes it (the power-on pin cannot see those). The hash
 /// moved when direct boot began setting WRAMCNT = 3 (one register byte and the shared-WRAM
@@ -125,8 +125,8 @@ const PINNED_HASH: u64 = 0x0026_0f15_4bb2_1fdc;
 /// Version 59: each of the 16 sound channels' last level and the level Hold keeps over a restart, one
 /// zero byte each at power-on, grew both states by 32.
 /// Version 60: the count of polygons a full RAM dropped, one zero byte in both states.
-const PINNED_BOOTED_LEN: usize = 6_168_160;
-const PINNED_BOOTED_HASH: u64 = 0xc149_4096_e0da_80f6;
+const PINNED_BOOTED_LEN: usize = 6_168_162;
+const PINNED_BOOTED_HASH: u64 = 0x72d9_2279_21e4_d878;
 /// Bytes before the encoded machine.
 const HEADER_LEN: usize = 28;
 /// The main-RAM word the counter program increments (outside the 0x100-byte ARM9 binary).
@@ -1042,11 +1042,12 @@ fn given_a_state_whose_arm7_register_bank_disagrees_with_its_cpsr_mode_when_load
 }
 
 #[test]
-fn given_a_state_whose_arm7_clock_is_3_cycles_ahead_of_now_when_loaded_then_it_is_corrupt_and_the_target_is_unchanged()
+fn given_a_state_whose_arm7_clock_is_256_cycles_ahead_of_now_when_loaded_then_it_is_corrupt_and_the_target_is_unchanged()
  {
+    // More than any ARM7 instruction takes (`scheduler.md`, "Savestate checks").
     let rom = counter_rom();
     let mut saver = booted(&rom, 1);
-    saver.arm7_clock = saver.scheduler.now + 3;
+    saver.arm7_clock = saver.scheduler.now + 256;
     assert_eq!(
         load_onto_fresh(&rom, &saver),
         (Err(SavestateError::Corrupt), true)
@@ -1059,6 +1060,15 @@ fn given_a_state_whose_arm7_clock_is_one_cycle_ahead_of_now_when_loaded_then_it_
     let rom = counter_rom();
     let mut saver = booted(&rom, 1);
     saver.arm7_clock = saver.scheduler.now + 1;
+    assert_eq!(load_onto_fresh(&rom, &saver).0, Ok(()));
+}
+
+#[test]
+fn given_a_state_whose_arm7_clock_is_128_cycles_ahead_of_now_when_loaded_then_it_is_accepted() {
+    // The longest ARM7 instruction, a load of 16 registers in main RAM, takes 128 master cycles.
+    let rom = counter_rom();
+    let mut saver = booted(&rom, 1);
+    saver.arm7_clock = saver.scheduler.now + 128;
     assert_eq!(load_onto_fresh(&rom, &saver).0, Ok(()));
 }
 

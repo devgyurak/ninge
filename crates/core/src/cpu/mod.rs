@@ -32,8 +32,10 @@ use serde::{Deserialize, Serialize};
 /// Master cycles one ARM9 instruction costs (`scheduler.md`, "Cost per instruction").
 // TODO(hw-unverified): ignores waitstates and multi-cycle instructions (`scheduler.md`, "Unverified").
 pub const ARM9_INSTRUCTION_COST: u64 = 1;
-/// Master cycles one ARM7 instruction costs (`scheduler.md`, "Cost per instruction").
-// TODO(hw-unverified): ignores waitstates and multi-cycle instructions (`scheduler.md`, "Unverified").
+/// The least master cycles one ARM7 instruction costs: one bus cycle, that of its opcode fetch. The
+/// machine adds what its accesses take (`memory-timing.md`, "ARM7").
+// TODO(hw-unverified): ignores the cycles an instruction spends inside the CPU (`memory-timing.md`,
+// "Unverified").
 pub const ARM7_INSTRUCTION_COST: u64 = 2;
 
 /// One ARM core. `ARM9` selects the ARMv5TE behavior over ARMv4T at compile time.
@@ -158,7 +160,8 @@ impl<const ARM9: bool> Cpu<ARM9> {
         self.cp15.write(crn, crm, opc2, value);
     }
 
-    /// Master cycles one instruction costs this CPU, which is also what an interrupt entry costs.
+    /// Master cycles one instruction costs this CPU, which is also what an interrupt entry costs; for
+    /// the ARM7 the least it costs.
     pub(crate) const INSTRUCTION_COST: u64 = match ARM9 {
         true => ARM9_INSTRUCTION_COST,
         false => ARM7_INSTRUCTION_COST,

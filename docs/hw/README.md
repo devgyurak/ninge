@@ -27,6 +27,7 @@ File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,
 **Memory**
 
 - [Memory map](memory-map.md)
+- [Memory timing: how long the CPUs' bus accesses take](memory-timing.md)
 - [ARM9 memory map: main RAM, TCM, unmapped space](arm9-memory-map.md)
 - [Shared WRAM and WRAMCNT](wramcnt.md)
 - [VRAM banks (bank A: LCDC mode and engine A BG)](vram-banks.md)

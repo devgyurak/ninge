@@ -3,8 +3,8 @@
 @ no crt0. Loaded and entered at 0x02380000 (docs/hw/cart-header.md).
 @
 @ Four channels each loop 16 bytes of one constant PCM8 value, so the output is a steady level
-@ that the registers decide, and the ROM steps through nine settings with a busy wait between them
-@ (about 200 output samples each):
+@ that the registers decide, and the ROM steps through nine settings with a timed wait between them
+@ (about 195 output samples each):
 @   channel 0: byte 40h (4000h), panning 0 (left).     channel 1: byte 20h (2000h), panning 127.
 @   channel 2: byte 10h (1000h), panning 64 (centre).  channel 3: byte 08h (0800h), panning 0.
 @ Every channel has volume 127 when it is on; a channel that is off has volume 0 but still plays.
@@ -20,14 +20,21 @@
     .equ SOUNDBIAS, 0x04000504
     .equ DATA, 0x02008000
     .equ TMR, 0xFE00
-    .equ WAIT, 100000
+    .equ TM0, 0x04000100
+    .equ WAIT, 195
 
-    @ Busy wait of WAIT iterations of two instructions each (4 master cycles an iteration).
+    @ Waits WAIT ticks of timer 0 at F/1024 (195 * 2048 = 399,360 master cycles, about 195 output
+    @ samples), so the wait does not depend on how fast the CPU runs.
     .macro DELAY
-    ldr r9, =WAIT
+    ldr r9, =TM0
+    mov r12, #0
+    str r12, [r9]
+    mov r12, #0x00830000        @ start, F/1024, reload 0
+    str r12, [r9]
 1:
-    subs r9, r9, #1
-    bne 1b
+    ldrh r12, [r9]
+    cmp r12, #WAIT
+    blo 1b
     .endm
 
     @ Channel \x: SAD = DATA + 16 * x, TMR, PNT 0, LEN 4 words (16 bytes).

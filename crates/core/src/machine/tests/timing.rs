@@ -691,11 +691,12 @@ fn given_no_event_within_a_slice_and_none_queued_when_a_round_runs_then_both_cpu
  {
     // The first queued event is HBlank at 3,212, far past one slice, and both programs are `b .`,
     // so nothing is queued mid-round: the ARM9 and the ARM7 both reach now + SLICE
-    // (`scheduler.md`, "Interleaving").
+    // (`scheduler.md`, "Interleaving"). The ARM7's first `b .` takes 18 + 18 + 4 and the next one 4 +
+    // 18 + 4 (`memory-timing.md`, "ARM7"), so the one that starts at 40 ends past the slice.
     let mut m = machine();
     run_round(&mut m);
     assert_eq!(
         (m.scheduler.now(), m.inspect().arm7_clock()),
-        (SLICE, SLICE)
+        (SLICE, 40 + 26)
     );
 }

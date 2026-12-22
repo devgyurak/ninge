@@ -335,6 +335,19 @@ fn given_each_arm9_channel_with_the_irq_bit_when_its_transfer_ends_then_if_bit_8
     assert_eq!(arm9_irq_failures(), vec![]);
 }
 
+#[test]
+fn given_an_arm7_ahead_of_the_clock_when_its_dma_starts_a_timer_then_the_timer_starts_at_the_clock()
+{
+    // The unit moves at the event's time, 0, whatever instruction the ARM7 is in: an F/1 timer with
+    // 16 ticks to go overflows 32 master cycles later (`timers.md`, "Clock").
+    let mut m = machine();
+    m.bus9().write32(SRC, 0x00C0_FFF0);
+    set7(&mut m, 0, 0, SRC, 0x0400_0100, ENABLE | WORD | 1);
+    m.arm7_clock = 100;
+    run_round(&mut m);
+    assert_eq!(m.scheduler.next_time(), Some(32));
+}
+
 /// `(channel, IF)` for each ARM7 channel that does not raise exactly IF bit 8 + n on the ARM7.
 fn arm7_irq_failures() -> Vec<(u32, u32)> {
     (0..4)

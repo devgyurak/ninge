@@ -266,14 +266,14 @@ fn given_an_enabled_pending_irq_when_the_arm7_steps_then_it_enters_irq_mode_with
 }
 
 #[test]
-fn given_an_enabled_pending_irq_when_the_arm7_steps_then_the_entry_replaces_the_instruction_and_costs_one_instruction()
+fn given_an_enabled_pending_irq_when_the_arm7_steps_then_the_entry_replaces_the_instruction_and_costs_its_two_fetches()
  {
     let mut m = prepared7(ALL_ON);
     m.step_arm7_instruction();
-    // ARM7 cost 2 master cycles.
+    // Two fetches from the BIOS, 2 master cycles each (`memory-timing.md`, "ARM7").
     assert_eq!(
         (m.inspect().arm7().regs().get(0), m.inspect().arm7_clock()),
-        (0, 2)
+        (0, 4)
     );
 }
 

@@ -22,7 +22,8 @@ The first half of this note is hardware; the second half is the model ninge choo
 
 The ARM9 clock is therefore exactly twice the ARM7 clock. GBATEK adds that the full ARM9 rate
 only holds for accesses that stay inside the cache and the TCM; any other access waits for the
-bus and takes several cycles. How many is a separate topic (waitstates, Phase 8).
+bus and takes several cycles. How many is in
+`memory-timing.md`.
 
 ### Frame timing
 
@@ -55,20 +56,19 @@ advances in steps of 2.
 ### Cost per instruction
 
 - One ARM9 instruction costs 1 master cycle.
-- One ARM7 instruction costs 2 master cycles (1 ARM7 cycle).
-- The cost is the return value of `Cpu::step`, and of `Cpu::take_interrupt` when it takes an
-  interrupt: an interrupt entry costs the same as an instruction. The machine advances the CPU's
-  clock by what the call returns. The constants live with the CPU (`cpu/mod.rs`), which does not
-  depend on the scheduler.
+- One ARM7 instruction costs what its bus accesses take, at least 2 master cycles (1 ARM7 cycle):
+  `memory-timing.md`, "ARM7". An idle step of a halted ARM7 costs 2.
+- `Cpu::step`, and `Cpu::take_interrupt` when it takes an interrupt, return the fixed part; the
+  ARM7's bus view adds up the accesses, and the machine advances the clock by the larger of the
+  two. The constants live with the CPU (`cpu/mod.rs`), which does not depend on the scheduler.
 - A step cannot tell the bus view its own end time, so the caller hands the view a **floor**: the
   earliest time an event the step schedules may fire (`timers.md`, "Model"). It is the clock plus
   the instruction cost for the ARM9 and the master clock for the ARM7. A savestate's bound on the
-  ARM7's lead over the master clock uses the same cost; once costs vary it becomes the largest
-  cost.
+  ARM7's lead over the master clock is more than any instruction takes (`MAX_ARM7_STEP`).
 
-With these costs a frame gives the ARM9 1,120,380 instructions and the ARM7 560,190. This is
-the best-case "one cycle per instruction" reading of the clock ratio: it ignores the waitstates
-GBATEK describes, multi-cycle instructions, and cache misses.
+With these costs a frame gives the ARM9 1,120,380 instructions. This is the best-case "one cycle
+per instruction" reading of its clock: it ignores the waitstates GBATEK describes, multi-cycle
+instructions, and cache misses.
 
 ### Events
 
@@ -146,8 +146,8 @@ One round works like this:
    Call the clock where it stopped `stop`; it is the ARM9's actual clock, so it stays right when
    an instruction costs more than one master cycle.
 3. The ARM7 runs until its clock reaches `stop`. An ARM7 instruction that starts before
-   `stop` finishes even if it ends one master cycle past it; the ARM7 simply starts the next
-   round that much ahead.
+   `stop` finishes even if it ends past it; the ARM7 simply starts the next round that much
+   ahead.
 4. Every event due at `stop` is dispatched, in (timestamp, priority) order. An event a handler
    queues waits for the next round.
 
@@ -222,8 +222,8 @@ A saved machine is refused on load when:
   real run reaches). A smaller margin below `u64::MAX` cannot work: a frame end would
   eventually saturate at the maximum and stay due;
 - a program is booted, no round is in progress, and the ARM7 clock is behind `now`; or the ARM7 clock
-  is two or more master cycles ahead of `now`. A booted machine between rounds is settled, so the
-  ARM7 is at `now` or one master cycle past it. (A machine with no program steps only the ARM9, so
+  is `MAX_ARM7_STEP` or more master cycles ahead of `now`. A booted machine between rounds is
+  settled, so the ARM7 is at `now` or past it by what is left of its last instruction. (A machine with no program steps only the ARM9, so
   its ARM7 clock may lag, and so does the ARM7 in a round a stop interrupted.)
 - a round is in progress and no program is booted, or its times are above `MAX_TIME`;
 - a program is booted and VCOUNT or the HBlank flag is not what the line events up to the time
@@ -299,10 +299,10 @@ the same calls.
 
 ## Unverified
 
-- **Instruction costs** (ARM9 1, ARM7 2 master cycles) ignore waitstates, multi-cycle
-  instructions and cache effects. — `crates/core/src/cpu/mod.rs`
-  (`ARM9_INSTRUCTION_COST`, `ARM7_INSTRUCTION_COST`) — verify against a test ROM timing a
-  fixed loop against a hardware timer (Phase 8), or by trace comparison with the oracle.
+- **Instruction costs.** The ARM9's fixed 1 master cycle ignores waitstates, multi-cycle
+  instructions and cache effects. — `crates/core/src/cpu/mod.rs` (`ARM9_INSTRUCTION_COST`) — verify
+  against a test ROM timing a fixed loop against a hardware timer (Phase 8), or by trace comparison
+  with the oracle. The ARM7's are in `memory-timing.md`, "Unverified".
 - **The tie order of same-time events** (line, HBlank, the card word, timers, DMA; ARM9 before ARM7;
   the card's one event counts as the ARM9's) is a model
   choice. IF is read only between rounds, so only a DMA transfer can see another event's effect,

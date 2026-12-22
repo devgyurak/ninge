@@ -93,8 +93,7 @@ read offset is ignored (zero) there. A read block that is not in LCDC mode reads
 `x < width` of the line; the FIFO delivers a whole 256-pixel line per line whatever the size.
 
 **Source A from the 3D screen** (bit 24 = 1) is the 3D layer's line (`rasterizer.md`, "The output"):
-colour with alpha 1 where the pixel's 5-bit alpha is above 0, a zero pixel elsewhere. Until the
-rasterizer draws (#49) the line is transparent, so source A is a zero pixel in that case.
+colour with alpha 1 where the pixel's 5-bit alpha is above 0, a zero pixel elsewhere.
 
 ## The main-memory display
 
@@ -153,8 +152,6 @@ does is the next frame's.
 
 ## Not implemented yet
 
-- The rasterizer that fills the 3D line (#49): source A from the 3D screen and BG0 as the 3D layer
-  read a transparent line until then (`TODO(phase7)`).
 - VRAM wait states from the capture unit's writes. The timing is approximate (`scheduler.md`).
 
 ## Unverified

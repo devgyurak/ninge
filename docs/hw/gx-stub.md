@@ -4,17 +4,16 @@ Sources: GBATEK "DS 3D I/O Map", "DS 3D Display Control", "DS 3D Geometry Comman
 Load/Multiply" (MTX_MODE), "DS 3D Matrix Stack", "DS 3D Status", "DS 3D Tests", "DS DMA Transfers"
 (the start-timing table), "DS Interrupts" (IF bit 21), "DS Power Control" (POWCNT1).
 Used by: `crates/core/src/gpu3d/`, `crates/core/src/io/map.rs`, `crates/core/src/io/dma/`
-Phase: 5 (#43). Everything past the stub is Phase 7 (#48 geometry engine, #49-#52 rendering, #53
-debugger panels). The geometry engine itself is described in `geometry-engine.md`; this note keeps
-the register front (the decoder, the ports, GXSTAT's layout, the stack pointers) and the stub model
-that the PRs of #48 replace one by one.
+Phase: 5 (#43), as a stub; Phase 7 put the engines behind it (#48 geometry engine, #49-#52
+rendering). The geometry engine itself is described in `geometry-engine.md` and the rendering in
+`rasterizer.md`; this note keeps the register front (the decoder, the ports, GXSTAT's layout, the
+stack pointers). Where it still says "the stub", it means that register front.
 
 The ARM9 programs of a commercial game start the 3D hardware long before they draw anything: they
 write display lists to the command FIFO (by DMA, by `STM`, or by the command ports), poll GXSTAT
 until the FIFO has drained, and read the matrix stack levels back. If those registers do not exist,
 GXSTAT reads 0, "FIFO empty" is never seen and the program spins for ever. This note describes the
-registers a program can see and the smallest model that lets such a program run: commands are
-accepted and dropped, nothing is drawn.
+registers such a program sees.
 
 ## Scope
 
@@ -24,8 +23,8 @@ error flag, GXSTAT's layout and POWCNT1 bits 2 and 3 gating the ports. What the 
 commands (the FIFO and the PIPE, timing, matrices, polygons, lighting, the tests, DMA start mode 7)
 is in `geometry-engine.md`, which wins where the two differ about a timing or a result.
 
-The rendering registers' effect is #49-#52 (`TODO(phase7)`): they store their writes (masked,
-`geometry-engine.md`, "The rendering registers") and read 0 here.
+The rendering registers store their writes (masked, `geometry-engine.md`, "The rendering registers")
+and read 0. What each one does is in `rasterizer.md`, `textures.md` and `render-effects.md`.
 
 ## Registers
 
@@ -74,7 +73,8 @@ drops writes.
 Bits 0-11 and 14 are plain read/write (mask `4FFFh`). Bits 12 and 13 are status flags, not stored
 bits: bit 13 is raised by the geometry engine when a Polygon or Vertex RAM is full and a write of 1
 clears it (`geometry-engine.md`, "DISP3DCNT bits 12 and 13"); bit 12 is the rendering engine's
-(#49) and reads 0 until it exists. A byte write changes only its byte.
+and reads 0, since the model has no underflow (`rasterizer.md`, "The model"). A byte write changes
+only its byte.
 
 ### GXSTAT bits (`0400_0600h`)
 
@@ -281,8 +281,6 @@ not start.
 
 ## Model (not hardware)
 
-- **The rendering registers drop their writes and read 0.** They are write-only on hardware, and
-  nothing stores them yet. `TODO(phase7)` (#49-#52).
 - **GXSTAT bit 15 and the pointers** are the state the decoder's stack commands change here: the
   matrix mode, the three pointers, the error flag (the matrices themselves are in
   `geometry-engine.md`).
@@ -342,7 +340,7 @@ hardware, or a comparison with the reference emulator used as an oracle.
   underflow danger sees none. — `gpu3d/`.
 - **DISP3DCNT bits 12 and 13.** GBATEK says only "underflow/acknowledge". The model: bit 13 is
   set by an overflow and cleared by a write of 1, bit 12 reads 0 (and a write of 1 to it does
-  nothing) until the rasterizer exists. — `gpu3d/` — verify by a test ROM writing 1 to them.
+  nothing), since the model has no underflow. — `gpu3d/` — verify by a test ROM writing 1 to them.
 - **Unnamed addresses** between `0320h` and `06A3h` (the gaps in the table above) read 0 and drop
   writes. — `gpu3d/`, `io/map.rs`.
 - **A write of 0 to GXSTAT bit 15** changes nothing, and the pointer moves even when a stack

@@ -33,6 +33,14 @@ const fn semi(color: u16) -> Pixel {
     }
 }
 
+/// A pixel of the 3D layer (BG0) with the 5-bit alpha `alpha`.
+const fn pixel_3d(color: u16, alpha: u8) -> Pixel {
+    Pixel {
+        alpha: Some(alpha),
+        ..pixel(color, BG0)
+    }
+}
+
 /// One call of `apply`: the registers, the top pixel, what is below, and the region's effect bit.
 struct Case {
     bldcnt: u16,
@@ -429,4 +437,106 @@ fn given_register_values_when_decoded_then_modes_targets_and_clamped_coefficient
         },
     ];
     assert_eq!(decode_misses(&cases), vec![]);
+}
+
+#[test]
+fn given_the_3d_layer_as_first_target_when_it_blends_then_its_own_alpha_gives_the_weights() {
+    // Red 31,0,0 over green 0,31,0: red = 31 * (A + 1) / 32, green = 31 * (31 - A) / 32, each
+    // truncated.
+    let below = pixel(GREEN, BG1);
+    let at = |alpha, want| case(ALPHA_BG0_BG1, 0, 0, pixel_3d(RED, alpha), below, want);
+    let cases = [
+        at(1, 1 | 29 << 5),
+        at(8, 8 | 22 << 5),
+        at(15, 15 | 15 << 5),
+        at(16, 16 | 14 << 5),
+        at(24, 24 | 6 << 5),
+        at(30, 30),
+        at(31, RED),
+    ];
+    assert_eq!(apply_misses(&cases), vec![]);
+}
+
+#[test]
+fn given_the_3d_layer_as_first_target_when_bldalpha_changes_then_the_blend_does_not() {
+    let (top, below) = (pixel_3d(RED, 15), pixel(GREEN, BG1));
+    let want = 15 | 15 << 5;
+    let cases = [
+        case(ALPHA_BG0_BG1, 16, 0, top, below, want),
+        case(ALPHA_BG0_BG1, 16 << 8, 0, top, below, want),
+        case(ALPHA_BG0_BG1, 31 | 31 << 8, 0, top, below, want),
+    ];
+    assert_eq!(apply_misses(&cases), vec![]);
+}
+
+#[test]
+fn given_white_3d_over_white_when_it_blends_then_it_stays_white_at_every_alpha() {
+    let cases = [1, 7, 16, 30, 31].map(|alpha| {
+        case(
+            ALPHA_BG0_BG1,
+            0,
+            0,
+            pixel_3d(WHITE, alpha),
+            pixel(WHITE, BG1),
+            WHITE,
+        )
+    });
+    assert_eq!(apply_misses(&cases), vec![]);
+}
+
+#[test]
+fn given_a_translucent_3d_pixel_when_the_blend_does_not_apply_then_it_shows_unchanged() {
+    let (top, below) = (pixel_3d(RED, 8), pixel(GREEN, BG1));
+    let region_off = Case {
+        allowed: false,
+        ..case(ALPHA_BG0_BG1, 0, 0, top, below, RED)
+    };
+    let cases = [
+        // No effect, though both targets match.
+        case(1 | 1 << 9, 0, 0, top, below, RED),
+        // BG0 is not a first target.
+        case(1 << 6 | 1 << 9, 0, 0, top, below, RED),
+        // The pixel below is not a second target.
+        case(1 | 1 << 6 | 1 << 10, 0, 0, top, below, RED),
+        region_off,
+    ];
+    assert_eq!(apply_misses(&cases), vec![]);
+}
+
+#[test]
+fn given_a_translucent_3d_pixel_when_a_brightness_effect_applies_then_evy_gives_it_as_for_2d() {
+    let (top, below) = (pixel_3d(RED, 8), pixel(GREEN, BG1));
+    let cases = [
+        case(1 | 2 << 6, 0, 8, top, below, 31 | 15 << 5 | 15 << 10),
+        case(1 | 3 << 6, 0, 8, top, below, 16),
+    ];
+    assert_eq!(apply_misses(&cases), vec![]);
+}
+
+#[test]
+fn given_a_translucent_3d_pixel_below_when_it_is_the_second_target_then_eva_and_evb_give_the_blend()
+{
+    let below = pixel_3d(RED, 8);
+    let cases = [
+        // BG1 first, BG0 second: green * 4 / 16 and red * 12 / 16.
+        case(
+            2 | 1 << 6 | 1 << 8,
+            4 | 12 << 8,
+            0,
+            pixel(GREEN, BG1),
+            below,
+            23 | 7 << 5,
+        ),
+        // A semi-transparent object over it.
+        case(SECOND_BG0, 4 | 12 << 8, 0, semi(GREEN), below, 23 | 7 << 5),
+    ];
+    assert_eq!(apply_misses(&cases), vec![]);
+}
+
+#[test]
+fn given_a_3d_alpha_above_31_when_it_blends_then_it_counts_as_opaque() {
+    // Nothing makes one (the savestate check refuses it too); the blend must not underflow on it.
+    let below = pixel(GREEN, BG1);
+    let cases = [32, 255].map(|a| case(ALPHA_BG0_BG1, 0, 0, pixel_3d(RED, a), below, RED));
+    assert_eq!(apply_misses(&cases), vec![]);
 }

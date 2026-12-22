@@ -3,10 +3,11 @@
 Sources: GBATEK "LCD I/O Color Special Effects" (BLDCNT, BLDALPHA, BLDY, semi-transparent objects,
 the OBJ layer); GBATEK "LCD I/O Window Feature" (the effect bit of each region); GBATEK "DS Video"
 (MASTER_BRIGHT, `0400_006Ch`); GBATEK "DS Video Display System Block Diagram" (where each stage
-sits); GBATEK "DS 3D 2D Integration" ("Special Effects", "Window Feature"); GBATEK "DS Video OBJs"
+sits); GBATEK "DS 3D Final 2D Output" ("Special Effects", "Window Feature"); GBATEK "DS Video OBJs"
 (the alpha value of a bitmap object).
-Used by: `crates/core/src/gpu2d/`   Phase: 4 (#34); the debugger panel that shows the registers is
-#58, the capture unit that reads the line before the master brightness is #36
+Used by: `crates/core/src/gpu2d/`   Phase: 4 (#34) and, for the 3D layer's alpha, 7 (#362); the
+debugger panel that shows the registers is #58, the capture unit that reads the line before the
+master brightness is #36
 
 `bg-text.md`, `bg-modes.md` and `obj.md` say how each layer makes a pixel, and `windows.md` says
 which layers a pixel may use. This note says what the hardware does with the layers that remain:
@@ -133,10 +134,27 @@ pixel like the layer enables.
 
 ### The 3D layer
 
-When BG0 is the 3D layer (DISPCNT bit 3), it works as a second target as any layer does and as the
-target of the brightness effects. As a *first* target for blending it uses a per-pixel alpha that
-comes from the 3D engine, not EVA and EVB; GBATEK is unsure of the exact formula. The 3D engine is
-a later phase: `TODO(phase7)`.
+When BG0 is the 3D layer (DISPCNT bit 3), it works as a second target as any layer does (mixed by
+EVA and EVB) and as the target of the brightness effects (by EVY). As a *first* target for alpha
+blending it is mixed by the alpha of its own pixel, which comes from the 3D engine
+(`rasterizer.md`, "The output"), and BLDALPHA plays no part.
+
+GBATEK does not say when that blend happens. The model takes the conditions of a 2D layer: effect 1,
+BG0 a first target and on top, a second target right below. In any other case the 3D pixel shows
+unchanged, whatever its alpha is (an alpha of 0 is no pixel at all). See "Unverified".
+
+GBATEK does not know the formula. It offers, as a guess, EVA = A/2 and EVB = 16 - A/2, which is
+A/32 and (32 - A)/32 if the half is kept. The alpha A has 5 bits, so an opaque pixel (A = 31) would
+then let at least 1/32 of the layer below through and could never cover it. The model uses the weights GBATEK states for the 3D
+engine's own blend of a polygon over the frame buffer (`rasterizer.md`, "Translucency, draw order and
+the rear plane"), which differ from that guess by 1/32 and make A = 31 exactly opaque:
+
+```
+I = (I_3d * (A + 1) + I_next * (31 - A)) / 32       for A = 1 to 31, truncated
+```
+
+The weights add up to 32, so the result never passes 31. It is computed on the 5-bit channels, as
+the other effects are.
 
 ### Master brightness
 
@@ -215,9 +233,19 @@ Each item carries `TODO(hw-unverified)` at its code site.
   "Alpha-OAM value" and gives no formula, nor says whether it uses BLDALPHA. Bitmap objects are
   drawn opaque, as if the field were not there, and no golden depends on a guess. —
   `gpu2d::obj::bitmap_color` — verify likewise.
-- **3D BG0 as a first target for blending**: `TODO(phase7)`, not a guess about the 2D path.
+- **The weights of the 3D layer as a first target.** GBATEK: "probably (?)" A/2 and 16 - A/2. We use
+  (A + 1)/32 and (31 - A)/32, for the reason in "The 3D layer", and truncate the sum. Whether the
+  hardware blends the 3D engine's 6-bit channels here instead of 5-bit ones is not stated either. —
+  `gpu2d::effects` — verify with a test ROM on hardware: opaque and translucent polygons over a BG,
+  read back through capture.
+- **When the 3D layer blends as a first target.** GBATEK quotes a claim that a 3D layer with the
+  highest priority always blends, even where the region's effect bit is clear. It doubts the claim,
+  and asks whether it would override the effect selection of BLDCNT as well. We use the conditions
+  of a 2D layer: effect 1, a second target right below, and the effect bit set; else the pixel shows
+  unchanged. — `gpu2d::effects` — verify likewise.
 
 ## Evidence
 
-Golden frames come from our own test ROMs `testroms/blend` and `testroms/mbright`; their expected
-pixels are worked out from this note, never read back from the emulator.
+Golden frames come from our own test ROMs `testroms/blend`, `testroms/mbright` and
+`testroms/gxblend` (the 3D layer as a first target); their expected pixels are worked out from this
+note, never read back from the emulator.

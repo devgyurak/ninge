@@ -36,6 +36,8 @@ const EVB_SHIFT: u32 = 8;
 /// The coefficients are sixteenths, and a value above 16 counts as 16 (`blending.md`,
 /// "BLDALPHA bits").
 const COEFFICIENT_ONE: u16 = 16;
+/// The largest alpha of a 3D pixel: opaque (`blending.md`, "The 3D layer").
+const ALPHA_3D_MAX: u16 = 31;
 /// A channel holds five bits.
 const CHANNEL_MAX: u16 = CHANNEL_MASK;
 
@@ -102,8 +104,8 @@ pub(super) struct Pixel {
     pub(super) color: u16,
     pub(super) layer: u8,
     pub(super) semi: bool,
-    /// The 3D layer's alpha (0-31) where the pixel is from it, else `None`.
-    // TODO(phase7): the 3D layer's alpha as a first target (`blending.md`, "The 3D layer", #49).
+    /// The 3D layer's alpha (0-31) where the pixel is from it, else `None`. As a first target it is
+    /// mixed by this alpha and not by EVA and EVB (`blending.md`, "The 3D layer").
     pub(super) alpha: Option<u8>,
 }
 
@@ -114,6 +116,19 @@ fn per_channel(a: u16, b: u16, f: impl Fn(u16, u16) -> u16) -> u16 {
         .fold(0, |color, &shift| {
             color | (f((a >> shift) & CHANNEL_MAX, (b >> shift) & CHANNEL_MAX) << shift)
         })
+}
+
+/// The 3D pixel `top` of alpha `alpha` mixed with `below`: `(top * (A + 1) + below * (31 - A)) / 32`.
+/// An alpha of 31 gives `top` itself, and the weights add up to 32, so no channel passes 31. The
+/// rasterizer makes no alpha above 31 and a savestate with one is refused; the clamp only keeps the
+/// subtraction safe.
+// TODO(hw-unverified): the weights, the truncation and the 5-bit channels are the model's; GBATEK
+// only guesses at the formula (`blending.md`, "Unverified").
+fn mix_3d(top: u16, below: u16, alpha: u8) -> u16 {
+    let alpha = u16::from(alpha).min(ALPHA_3D_MAX);
+    per_channel(top, below, |a, b| {
+        (a * (alpha + 1) + b * (ALPHA_3D_MAX - alpha)) / (ALPHA_3D_MAX + 1)
+    })
 }
 
 impl Effects {
@@ -141,6 +156,9 @@ impl Effects {
     // TODO(hw-unverified): a semi-transparent object in a region whose effect bit is clear shows
     // unchanged, and one over a non-second target takes the BLDCNT brightness effect
     // (`blending.md`, "Unverified").
+    // TODO(hw-unverified): the 3D layer blends under the same conditions as a 2D one: effect 1, a
+    // first target over a second one, and the region's effect bit set, even where that layer has the
+    // highest priority (`blending.md`, "Unverified").
     pub(super) fn apply(
         &self,
         top: Pixel,
@@ -158,7 +176,10 @@ impl Effects {
         let blend = top.semi || self.mode == EffectMode::Alpha;
         if blend {
             return match below().filter(|pixel| self.second.has(pixel.layer)) {
-                Some(below) => self.mix(top.color, below.color),
+                Some(below) => match top.alpha {
+                    Some(alpha) => mix_3d(top.color, below.color, alpha),
+                    None => self.mix(top.color, below.color),
+                },
                 // Nothing to mix with: only a semi-transparent object still takes the brightness
                 // effect of BLDCNT; an alpha effect leaves the pixel alone.
                 None => self.brightness(top.color),

@@ -19,6 +19,7 @@
 @   FFFFFFFFh   4 mode 0 99
 @ Slot 118: DIV_RESULT low after a write of 1234h to it   119: DIVCNT bit 15 right after that write
 @ Slot 120: progress (1 when done). Slot 121: sentinel, written last.
+    .include "common/icache.inc"
     .equ REC, 0x02004000
 
     @ One division: DIVCNT, then numerator and denominator as low and high words, the denominator
@@ -74,6 +75,7 @@
     .arm
     .global _start
 _start:
+    ICACHE_ON                       @ the code runs from the instruction cache
     ldr r8, =REC
     ldr r9, =0x04000280         @ DIVCNT; the units sit at +0x00 to +0x3F
 

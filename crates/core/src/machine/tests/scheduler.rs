@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scheduler driving both CPUs through `Machine`. Expected values come from
-//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle; "Frame timing":
+//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle from its cache; "Frame timing":
 //! 1,120,380 master cycles per frame; "Interleaving"; "Debugger single-step"; "No program
 //! loaded"; "ARM7 memory"), `docs/hw/memory-timing.md` ("ARM7": code in main RAM, 18 master cycles
 //! for a first fetch, 4 for each next one) and `docs/hw/direct-boot.md` ("ARM7 state at entry"),
@@ -134,6 +134,7 @@ fn arm7_memory_rom() -> Vec<u8> {
 fn booted(rom: &[u8]) -> Machine {
     let mut machine = Machine::new();
     machine.load_rom(rom.to_vec()).expect("synthetic image");
+    machine.cache_everything();
     machine
 }
 

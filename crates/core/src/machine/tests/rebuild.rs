@@ -33,6 +33,14 @@ const DMA0CNT: u32 = 0x0400_00B8;
 const VBLANK_COPY_4_WORDS: u32 = (1 << 31) | (1 << 26) | (1 << 27) | 4;
 
 fn machine() -> Machine {
+    let mut m = uncached_machine();
+    m.cache_everything();
+    m
+}
+
+/// As [`machine`], with the caches off: each ARM9 instruction takes many cycles, so the ARM9 runs past
+/// an event before it stops for it.
+fn uncached_machine() -> Machine {
     let mut image = Image::valid();
     image.arm9_code = words(&[B_SELF]);
     image.arm7_code = words(&[B_SELF]);
@@ -316,4 +324,74 @@ fn given_an_arm9_dma_unit_that_enables_an_immediate_channel_when_saved_and_loade
         ),
         (true, resumed.original_pending, true)
     );
+}
+
+// ------------------------------------- a stop in a round whose ARM9 ran past an event (#321)
+
+/// Runs `m` one instruction at a time for `stops` stops and, at each stop with an event before `now`
+/// that has not fired, saves and loads it. Returns how many such stops there were and the ones after
+/// which the loaded machine does not have the same queue.
+fn stops_a_load_changes(m: &mut Machine, stops: u32) -> (u32, Vec<String>) {
+    let one = StopSet::frame_end().with_instruction_limit(1);
+    let mut late = 0;
+    let mut changed = Vec::new();
+    for _ in 0..stops {
+        m.run_until(crate::Input::new(), &one);
+        let now = m.scheduler.now();
+        let queue = pending_pairs(m);
+        if m.round.is_none() || queue.first().is_none_or(|&(time, _)| time >= now) {
+            continue;
+        }
+        late += 1;
+        let mut loaded = Machine::new();
+        loaded.load_rom(m.rom().to_vec()).expect("same image");
+        let result = loaded.load_state(&m.save_state());
+        if result.is_err() || pending_pairs(&loaded) != queue {
+            changed.push(format!("{:?} at {now}: {result:?}", queue[0]));
+        }
+    }
+    (late, changed)
+}
+
+#[test]
+fn given_an_uncached_arm9_past_an_event_when_saved_mid_round_and_loaded_then_the_event_is_still_queued()
+ {
+    let mut m = uncached_machine();
+    let (late, changed) = stops_a_load_changes(&mut m, 1500);
+    assert_eq!((late > 0, changed), (true, Vec::<String>::new()));
+}
+
+#[test]
+fn given_an_uncached_arm9_past_an_event_when_resumed_from_a_save_then_the_frame_equals_an_uninterrupted_one()
+ {
+    let mut m = uncached_machine();
+    let mut resumed = resume_at_the_first_late_event(&mut m);
+    let both = [&mut m, &mut resumed].map(|machine| {
+        machine.run_frame(crate::Input::new());
+        (machine.audio().len(), machine.save_state())
+    });
+    assert!(both[0] == both[1]);
+}
+
+/// Runs `m` one instruction at a time to the first stop with a late event, and returns a machine that
+/// loaded its state there.
+fn resume_at_the_first_late_event(m: &mut Machine) -> Machine {
+    let one = StopSet::frame_end().with_instruction_limit(1);
+    let is_late = |m: &Machine| {
+        m.round.is_some()
+            && pending_pairs(m)
+                .first()
+                .is_some_and(|e| e.0 < m.scheduler.now())
+    };
+    while !is_late(m) {
+        m.run_until(crate::Input::new(), &one);
+    }
+    let mut loaded = Machine::new();
+    loaded.load_rom(m.rom().to_vec()).expect("same image");
+    loaded
+        .load_state(&m.save_state())
+        .expect("a mid-round state loads");
+    // The audio of the frame is output, not state: take what the first machine has so far.
+    loaded.audio = m.audio.clone();
+    loaded
 }

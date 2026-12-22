@@ -429,6 +429,7 @@ fn given_a_booted_program_when_loading_another_then_registers_are_the_new_progra
 #[test]
 fn given_a_counting_loop_when_running_one_frame_then_r0_is_560190() {
     let mut machine = booted(&loop_image());
+    machine.cache_everything();
     machine.run_frame(crate::Input::new());
     // 263 * 355 * 6 * 2 = 1,120,380 steps; the loop is two instructions per count.
     assert_eq!(machine.inspect().arm9().regs().get(0), 560_190);
@@ -437,6 +438,7 @@ fn given_a_counting_loop_when_running_one_frame_then_r0_is_560190() {
 #[test]
 fn given_a_counting_loop_when_running_two_frames_then_r0_is_1120380() {
     let mut machine = booted(&loop_image());
+    machine.cache_everything();
     machine.run_frame(crate::Input::new());
     machine.run_frame(crate::Input::new());
     assert_eq!(machine.inspect().arm9().regs().get(0), 1_120_380);
@@ -445,6 +447,7 @@ fn given_a_counting_loop_when_running_two_frames_then_r0_is_1120380() {
 #[test]
 fn given_a_booted_program_when_running_a_frame_then_frame_count_is_one() {
     let mut machine = booted(&loop_image());
+    machine.cache_everything();
     machine.run_frame(crate::Input::new());
     assert_eq!(machine.frame_count(), 1);
 }
@@ -452,9 +455,11 @@ fn given_a_booted_program_when_running_a_frame_then_frame_count_is_one() {
 #[test]
 fn given_a_booted_program_when_cloned_after_one_frame_then_both_copies_agree_after_the_next() {
     let mut straight = booted(&loop_image());
+    straight.cache_everything();
     straight.run_frame(crate::Input::new());
     straight.run_frame(crate::Input::new());
     let mut resumed = booted(&loop_image());
+    resumed.cache_everything();
     resumed.run_frame(crate::Input::new());
     let mut copy = resumed.clone();
     copy.run_frame(crate::Input::new());

@@ -186,7 +186,7 @@ hardware behavior.
 - **The transfer is atomic.** When the event fires, all units move at once, at that master time,
   and the CPUs are not stopped while it happens. The enable bit stays set until it is done.
 - **An ARM7 start can be late.** The ARM7's clock lags the master clock inside a round, so a
-  transfer an ARM7 write starts fires at the end of the round, up to one slice later
+  transfer an ARM7 write starts fires at the end of the round, up to `MAX_LAG` later
   (`scheduler.md`, "Interleaving"; `timers.md`, "Model" has the same lag for a timer).
 - **The transfer uses the owning CPU's bus view with no TCM**, and the ARM7 side uses the ARM7's
   clock for the register reads it makes.

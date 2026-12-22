@@ -55,20 +55,21 @@ advances in steps of 2.
 
 ### Cost per instruction
 
-- One ARM9 instruction costs 1 master cycle.
-- One ARM7 instruction costs what its bus accesses take, at least 2 master cycles (1 ARM7 cycle):
-  `memory-timing.md`, "ARM7". An idle step of a halted ARM7 costs 2.
-- `Cpu::step`, and `Cpu::take_interrupt` when it takes an interrupt, return the fixed part; the
-  ARM7's bus view adds up the accesses, and the machine advances the clock by the larger of the
-  two. The constants live with the CPU (`cpu/mod.rs`), which does not depend on the scheduler.
+- An instruction costs what its bus accesses take (`memory-timing.md`): on the ARM9 at least 1 master
+  cycle, which is what it costs from a TCM or a cache; on the ARM7 at least 2. An idle step of a
+  halted CPU costs that least.
+- `Cpu::step`, and `Cpu::take_interrupt` when it takes an interrupt, return the least cost; the bus
+  view adds up the accesses, and the machine advances the clock by the larger of the two. The
+  constants live with the CPU (`cpu/mod.rs`), which does not depend on the scheduler.
 - A step cannot tell the bus view its own end time, so the caller hands the view a **floor**: the
   earliest time an event the step schedules may fire (`timers.md`, "Model"). It is the clock plus
-  the instruction cost for the ARM9 and the master clock for the ARM7. A savestate's bound on the
-  ARM7's lead over the master clock is more than any instruction takes (`MAX_ARM7_STEP`).
+  the least cost for the ARM9 and the master clock for the ARM7. An event that falls inside a longer
+  instruction fires when that instruction ends.
+- The bounds a savestate is checked against are more than any instruction takes (`MAX_ARM7_STEP`,
+  `MAX_ARM9_STEP`).
 
-With these costs a frame gives the ARM9 1,120,380 instructions. This is the best-case "one cycle
-per instruction" reading of its clock: it ignores the waitstates GBATEK describes, multi-cycle
-instructions, and cache misses.
+A frame is 1,120,380 master cycles, so an ARM9 that runs from its cache and touches nothing else gets
+at most that many instructions done in one.
 
 ### Events
 
@@ -143,8 +144,8 @@ One round works like this:
 2. The ARM9 runs until its clock reaches `target` or the earliest queued event, whichever is
    earlier, checked before every instruction. That includes an event the ARM9 itself queues
    during the round: it stops at the first instruction boundary at or after that event's time.
-   Call the clock where it stopped `stop`; it is the ARM9's actual clock, so it stays right when
-   an instruction costs more than one master cycle.
+   Call the clock where it stopped `stop`; it is the ARM9's actual clock, which can be past the event
+   or the slice by what its last instruction took.
 3. The ARM7 runs until its clock reaches `stop`. An ARM7 instruction that starts before
    `stop` finishes even if it ends past it; the ARM7 simply starts the next round that much
    ahead.
@@ -158,7 +159,7 @@ after T.
 **The exception is the ARM7.** The ARM9 runs ahead to `stop` before the ARM7 starts, so an event
 the ARM7 queues is floored at `now`, which is already `stop` (`timers.md`, "Model"). A timer
 whose computed overflow lies before `now` therefore fires at the end of the round instead of
-at its time. That lag is a known, bounded approximation (under one slice) and is not changed by
+at its time. That lag is a known, bounded approximation (under `MAX_LAG`: a slice and one ARM9 instruction) and is not changed by
 the early ARM9 stop; an overflow that lies after `now` is queued at its time and fires on time.
 
 **A halted CPU** (`hle-swi.md`, "Halt, and what wakes a CPU") runs nothing. In step 2 or 3 the
@@ -172,7 +173,7 @@ fidelity and per-round overhead, not a hardware fact.
 
 ### Debugger single-step
 
-`Machine::step_arm9` advances the ARM9 by one instruction and `now` by its cost (1). With a
+`Machine::step_arm9` advances the ARM9 by one instruction and `now` by its cost. With a
 program booted it then settles: the ARM7 runs up to `now` and every event due at or before `now`
 fires, oldest first, so the queue never holds an event before `now` and a step across a frame end
 draws and counts the frame. The events fire in passes until none is due: a step can move `now`
@@ -216,7 +217,7 @@ raised, due at `now`).
 
 A saved machine is refused on load when:
 
-- a started, clock-driven timer's overflow time is more than one slice behind `now`: that
+- a started, clock-driven timer's overflow time is more than `MAX_LAG` behind `now`: that
   cannot arise, and the run loop would take forever to catch up (checked by the timers);
 - `now` is above `MAX_TIME` (2^62 master cycles, about 2,180 years of emulated time, which no
   real run reaches). A smaller margin below `u64::MAX` cannot work: a frame end would
@@ -229,8 +230,9 @@ A saved machine is refused on load when:
 - a program is booted and VCOUNT or the HBlank flag is not what the line events up to the time
   make them: the line is `(t / LINE_CYCLES - shift) % 263`, where `shift` is what VCOUNT writes have
   added (`display-timing.md`, "Writing VCOUNT"), and the flag is set from
-  `HBLANK_START_CYCLES` into the line, for `t` = `now`, or `now - 1` in a round a stop interrupted
-  after the ARM9 ran (the events due at `now` have not fired there). A step settles by firing every
+  `HBLANK_START_CYCLES` into the line, for `t` = `now`, or one before the round's target in a round a stop interrupted
+  after the ARM9 ran (the events from the target on have not fired there; the ARM9's last instruction
+  may have ended past them). A step settles by firing every
   due event (see "Debugger single-step"), so a state a run reaches always has this.
 
 ## Run control
@@ -260,8 +262,9 @@ skip the breakpoint's next hit. A savestate taken at
 a stop therefore holds the round and nothing of the debugger.
 
 A load rebuilds the event queue from the saved state. The rebuild looks at the round in one place
-(`Machine::events_from`): in a round a stop interrupted after the ARM9 ran, the events due at `now`
-have not fired (the round fires them last), so they are queued at `now`, not after it.
+(`Machine::events_from`): in a round a stop interrupted after the ARM9 ran, the events from the
+round's target to `now` have not fired (the round fires them last), so the line, HBlank and sample events
+are queued at their own times, not after `now`. A device's event is queued at `now` at the earliest.
 
 `step_arm9` and the public `step_arm7` first finish the round a stop interrupted (with no stop
 conditions), so the step lands on the state the uninterrupted run has at the end of that round; the
@@ -299,10 +302,7 @@ the same calls.
 
 ## Unverified
 
-- **Instruction costs.** The ARM9's fixed 1 master cycle ignores waitstates, multi-cycle
-  instructions and cache effects. — `crates/core/src/cpu/mod.rs` (`ARM9_INSTRUCTION_COST`) — verify
-  against a test ROM timing a fixed loop against a hardware timer (Phase 8), or by trace comparison
-  with the oracle. The ARM7's are in `memory-timing.md`, "Unverified".
+- **Instruction costs**: see `memory-timing.md`, "Unverified".
 - **The tie order of same-time events** (line, HBlank, the card word, timers, DMA; ARM9 before ARM7;
   the card's one event counts as the ARM9's) is a model
   choice. IF is read only between rounds, so only a DMA transfer can see another event's effect,
@@ -313,7 +313,7 @@ the same calls.
   (`SLICE`) — not a hardware quantity; revisit when a test ROM depends on how closely the two
   CPUs interleave (shared-memory races, IPC).
 - **An ARM7 event is floored at the ARM9's clock.** The ARM9 reaches `stop` before the ARM7
-  runs, so an ARM7 event computed behind it is raised to `now` and fires up to one slice late
+  runs, so an ARM7 event computed behind it is raised to `now` and fires up to `MAX_LAG` late
   (`timers.md`, "Model"). A model choice, not a hardware quantity. — `crates/core/src/bus/view.rs`
   (`at`) — revisit with the ARM7 own-timer lag when a test ROM depends on it.
 - **ARM7 WRAM mirroring**: the 64 KiB block is modeled as repeating through

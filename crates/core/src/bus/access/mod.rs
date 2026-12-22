@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! How long the ARM7's bus accesses take (`docs/hw/memory-timing.md`): the cycles of each fetch and
-//! each data access, by the memory it reaches, its width, and whether it follows the one before.
+//! How long the CPUs' bus accesses take (`docs/hw/memory-timing.md`): the cycles of each fetch and
+//! each data access, by the memory it reaches, its width, whether it follows the one before and, on
+//! the ARM9, whether a cache serves it.
 
+use crate::cpu::{CacheRegisters, Cp15, REGIONS};
 use serde::{Deserialize, Serialize};
 
 /// Master cycles in one bus cycle (`docs/hw/scheduler.md`, "One master clock").
@@ -15,6 +17,10 @@ const MAIN_FETCH_RUN: u32 = 128;
 /// More master cycles than any one ARM7 instruction takes: a block transfer of all 16 registers that
 /// loads R15 makes three fetches and 16 data accesses, all from main RAM at worst.
 pub(crate) const MAX_ARM7_STEP: u64 = 256;
+
+/// More master cycles than any one ARM9 instruction takes, a wait for the geometry FIFO apart: 16
+/// words of data and three fetches, all from main RAM with no cache.
+pub(crate) const MAX_ARM9_STEP: u64 = 256;
 
 /// The memories with times of their own; every other address takes one cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +122,110 @@ impl Arm7Timing {
     /// Master cycles the instruction's accesses took.
     pub(crate) const fn spent(&self) -> u64 {
         self.cycles * BUS_CYCLE
+    }
+}
+
+/// What of an address the ARM9 does not wait for: opcode fetches, data reads and data writes.
+pub(crate) const CODE: u8 = 1 << 0;
+pub(crate) const READ: u8 = 1 << 1;
+pub(crate) const WRITE: u8 = 1 << 2;
+/// A page is the smallest protection region, 4 KiB: all of it is served alike.
+pub(crate) const PAGE_BITS: u32 = 12;
+
+// TODO(hw-unverified): every cached access is a hit and the write buffer never fills
+// (`memory-timing.md`, "Unverified").
+/// Which addresses the ARM9 reaches through its caches or its write buffer
+/// (`docs/hw/memory-timing.md`, "ARM9"): CP15's registers as a bus view last read them, so it is no
+/// state. Making one costs a copy; a lookup goes through the regions, so the view remembers pages.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CacheMap(CacheRegisters);
+
+impl CacheMap {
+    /// The regions as `cp15` has them.
+    pub(crate) fn from_cp15(cp15: &Cp15) -> Self {
+        Self(cp15.cache_registers())
+    }
+
+    /// Nothing is cached.
+    pub(crate) const NONE: Self = Self(CacheRegisters::OFF);
+
+    /// What of the page `addr` is in is served without the bus, as [`CODE`], [`READ`] and [`WRITE`]
+    /// bits: the highest enabled region that holds it decides, and nothing is while the protection
+    /// unit is off.
+    pub(crate) fn served(&self, addr: u32) -> u8 {
+        if !self.0.enabled() {
+            return 0;
+        }
+        let holds = |index: usize| {
+            self.0.region(index).is_some_and(|(base, size_bits)| {
+                u64::from(addr ^ base) >> size_bits.max(PAGE_BITS) == 0
+            })
+        };
+        let Some(index) = (0..REGIONS).rev().find(|&index| holds(index)) else {
+            return 0;
+        };
+        let (code, read, write) = self.0.served(index);
+        (u8::from(code) * CODE) | (u8::from(read) * READ) | (u8::from(write) * WRITE)
+    }
+}
+
+// TODO(hw-unverified): GBATEK's numbers, except the GBA slot's, here and in `arm9_data_cycles` (`memory-timing.md`,
+// "Unverified").
+/// Master cycles of one ARM9 opcode fetch of a word on the bus: never a following one.
+const fn arm9_fetch_cycles(addr: u32) -> u64 {
+    match addr >> 24 {
+        0x02 => 18,
+        0x05 | 0x06 => 10,
+        _ => 8,
+    }
+}
+
+/// Master cycles of one ARM9 data access on the bus.
+const fn arm9_data_cycles(addr: u32, word: bool, sequential: bool) -> u64 {
+    match (addr >> 24, word, sequential) {
+        (0x02, true, false) => 20,
+        (0x02, false, false) => 18,
+        (0x05 | 0x06, true, false) => 10,
+        (0x02 | 0x05 | 0x06, true, true) => 4,
+        (_, _, false) => 8,
+        (_, _, true) => 2,
+    }
+}
+
+// TODO(hw-unverified): an opcode fetch and a data access never overlap, a branch waits for two
+// fetches, a Thumb opcode that runs alone costs half a word's fetch, and an access is not rounded to
+// the bus clock (`memory-timing.md`, "Unverified").
+/// What the ARM9's accesses have cost in the instruction it is running, in master cycles. Nothing of
+/// it lasts past the instruction, so it is not state.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Arm9Timing {
+    /// The address that continues the instruction's data accesses on the bus.
+    next_data: Option<u32>,
+    cycles: u64,
+}
+
+impl Arm9Timing {
+    /// An opcode of `size` bytes is fetched over the bus.
+    pub(crate) fn fetch(&mut self, addr: u32, size: u32) {
+        // Two Thumb opcodes come in one fetch of a word, so each is half of it.
+        self.cycles += arm9_fetch_cycles(addr) * u64::from(size) / 4;
+    }
+
+    /// One word or less of data in a TCM, a cache or the write buffer.
+    pub(crate) fn free_data(&mut self) {
+        self.cycles += 1;
+    }
+
+    /// `size` bytes of data are read or written at `addr` over the bus.
+    pub(crate) fn data(&mut self, addr: u32, size: u32) {
+        let addr = addr & !(size - 1);
+        self.cycles += arm9_data_cycles(addr, size == 4, self.next_data == Some(addr));
+        self.next_data = Some(addr.wrapping_add(size));
+    }
+
+    /// Master cycles the instruction's accesses took.
+    pub(crate) const fn spent(&self) -> u64 {
+        self.cycles
     }
 }
 

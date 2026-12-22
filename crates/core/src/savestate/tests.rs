@@ -125,8 +125,8 @@ const PINNED_HASH: u64 = 0x10e1_61f5_a3d7_b501;
 /// Version 59: each of the 16 sound channels' last level and the level Hold keeps over a restart, one
 /// zero byte each at power-on, grew both states by 32.
 /// Version 60: the count of polygons a full RAM dropped, one zero byte in both states.
-const PINNED_BOOTED_LEN: usize = 6_168_162;
-const PINNED_BOOTED_HASH: u64 = 0x72d9_2279_21e4_d878;
+const PINNED_BOOTED_LEN: usize = 6_168_161;
+const PINNED_BOOTED_HASH: u64 = 0x0427_19ed_14fc_57f8;
 /// Bytes before the encoded machine.
 const HEADER_LEN: usize = 28;
 /// The main-RAM word the counter program increments (outside the 0x100-byte ARM9 binary).

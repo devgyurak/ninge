@@ -56,7 +56,7 @@ $(OUT):
 
 # One ROM: <name>/arm9.s + arm7.s + arm9.ld + arm7.ld -> build/<name>.nds
 define ROM
-$(OUT)/$(1).nds: $(1)/arm9.s $(1)/arm7.s $(1)/arm9.ld $(1)/arm7.ld | $(OUT)
+$(OUT)/$(1).nds: $(1)/arm9.s $(1)/arm7.s $(1)/arm9.ld $(1)/arm7.ld $(wildcard common/*.inc $(1)/*.inc) | $(OUT)
 	$(AS) -march=armv5te -o $(OUT)/$(1)-arm9.o $(1)/arm9.s
 	$(AS) -march=armv4t -o $(OUT)/$(1)-arm7.o $(1)/arm7.s
 	$(LD) -T $(1)/arm9.ld -o $(OUT)/$(1)-arm9.elf $(OUT)/$(1)-arm9.o

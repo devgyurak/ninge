@@ -3,7 +3,7 @@
 # expects 2000-01-01, fails: band 1 turns red. It proves a replay uses the recorded wall time
 # rather than the host's clock. Hand-written; the final frame matches tests/golden/rtc.txt
 # (frames=4).
-ninge-input 1 rom=6f3b save=none:cbf29ce484222325
+ninge-input 1 rom=8492 save=none:cbf29ce484222325
 f=1 wall=31622400
 f=2 wall=31622400
 f=3 wall=31622400

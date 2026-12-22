@@ -24,6 +24,7 @@
 @
 @ Steps: nine rows of three words, written in VBlank: engine A's DISPCNT, engine A's MASTER_BRIGHT
 @ and engine B's MASTER_BRIGHT.
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ DISPCNT_B, 0x04001000
@@ -56,6 +57,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     ldr r1, =0x8203

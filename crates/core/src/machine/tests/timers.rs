@@ -4,7 +4,7 @@
 //! every `10000h - reload` ticks and raises IF bit 3 + n on its own CPU only when bit 6 is set;
 //! "Model": one event per running clock-driven timer, a write to TMnCNT_H replaces it, an event is
 //! never before `now`, and the next overflow stays on the timer's own tick grid) and
-//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle, ARM7 2; "Interleaving";
+//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle from its cache, ARM7 2; "Interleaving";
 //! "Savestate checks"), never from running the code.
 //!
 //! A timer started at master time `T` with reload `0xFFF0` at F/1 overflows at `T + 16 * 2`. The
@@ -16,7 +16,7 @@ use crate::io::DeviceId;
 use crate::io::timers::TM0CNT_L_ADDR;
 use crate::machine::*;
 use crate::savestate::SavestateError;
-use crate::scheduler::{EventKind, LINE_CYCLES, SLICE, run_round};
+use crate::scheduler::{EventKind, LINE_CYCLES, MAX_LAG, SLICE, run_round};
 
 const IME: u32 = 0x0400_0208;
 const IE: u32 = 0x0400_0210;
@@ -82,6 +82,7 @@ fn rom_with(arm9: &[u32], arm7: &[u32]) -> Vec<u8> {
 fn booted(rom: &[u8]) -> Machine {
     let mut machine = Machine::new();
     machine.load_rom(rom.to_vec()).expect("synthetic image");
+    machine.cache_everything();
     machine
 }
 
@@ -926,16 +927,17 @@ fn load_with_timer_due_at_2_and_clock_at(now: u64) -> Result<(), SavestateError>
 }
 
 #[test]
-fn given_a_timer_overflow_exactly_a_slice_behind_now_when_loaded_then_it_is_accepted() {
-    // The lag an ARM7 write can leave is at most one slice (`scheduler.md`, "Savestate checks").
-    assert_eq!(load_with_timer_due_at_2_and_clock_at(2 + SLICE), Ok(()));
+fn given_a_timer_overflow_exactly_the_longest_lag_behind_now_when_loaded_then_it_is_accepted() {
+    // The lag an ARM7 write can leave is at most a slice and the ARM9's longest instruction
+    // (`scheduler.md`, "Savestate checks").
+    assert_eq!(load_with_timer_due_at_2_and_clock_at(2 + MAX_LAG), Ok(()));
 }
 
 #[test]
-fn given_a_timer_overflow_one_cycle_more_than_a_slice_behind_now_when_loaded_then_it_is_refused_as_corrupt()
+fn given_a_timer_overflow_one_cycle_more_than_the_longest_lag_behind_now_when_loaded_then_it_is_refused_as_corrupt()
  {
     assert_eq!(
-        load_with_timer_due_at_2_and_clock_at(2 + SLICE + 1),
+        load_with_timer_due_at_2_and_clock_at(2 + MAX_LAG + 1),
         Err(SavestateError::Corrupt)
     );
 }

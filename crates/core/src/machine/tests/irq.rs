@@ -4,7 +4,7 @@
 //! ("Return address": R14_irq = the address of the instruction that would have run next, + 4;
 //! SPSR_irq = the old CPSR; the CPSR enters IRQ mode, ARM state, I set; PC = vector base + 18h),
 //! never from running the code. The cost of a step that takes the IRQ is one instruction's
-//! (`docs/hw/scheduler.md`, "Cost per instruction": ARM9 1 master cycle, ARM7 2).
+//! (`docs/hw/scheduler.md`, "Cost per instruction": ARM9 1 master cycle from its cache, ARM7 2).
 //!
 //! Design decision pinned here: a step that takes the IRQ does the exception entry INSTEAD of
 //! executing the next instruction. The programs are `mov r0, #0x55; mov r1, #0x66; b .`, so an
@@ -52,6 +52,7 @@ fn machine() -> Machine {
     image.arm7_code = words(&PROGRAM);
     let mut machine = Machine::new();
     machine.load_rom(image.build()).expect("synthetic image");
+    machine.cache_everything();
     machine
 }
 
@@ -564,6 +565,7 @@ fn given_the_arm9_in_thumb_state_when_an_irq_is_taken_then_lr_is_the_next_instru
     image.arm7_code = words(&PROGRAM);
     let mut m = Machine::new();
     m.load_rom(image.build()).expect("synthetic image");
+    m.cache_everything();
     enable9(&mut m, 1, TIMER0);
     m.step_arm9_instruction();
     m.step_arm9_instruction();

@@ -6,7 +6,7 @@
 //! transfer": IF bit 8 + n; "Edge cases": a register or an IPC FIFO as source or destination;
 //! "Model": one DMA-start event per channel, atomic transfer, an ARM7 start fires at the end of
 //! the round), `docs/hw/display-timing.md` (line 192 begins at `192 * LINE_CYCLES`; "Hooks for
-//! later features"), `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle;
+//! later features"), `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle from its cache;
 //! "Interleaving"; "Savestate checks"), `docs/hw/ipc.md` ("Sending", "Error", "Disabled FIFO")
 //! and `docs/hw/arm9-memory-map.md` (main RAM mirrors every 4 MiB), never from running the code.
 //! Tests named `..._unverified` pin a modeled choice from "Unverified".
@@ -77,6 +77,7 @@ pub(super) fn rom_with(arm9: &[u32], arm7: &[u32]) -> Vec<u8> {
 pub(super) fn machine() -> Machine {
     let mut m = Machine::new();
     m.load_rom(rom_with(&SPIN, &SPIN)).expect("synthetic image");
+    m.cache_everything();
     m
 }
 
@@ -85,6 +86,7 @@ fn machine_with_dtcm() -> Machine {
     let mut m = Machine::new();
     m.load_rom(rom_with(&[MCR_DTCM_REGION, MCR_CONTROL_R1, B_SELF], &SPIN))
         .expect("synthetic image");
+    m.cache_everything();
     m.arm9.regs_mut().set(0, DTCM | 5 << 1);
     m.arm9.regs_mut().set(1, 1 << 16);
     m.step_arm9();
@@ -189,7 +191,7 @@ fn immediate9() -> Machine {
 #[test]
 fn given_an_immediate_write_to_dma0cnt_when_the_write_retires_then_a_start_event_is_queued_at_the_floor()
  {
-    // The write runs at master time 0; an ARM9 instruction costs one master cycle
+    // The write runs at master time 0; a cached ARM9 instruction costs one master cycle
     // (`scheduler.md`, "Cost per instruction"), so the start is queued at 1 and never before.
     let m = immediate9();
     assert_eq!(dma_events(&m), vec![(1, true, 0)]);

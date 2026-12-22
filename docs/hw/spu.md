@@ -46,7 +46,8 @@ channel's **start**. From there the channel's sample clock counts samples, each 
 TMR)` master cycles long. While TMR is not written, the samples elapsed since the start are
 `floor((now - start) / (4 * (10000h - TMR)))`, with `now` the master time of the query. The sample
 a channel outputs is a function of that count and the registers latched at the start: nothing is
-stepped, so the busy bit and the output cannot disagree.
+stepped, so the busy bit and the output cannot disagree. (The one level that is kept is Hold's, see
+"The start delay".)
 
 **A write to SOUNDxTMR while the channel plays** changes the rate from the next sample on: the
 sample in progress keeps the length it began with, and every sample that begins after it takes
@@ -54,6 +55,18 @@ sample in progress keeps the length it began with, and every sample that begins 
 from where it was, faster or slower. This is how a program changes the pitch of a note that is
 already sounding (a bend, a vibrato, a trill inside one note). The end of a one-shot moves with it:
 the samples still to play are counted at the new length. See "Model" and "Unverified".
+
+**The start delay.** The data does not begin at the start (GBATEK, "DS Sound Notes"). A sound first
+runs through samples that carry no data: 1 for PSG and noise, 3 for PCM8 and PCM16, and 11 for
+IMA-ADPCM, 3 as for PCM and 8 for the header word. The data sample is the count since the start less
+this delay. During the delay the output is 0, with one exception: if the Hold flag was set at the
+start, the level the channel put out before it lasts for the first sample. TMR sets the length of
+these samples as of any other.
+
+cleancart.nds (#321) measured this on one DS Lite (three runs, `pendulane`): the first sound of PCM16
+comes 2 samples after that of PSG (`snd-onset-pcm-psg`), that of IMA-ADPCM 8 samples after PCM16
+(`snd-onset-adpcm-pcm`), and a restart with Hold gives one sample of the old level, two of 0 and
+then the data (`snd-hold-restart`).
 
 The data position for a given sample count depends on the format and the repeat mode (PNT and LEN
 are in words, SAD is the first byte):
@@ -65,7 +78,10 @@ are in words, SAD is the first byte):
 | IMA-ADPCM | 8 | `8 * (PNT - 1)` (the first word is the header) | `8 * LEN` |
 
 - **One-shot** (repeat mode 2): the sound plays the PNT part and then the LEN part once, so its
-  length is `PNT + LEN` words (GBATEK). The busy bit clears when the last sample has been played.
+  length is `PNT + LEN` words (GBATEK). The busy bit clears when the last sample **begins**, and that
+  sample is still put out until its end (GBATEK). So the bit clears `delay + samples - 1` samples
+  after the start: 18 for 16 samples of PCM16 and 42 for 32 of IMA-ADPCM, which is what the DS Lite
+  gave (`snd-pcm-busy`, `snd-adpcm-busy`).
 - **Loop** (repeat mode 1): the PNT part plays once, then the LEN part repeats for ever. The busy
   bit never clears.
 - A one-shot whose `PNT + LEN` is below 4 words never plays a sample: GBATEK says the busy bit
@@ -218,11 +234,18 @@ the first gate is `(bias - 200h) * 64`.
 ## Model (not hardware)
 
 - **One output sample per 2048 master cycles**, from the ratio in "Clocks".
-- **The channel starts to play at the write.** GBATEK says a sound starts late: PSG and noise after
-  1 sample, PCM after 3 samples, ADPCM after 11 samples (3 plus 8 for the header), and the busy
-  bit clears at the start of the last sample period, not at its end. The model has none of
-  these delays, so that the busy bit of `sound-registers.md` and the output share one position; see
-  "Unverified".
+- **The level Hold keeps is that of the last output sample.** The unit stores each channel's level
+  when it makes an output sample, and a start takes it from there. A write that stops the channel
+  clears it, since the output is then 0. After a one-shot without Hold it is 0 only once an output
+  sample has been made, so a restart with Hold inside that one keeps the last data level.
+- **Only the byte with bit 31 starts or stops a channel.** A write to the other bytes of SOUNDxCNT
+  changes the volume, divider, hold or panning of what plays, the last sample of a one-shot and a
+  sample kept by Hold included. A sound that has finished with Hold clear stays silent when Hold is
+  written later.
+- **PSG and noise do not advance during the start delay**: the first LOW of the wave and the first
+  step of the noise register fall on the first data sample.
+- **The IMA-ADPCM header is read with the first data sample**, not during the eight samples of delay
+  that belong to it. Only a program that changes the header in that time could tell.
 - **The registers are latched at the start, except TMR.** SAD, PNT, LEN, the format and the repeat
   mode are read when the channel starts and a write while it plays does not move it. Volume,
   divider, panning, hold and duty are read live. GBATEK says nothing either way.
@@ -267,8 +290,6 @@ oracle.
 - **The output sample period.** GBATEK's 32.768 kHz and 1.04876 MHz do not follow from the ARM7
   clock (33513982 Hz) exactly: 1024 ARM7 cycles give 32728.5 Hz. The 2048 master cycles are the
   nearest whole number of cycles. — `spu/` — verify by timing the output.
-- **The start delay** (1 / 3 / 11 samples) and the busy bit clearing at the begin of the last
-  sample, both stated by GBATEK, are not modeled. — `spu/`.
 - **The order of rounding inside a channel and the mixer.** The steps and widths are GBATEK's; the
   exact point where each fraction is dropped (floor of the shifted product) is read from its table,
   not stated as an equation. — `spu/` — verify by comparing samples with the oracle.
@@ -277,16 +298,19 @@ oracle.
   when the master enable is off. GBATEK says only that the bias stays on. — `spu/`.
 - **The original DS amplifier**, "very silent, but still audible" with bit 0 clear, is treated as
   silent. — `spi/power/`.
-- **The Hold flag during a restart.** GBATEK describes the old level being kept for one sample and
-  dropping to zero for two more. Not modeled, as the delay is not. — `spu/`.
+- **What a write to SOUNDxCNT does once the busy bit has cleared**, in the last sample and after it,
+  and Hold written after the end: the rules under "Model". — `spu/` (`write_channel_byte`).
+- **Whether PSG and noise advance during the start delay.** The model says no. — `spu/`.
+- **The Hold flag during a restart** was measured for PCM16 only. The model keeps the old level for one
+  sample in every format, and reads the flag at the start. — `spu/` (`latch`).
 - **The manual and prohibited repeat modes**, **format 3 on channels 0-7**, and **PNT + LEN
   below 4 words in loop mode**. GBATEK says nothing on the output of these. The model plays the
   first two like a loop, plays silence for format 3 on channels 0-7 (busy stays set), and plays
   nothing for the third. — `spu/`.
 - **An empty loop** (LEN = 0 after a PNT part). — `spu/`.
 - **Whether the first noise output is the first step or the initial register.** GBATEK gives the
-  start value `7FFFh` and the step; the model takes the first step at the first sample of the
-  clock (so the first output is LOW and the register `5FFFh`). — `spu/psg/`.
+  start value `7FFFh` and the step; the model takes the first step at the first data sample (so
+  the first output is LOW and the register `5FFFh`). — `spu/psg/`.
 - **Register writes while a channel plays**: SAD, PNT, LEN, the format and the repeat mode are
   latched at the start here. — `spu/`.
 - **A TMR write while a channel plays.** GBATEK gives the timer formula and nothing on a write
@@ -301,7 +325,7 @@ oracle.
 - **Whether the header's initial `Pcm16` is itself output.** GBATEK counts `8 * (N - 1)` ADPCM
   samples, which leaves the header out; the model outputs the first decoded value first. — `spu/`.
 - **When the ADPCM header is read.** The model reads it when the first output sample after the start
-  catches the decoder up, not at the start, so a program that rewrites the header within one output
-  sample (2048 master cycles) of starting is read late. — `spu/`.
+  delay catches the decoder up, not at the start, so a program that rewrites the header in that time
+  is read late. — `spu/`.
 - **An ADPCM loop whose start is the header** (PNT = 0 or 1). GBATEK says to put it at the data. — `spu/`.
 - **What a channel reads from an address the ARM7 bus does not map.** — `spu/`.

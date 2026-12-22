@@ -4,4 +4,5 @@
 # The screens are blank (the ARM9 only spins). The audio= hash is right because crates/runner/tests/spupcm.rs
 # rebuilds every one of the first 2000 sample pairs from the note's formulas (ramp, volume, panning, master
 # stage) and the golden only pins the same samples; the golden is the evidence, the model is the proof.
-frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=47f56d0434beb57d
+# The sound begins 3 samples after the start write (docs/hw/spu.md, "Position").
+frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=d52a0daf5e54c42d

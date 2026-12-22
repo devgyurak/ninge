@@ -8,9 +8,15 @@ use super::*;
 
 /// The generators caught up to `time`, and the spu holding them.
 fn caught_up(spu: &Spu, time: u64, read: impl Fn(u32) -> u8 + Copy) -> ([Decoders; CHANNELS], Spu) {
-    let decoders: [Decoders; CHANNELS] =
+    let mut decoders: [Decoders; CHANNELS] =
         std::array::from_fn(|x| spu.channel(x).advanced(time, read));
     let mut stored = spu.clone();
+    stored.set_decoders(decoders);
+    // The level each channel puts out is kept with its generators (`spu.md`, "The start delay").
+    decoders
+        .iter_mut()
+        .enumerate()
+        .for_each(|(x, state)| state.level = stored.channel(x).sample(time, read) as i16);
     stored.set_decoders(decoders);
     (decoders, stored)
 }
@@ -62,7 +68,7 @@ fn given_a_playing_channel_when_a_tick_runs_gated_then_the_output_is_the_gated_h
 #[test]
 fn given_an_adpcm_channel_when_a_tick_runs_then_the_decoders_are_the_ones_caught_up_to_the_time() {
     let spu = master_on(started(0, start(ONE_SHOT, 2) | 0x7F, 0, 4, STARTED_AT));
-    let time = at_sample(3);
+    let time = at_adpcm(3);
     assert_eq!(
         spu.tick(time, true, memory).decoders,
         by_hand(&spu, time, true, memory).0
@@ -89,7 +95,7 @@ fn given_an_adpcm_channel_late_in_its_run_when_a_tick_runs_then_the_output_uses_
  {
     // A stale decoder would still read 0 here; the caught-up one gives the table's 563.
     let spu = master_on(started(0, start(ONE_SHOT, ADPCM) | 0x7F, 0, 4, STARTED_AT));
-    let time = at_sample(23);
+    let time = at_adpcm(23);
     let output = spu.tick(time, true, adpcm_memory).output;
     assert_eq!(
         (output != [0, 0], output),

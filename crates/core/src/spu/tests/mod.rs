@@ -71,13 +71,13 @@ fn busy_around(spu: &Spu, x: u32, end: u64) -> (bool, bool) {
     (busy(spu, x, end - 1), busy(spu, x, end))
 }
 
-/// The formats (name, format, PNT + LEN) whose one-shot busy bit does not read (set, clear) around
-/// the end the note gives.
+/// The formats whose 4-word one-shot busy bit does not read (set, clear) around the begin of its
+/// last sample: the start delay (3, 3 and 11 samples) and 15, 7 and 23 samples of 64 cycles.
 fn one_shot_failures() -> Vec<(&'static str, (bool, bool))> {
     [
-        ("pcm8", PCM8, 1_024),
-        ("pcm16", PCM16, 512),
-        ("adpcm", ADPCM, 1_536),
+        ("pcm8", PCM8, (3 + 15) * 64),
+        ("pcm16", PCM16, (3 + 7) * 64),
+        ("adpcm", ADPCM, (11 + 23) * 64),
     ]
     .iter()
     .map(|&(name, format, ticks)| {
@@ -96,7 +96,8 @@ fn given_a_one_shot_of_each_format_when_the_end_time_is_reached_then_the_busy_bi
 
 #[test]
 fn given_a_slower_timer_when_a_pcm8_one_shot_runs_then_a_sample_takes_four_cycles_per_step() {
-    // TMR 0: 4 * 10000h = 262,144 cycles per sample; 4 words of PCM8 are 16 samples.
+    // TMR 0: 4 * 10000h = 262,144 cycles per sample; 4 words of PCM8 are 16 samples, and
+    // the last begins 3 + 15 samples after the start.
     let mut spu = Spu::new();
     write(&mut spu, ch(2, LEN_OFFSET), Width::Word, 4, 0);
     write(
@@ -106,14 +107,14 @@ fn given_a_slower_timer_when_a_pcm8_one_shot_runs_then_a_sample_takes_four_cycle
         start(ONE_SHOT, PCM8),
         0,
     );
-    assert_eq!(busy_around(&spu, 2, 16 * 262_144), (true, false));
+    assert_eq!(busy_around(&spu, 2, 18 * 262_144), (true, false));
 }
 
 #[test]
 fn given_a_one_shot_with_pnt_and_len_when_started_then_the_sum_sets_the_length() {
     // PNT 1 + LEN 3 = 4 words of PCM8: the same 16 samples as LEN 4 alone.
     let spu = started(0, start(ONE_SHOT, PCM8), 1, 3, 0);
-    assert_eq!(busy_around(&spu, 0, 1_024), (true, false));
+    assert_eq!(busy_around(&spu, 0, 1_152), (true, false));
 }
 
 #[test]
@@ -160,7 +161,7 @@ fn given_a_busy_channel_when_start_is_written_again_then_the_end_does_not_move()
         start(ONE_SHOT, PCM8),
         500,
     );
-    assert_eq!(spu.channel(0).end(), 1_024);
+    assert_eq!(spu.channel(0).end(), 1_152);
 }
 
 #[test]
@@ -173,14 +174,14 @@ fn given_an_ended_one_shot_when_start_is_written_again_then_it_runs_again_from_t
         start(ONE_SHOT, PCM8),
         2_000,
     );
-    assert_eq!(busy_around(&spu, 0, 2_000 + 1_024), (true, false));
+    assert_eq!(busy_around(&spu, 0, 2_000 + 1_152), (true, false));
 }
 
 #[test]
-fn given_an_ended_one_shot_when_a_low_byte_is_written_then_the_stale_start_bit_is_folded_away() {
+fn given_an_ended_one_shot_when_a_low_byte_is_written_then_bit_31_still_reads_0() {
     let mut spu = started(0, start(ONE_SHOT, PCM8), 0, 4, 0);
     write(&mut spu, ch(0, CNT_OFFSET), Width::Byte, 0x40, 5_000);
-    assert_eq!(spu.channel(0).cnt() & CNT_START, 0);
+    assert_eq!(spu.channel(0).cnt_at(5_000) & CNT_START, 0);
 }
 
 // ------------------------------------------------------------------- TMR written while playing
@@ -188,7 +189,8 @@ fn given_an_ended_one_shot_when_a_low_byte_is_written_then_the_stale_start_bit_i
 // `docs/hw/spu.md` ("Position", "Edge cases") and `docs/hw/sound-registers.md` ("Model"): a TMR
 // write keeps the length of the sample in progress, and each later sample takes `4 * (10000h - TMR)`
 // cycles of the new value. The end of a one-shot is the end of the sample in progress plus the
-// samples still to play times the new length. The PCM8 one-shot below is 4 words = 16 samples.
+// samples before the last one times the new length. The PCM8 one-shot below is 4 words: 3 samples of
+// start delay and 16 of data, so its last sample begins 18 samples after the start.
 
 /// A PCM8 one-shot of 4 words started at 0 (64 cycles a sample), then each `(time, TMR)` written as
 /// a halfword in order.
@@ -201,7 +203,8 @@ fn retimed(writes: &[(u64, u32)]) -> Spu {
 }
 
 /// The playback of [`DATA`] started at [`STARTED_AT`] with TMR `FFE0h` (128 cycles) written at 1,100,
-/// inside sample 1 (1,064..1,128).
+/// inside the second sample of the start delay (1,064..1,128). The third takes 128 cycles, so data
+/// sample 0 begins at 1,256.
 fn bent() -> Spu {
     let mut spu = started(0, start(ONE_SHOT, PCM8), 0, 4, STARTED_AT);
     write(&mut spu, ch(0, TMR_OFFSET), Width::Half, 0xFFE0, 1_100);
@@ -210,30 +213,28 @@ fn bent() -> Spu {
 
 #[test]
 fn given_a_busy_channel_when_a_slower_tmr_is_written_then_later_samples_take_the_new_length() {
-    // Sample 0 ends at 64; the other 15 take 4 * 20h = 128 each: 64 + 15 * 128.
+    // The first ends at 64; the 17 after it take 4 * 20h = 128 each: 64 + 17 * 128.
     let spu = retimed(&[(1, 0xFFE0)]);
-    assert_eq!(spu.channel(0).end(), 1_984);
+    assert_eq!(spu.channel(0).end(), 2_240);
 }
 
 #[test]
 fn given_a_busy_channel_when_a_faster_tmr_is_written_then_the_busy_bit_clears_earlier() {
-    // TMR FFF8h is 4 * 8 = 32 cycles a sample: 64 + 15 * 32.
+    // TMR FFF8h is 4 * 8 = 32 cycles a sample: 64 + 17 * 32.
     let spu = retimed(&[(1, 0xFFF8)]);
     assert_eq!(
-        (spu.channel(0).end(), busy_around(&spu, 0, 544)),
-        (544, (true, false))
+        (spu.channel(0).end(), busy_around(&spu, 0, 608)),
+        (608, (true, false))
     );
 }
 
 #[test]
 fn given_a_tmr_written_inside_a_sample_when_played_then_that_sample_keeps_its_length() {
     let expected = [
-        (1_127, 0x2000),
-        (1_128, 0x3000),
-        (1_255, 0x3000),
-        (1_256, 0x4000),
-        (1_383, 0x4000),
-        (1_384, -0x8000),
+        (1_255, 0),
+        (1_256, 0x1000),
+        (1_383, 0x1000),
+        (1_384, 0x2000),
     ];
     assert_eq!(sample_failures(&bent(), 0, &expected), Vec::new());
 }
@@ -241,21 +242,24 @@ fn given_a_tmr_written_inside_a_sample_when_played_then_that_sample_keeps_its_le
 #[test]
 fn given_a_tmr_written_inside_a_sample_when_the_count_is_read_then_it_does_not_jump() {
     let mut spu = started(0, start(ONE_SHOT, PCM8), 0, 4, STARTED_AT);
-    let before = spu.channel(0).elapsed(1_099);
-    write(&mut spu, ch(0, TMR_OFFSET), Width::Half, 0xFFE0, 1_100);
-    assert_eq!((before, spu.channel(0).elapsed(1_100)), (Some(1), Some(1)));
+    // Inside data sample 1.
+    let at = at_sample(1) + 36;
+    let before = spu.channel(0).elapsed(at - 1);
+    write(&mut spu, ch(0, TMR_OFFSET), Width::Half, 0xFFE0, at);
+    assert_eq!((before, spu.channel(0).elapsed(at)), (Some(1), Some(1)));
 }
 
 #[test]
 fn given_two_tmr_writes_inside_one_sample_when_played_then_only_the_last_one_counts() {
-    // Sample 1 (64..128) is in progress at both writes and ends at 128; the 14 after it take 32.
+    // The second sample (64..128) is in progress at both writes and ends at 128; the 16 after it
+    // take 32.
     let spu = retimed(&[(70, 0xFFE0), (100, 0xFFF8)]);
-    assert_eq!(spu.channel(0).end(), 128 + 14 * 32);
+    assert_eq!(spu.channel(0).end(), 128 + 16 * 32);
 }
 
 #[test]
 fn given_a_tmr_written_as_two_bytes_when_played_then_it_equals_the_halfword_write() {
-    // TMR FEE0h is 4 * 120h = 1,152 cycles a sample: 64 + 15 * 1,152. The half-written value (a
+    // TMR FEE0h is 4 * 120h = 1,152 cycles a sample: 64 + 17 * 1,152. The half-written value (a
     // low byte alone, `FFE0h`, 128 cycles) must never become a sample length.
     let mut bytes = started(0, start(ONE_SHOT, PCM8), 0, 4, 0);
     write(&mut bytes, ch(0, TMR_OFFSET), Width::Byte, 0xE0, 1);
@@ -263,21 +267,30 @@ fn given_a_tmr_written_as_two_bytes_when_played_then_it_equals_the_halfword_writ
     let half = retimed(&[(1, 0xFEE0)]);
     assert_eq!(
         (bytes.channel(0).end(), half.channel(0).end()),
-        (17_344, 17_344)
+        (19_648, 19_648)
     );
 }
 
 #[test]
 fn given_the_same_tmr_written_again_when_played_then_the_end_does_not_move() {
     let spu = retimed(&[(1, 0xFFF0)]);
-    assert_eq!(spu.channel(0).end(), 1_024);
+    assert_eq!(spu.channel(0).end(), 1_152);
 }
 
 #[test]
 fn given_a_tmr_written_in_the_last_sample_when_played_then_the_end_does_not_move() {
-    // The last sample starts at 15 * 64 = 960; no sample begins after the write.
-    let spu = retimed(&[(15 * 64 + 1, 0xFFE0)]);
-    assert_eq!(spu.channel(0).end(), 1_024);
+    // The last sample begins at 18 * 64 = 1,152, which is where the busy bit cleared; it still
+    // lasts 64 cycles.
+    let spu = retimed(&[(18 * 64 + 1, 0xFFE0)]);
+    let channel = spu.channel(0);
+    assert_eq!(
+        (
+            channel.end(),
+            channel.sample(19 * 64 - 1, memory),
+            channel.sample(19 * 64, memory)
+        ),
+        (1_152, 0x0C00, 0)
+    );
 }
 
 #[test]
@@ -291,8 +304,8 @@ fn given_a_tmr_written_after_the_one_shot_ended_when_started_again_then_the_new_
         start(ONE_SHOT, PCM8),
         3_000,
     );
-    // 16 samples of 128 cycles from the start at 3,000.
-    assert_eq!((quiet, spu.channel(0).end()), ((false, false), 5_048));
+    // 18 samples of 128 cycles from the start at 3,000 to the begin of the last.
+    assert_eq!((quiet, spu.channel(0).end()), ((false, false), 5_304));
 }
 
 #[test]
@@ -307,11 +320,11 @@ fn given_a_loop_channel_when_tmr_is_written_then_it_never_ends() {
 
 #[test]
 fn given_a_psg_channel_when_tmr_is_written_then_the_pitch_follows_from_the_next_sample() {
-    // Sample 1 ends at 1,128; samples 2 and 3 take 128 each, so sample 4, the first HIGH, begins at
-    // 1,384 (1,256 without the write).
+    // The start delay is one sample, so wave sample 0 ends at 1,128; samples 1 to 3 take 128 each, so
+    // sample 4, the first HIGH, begins at 1,512 (1,320 without the write).
     let mut spu = generator(8, 3);
     write(&mut spu, ch(8, TMR_OFFSET), Width::Half, 0xFFE0, 1_100);
-    let expected = [(1_255, LOW), (1_383, LOW), (1_384, HIGH)];
+    let expected = [(1_128, LOW), (1_511, LOW), (1_512, HIGH)];
     assert_eq!(sample_failures(&spu, 8, &expected), Vec::new());
 }
 
@@ -604,7 +617,8 @@ fn given_a_one_shot_past_its_end_when_checked_then_it_is_still_well_formed() {
 // ----------------------------------------------------------------------------------- playback
 //
 // Expected samples come from `docs/hw/spu.md` ("Position"): a sample is `4 * (10000h - TMR)` master
-// cycles, here 64, counted from the write that started the sound, at 1,000 below. PCM8 `NN` is the
+// cycles, here 64. The data begins 3 samples after the write that started the sound (at 1,000 below),
+// 11 for IMA-ADPCM and 1 for PSG and noise ("The start delay"). PCM8 `NN` is the
 // PCM16 value `NN00h`; PCM16 is little-endian.
 
 /// The source data: sixteen bytes, at address 0.
@@ -616,9 +630,17 @@ fn memory(addr: u32) -> u8 {
     DATA.get(addr as usize).copied().unwrap_or(0xEE)
 }
 const STARTED_AT: u64 = 1_000;
-/// Samples of a PCM8 channel started at [`STARTED_AT`], `n` samples in.
+/// Where data sample `n` of a PCM channel started at [`STARTED_AT`] begins.
 const fn at_sample(n: u64) -> u64 {
-    STARTED_AT + 64 * n
+    STARTED_AT + 64 * (3 + n)
+}
+/// [`at_sample`] for an IMA-ADPCM channel.
+const fn at_adpcm(n: u64) -> u64 {
+    STARTED_AT + 64 * (11 + n)
+}
+/// [`at_sample`] for a PSG or noise channel.
+const fn at_wave(n: u64) -> u64 {
+    STARTED_AT + 64 * (1 + n)
 }
 
 /// The (time, value) pairs where channel `x` does not play what `expected` says.
@@ -673,18 +695,157 @@ fn given_a_pcm16_one_shot_when_the_sample_clock_runs_then_each_halfword_plays_li
 }
 
 #[test]
-fn given_a_one_shot_when_it_ends_then_the_output_is_zero_and_the_busy_bit_clears_together() {
+fn given_a_one_shot_when_its_last_sample_begins_then_the_busy_bit_clears_and_the_sample_still_plays()
+ {
     let spu = started(0, start(ONE_SHOT, PCM8), 0, 4, STARTED_AT);
-    let end = at_sample(16);
+    let levels = [at_sample(15), at_sample(16) - 1, at_sample(16)]
+        .map(|time| spu.channel(0).sample(time, memory));
     assert_eq!(
-        (
-            spu.channel(0).sample(end - 1, memory),
-            busy(&spu, 0, end - 1),
-            spu.channel(0).sample(end, memory),
-            busy(&spu, 0, end)
-        ),
-        (0x0C00, true, 0, false)
+        (busy_around(&spu, 0, at_sample(15)), levels),
+        ((true, false), [0x0C00, 0x0C00, 0])
     );
+}
+
+/// The levels of the last sample time of the start delay and of the first data sample time, for
+/// channel `x` started as `cnt`, the generators caught up.
+fn onset(x: u32, cnt: u32, delay: u64) -> Vec<i32> {
+    let spu = started(x, cnt, 0, 4, STARTED_AT);
+    let begins = STARTED_AT + 64 * delay;
+    generated(&spu, x as usize, &[begins - 1, begins])
+}
+
+#[test]
+fn given_each_format_when_started_then_the_data_begins_after_its_start_delay() {
+    // PCM8 10h, PCM16 2010h, and the LOW of PSG and noise. ADPCM on this data: the header 4030_2010h
+    // is value 2010h with index 30h; its first data byte is 80h, whose low nibble 0 adds an eighth
+    // of the step 02D4h: 5Ah.
+    assert_eq!(
+        [
+            onset(0, start(ONE_SHOT, PCM8), 3),
+            onset(0, start(ONE_SHOT, PCM16), 3),
+            onset(0, start(ONE_SHOT, ADPCM), 11),
+            onset(8, start(LOOP, PSG), 1),
+            onset(14, start(LOOP, PSG), 1),
+        ],
+        [
+            vec![0, 0x1000],
+            vec![0, 0x2010],
+            vec![0, 0x206A],
+            vec![0, LOW],
+            vec![0, LOW],
+        ]
+    );
+}
+
+/// The levels of the first four samples after a restart at 5,000 of a PCM8 one-shot that had ended,
+/// started with `cnt` both times and stepped by `tick` as the machine does.
+fn restarted(cnt: u32) -> Vec<i32> {
+    let mut spu = started(0, cnt, 0, 4, STARTED_AT);
+    let step = |spu: &mut Spu, time: u64| {
+        spu.set_decoders(spu.tick(time, true, memory).decoders);
+        spu.channel(0).sample(time, memory)
+    };
+    step(&mut spu, 4_000);
+    write(&mut spu, ch(0, CNT_OFFSET), Width::Word, cnt, 5_000);
+    (0..4).map(|n| step(&mut spu, 5_000 + 64 * n)).collect()
+}
+
+#[test]
+fn given_an_ended_sound_with_hold_when_restarted_then_the_old_level_lasts_one_sample() {
+    assert_eq!(
+        restarted(start(ONE_SHOT, PCM8) | CNT_HOLD),
+        vec![0x0C00, 0, 0, 0x1000]
+    );
+}
+
+#[test]
+fn given_an_ended_sound_without_hold_when_restarted_then_the_start_delay_is_silent() {
+    assert_eq!(restarted(start(ONE_SHOT, PCM8)), vec![0, 0, 0, 0x1000]);
+}
+
+#[test]
+fn given_a_held_sound_stopped_by_a_write_when_started_again_then_its_level_is_gone() {
+    let cnt = start(LOOP, PCM8) | CNT_HOLD;
+    let mut spu = started(0, cnt, 0, 4, STARTED_AT);
+    spu.set_decoders(spu.tick(at_sample(1), true, memory).decoders);
+    write(
+        &mut spu,
+        ch(0, CNT_OFFSET) + 3,
+        Width::Byte,
+        0,
+        at_sample(2),
+    );
+    write(&mut spu, ch(0, CNT_OFFSET), Width::Word, cnt, at_sample(2));
+    assert_eq!(spu.channel(0).sample(at_sample(2), memory), 0);
+}
+
+#[test]
+fn given_an_ended_sound_kept_by_hold_when_stopped_then_a_restart_does_not_keep_its_level() {
+    let cnt = start(ONE_SHOT, PCM8) | CNT_HOLD;
+    let mut spu = started(0, cnt, 0, 4, STARTED_AT);
+    spu.set_decoders(spu.tick(4_000, true, memory).decoders);
+    write(&mut spu, ch(0, CNT_OFFSET) + 3, Width::Byte, 0, 5_000);
+    write(&mut spu, ch(0, CNT_OFFSET), Width::Word, cnt, 5_000);
+    assert_eq!(spu.channel(0).sample(5_000, memory), 0);
+}
+
+#[test]
+fn given_the_last_sample_of_a_one_shot_when_the_volume_is_written_then_it_plays_on_to_its_end() {
+    let mut spu = started(0, start(ONE_SHOT, PCM8), 0, 4, STARTED_AT);
+    let at = at_sample(15) + 1;
+    write(&mut spu, ch(0, CNT_OFFSET), Width::Byte, 0x20, at);
+    let levels =
+        [at, at_sample(16) - 1, at_sample(16)].map(|time| spu.channel(0).sample(time, memory));
+    assert_eq!(
+        (spu.channel(0).volume(), busy(&spu, 0, at), levels),
+        (0x20, false, [0x0C00, 0x0C00, 0])
+    );
+}
+
+#[test]
+fn given_a_sample_kept_by_hold_when_the_volume_is_written_then_it_stays() {
+    let cnt = start(ONE_SHOT, PCM8) | CNT_HOLD;
+    let mut spu = started(0, cnt, 0, 4, STARTED_AT);
+    write(&mut spu, ch(0, CNT_OFFSET), Width::Byte, 0x20, 9_000);
+    assert_eq!(spu.channel(0).sample(9_000, memory), 0x0C00);
+}
+
+/// The level at `at` after `value` is written there at byte `offset` of SOUND0CNT, for a PCM8
+/// one-shot without Hold.
+fn level_after_write(at: u64, offset: u32, width: Width, value: u32) -> i32 {
+    let mut spu = started(0, start(ONE_SHOT, PCM8), 0, 4, STARTED_AT);
+    write(&mut spu, ch(0, CNT_OFFSET) + offset, width, value, at);
+    spu.channel(0).sample(at, memory)
+}
+
+#[test]
+fn given_a_sound_that_ended_without_hold_when_hold_is_written_then_it_stays_silent() {
+    let levels = [
+        level_after_write(9_000, 0, Width::Half, CNT_HOLD),
+        level_after_write(9_000, 1, Width::Byte, CNT_HOLD >> 8),
+    ];
+    assert_eq!(levels, [0, 0]);
+}
+
+#[test]
+fn given_the_last_sample_of_a_one_shot_when_hold_is_written_then_the_sample_stays_for_ever() {
+    let mut spu = started(0, start(ONE_SHOT, PCM8), 0, 4, STARTED_AT);
+    let at = at_sample(15) + 1;
+    write(
+        &mut spu,
+        ch(0, CNT_OFFSET) + 1,
+        Width::Byte,
+        CNT_HOLD >> 8,
+        at,
+    );
+    assert_eq!(spu.channel(0).sample(9_000, memory), 0x0C00);
+}
+
+#[test]
+fn given_a_stopped_channel_with_a_held_level_when_checked_then_it_is_not_well_formed() {
+    let mut spu = Spu::new();
+    spu.channels[0].held = 1;
+    assert!(!spu.well_formed(StateTimes::at(0)));
 }
 
 #[test]
@@ -766,7 +927,9 @@ fn given_a_timer_of_zero_when_played_then_a_sample_lasts_four_times_ten_thousand
         STARTED_AT,
     );
     let slow = 4 * 0x1_0000;
-    let expected = [(STARTED_AT + slow - 1, 0x1000), (STARTED_AT + slow, 0x2000)];
+    // After the start delay of three such samples.
+    let second = STARTED_AT + 4 * slow;
+    let expected = [(second - 1, 0x1000), (second, 0x2000)];
     assert_eq!(sample_failures(&spu, 0, &expected), Vec::new());
 }
 
@@ -896,9 +1059,9 @@ fn adpcm_run(spu: &Spu, times: &[u64]) -> Vec<i32> {
         .collect()
 }
 
-/// The times of samples `first..first + count` of a channel started at [`STARTED_AT`].
+/// The times of data samples `first..first + count` of an IMA-ADPCM channel.
 fn sample_times(first: u64, count: u64) -> Vec<u64> {
-    (first..first + count).map(at_sample).collect()
+    (first..first + count).map(at_adpcm).collect()
 }
 
 #[test]
@@ -915,14 +1078,14 @@ fn given_an_adpcm_one_shot_when_the_sample_clock_runs_then_the_values_follow_the
 #[test]
 fn given_an_adpcm_one_shot_when_the_decoder_catches_up_in_one_jump_then_it_matches_stepping() {
     let spu = started(0, start(ONE_SHOT, ADPCM), 0, 4, STARTED_AT);
-    assert_eq!(adpcm_run(&spu, &[at_sample(23)]), vec![563]);
+    assert_eq!(adpcm_run(&spu, &[at_adpcm(23)]), vec![563]);
 }
 
 #[test]
 fn given_an_adpcm_one_shot_when_it_ends_then_the_output_is_zero_or_the_last_value_with_hold() {
     let plain = started(0, start(ONE_SHOT, ADPCM), 0, 4, STARTED_AT);
     let held = started(0, start(ONE_SHOT, ADPCM) | CNT_HOLD, 0, 4, STARTED_AT);
-    let times = [at_sample(23), at_sample(24), at_sample(500)];
+    let times = [at_adpcm(23), at_adpcm(24), at_adpcm(500)];
     assert_eq!(
         (adpcm_run(&plain, &times), adpcm_run(&held, &times)),
         (vec![563, 0, 0], vec![563, 563, 563])
@@ -964,15 +1127,9 @@ fn given_a_pcm_channel_when_advanced_then_the_decoder_state_does_not_change() {
 #[test]
 fn given_an_adpcm_channel_when_stopped_then_the_decoder_state_is_cleared() {
     let mut spu = started(0, start(LOOP, ADPCM), 1, 3, STARTED_AT);
-    let state = spu.channel(0).advanced(at_sample(5), adpcm_memory);
+    let state = spu.channel(0).advanced(at_adpcm(5), adpcm_memory);
     spu.set_decoders(std::array::from_fn(|_| state));
-    write(
-        &mut spu,
-        ch(0, CNT_OFFSET) + 3,
-        Width::Byte,
-        0,
-        at_sample(6),
-    );
+    write(&mut spu, ch(0, CNT_OFFSET) + 3, Width::Byte, 0, at_adpcm(6));
     assert_eq!(*spu.channel(0).adpcm(), Adpcm::default());
 }
 
@@ -1000,6 +1157,11 @@ fn generator(x: u32, duty: u32) -> Spu {
     started(x, start(LOOP, PSG) | duty << 24, 0, 0, STARTED_AT)
 }
 
+/// The times of the first `count` samples of a PSG or noise channel.
+fn wave_times(count: u64) -> Vec<u64> {
+    (0..count).map(at_wave).collect()
+}
+
 /// `channel` with its generators advanced to each of `times` in turn.
 fn advance_each(mut channel: Channel, times: &[u64]) -> Channel {
     times
@@ -1024,7 +1186,7 @@ fn generated(spu: &Spu, x: usize, times: &[u64]) -> Vec<i32> {
 fn given_a_psg_channel_with_duty_3_when_played_then_it_is_four_low_and_four_high_each_wave() {
     let spu = generator(8, 3);
     assert_eq!(
-        generated(&spu, 8, &sample_times(0, 9)),
+        generated(&spu, 8, &wave_times(9)),
         vec![LOW, LOW, LOW, LOW, HIGH, HIGH, HIGH, HIGH, LOW]
     );
 }
@@ -1032,7 +1194,7 @@ fn given_a_psg_channel_with_duty_3_when_played_then_it_is_four_low_and_four_high
 #[test]
 fn given_each_psg_channel_when_started_then_channels_8_to_13_play_the_wave() {
     let failures: Vec<u32> = (8..=13)
-        .filter(|&x| generated(&generator(x, 0), x as usize, &[at_sample(7)]) != vec![HIGH])
+        .filter(|&x| generated(&generator(x, 0), x as usize, &[at_wave(7)]) != vec![HIGH])
         .collect();
     assert_eq!(failures, Vec::<u32>::new());
 }
@@ -1048,7 +1210,7 @@ fn given_a_psg_channel_when_the_length_and_repeat_mode_are_anything_then_it_neve
         start(ONE_SHOT, PSG) | 7 << 24,
         STARTED_AT,
     );
-    let late = at_sample(10_000_000);
+    let late = at_wave(10_000_000);
     assert_eq!(
         (busy(&spu, 9, late), generated(&spu, 9, &[late])),
         (true, vec![LOW])
@@ -1058,23 +1220,20 @@ fn given_a_psg_channel_when_the_length_and_repeat_mode_are_anything_then_it_neve
 #[test]
 fn given_a_psg_channel_restarted_when_started_again_then_the_wave_begins_with_its_low_part() {
     let mut spu = generator(8, 3);
-    write(
-        &mut spu,
-        ch(8, CNT_OFFSET) + 3,
-        Width::Byte,
-        0,
-        at_sample(5),
-    );
+    write(&mut spu, ch(8, CNT_OFFSET) + 3, Width::Byte, 0, at_wave(5));
     write(
         &mut spu,
         ch(8, CNT_OFFSET),
         Width::Word,
         start(LOOP, PSG) | 3 << 24,
-        at_sample(5),
+        at_wave(5),
     );
-    let restart = at_sample(5);
-    let times: Vec<u64> = (0..5).map(|n| restart + 64 * n).collect();
-    assert_eq!(generated(&spu, 8, &times), vec![LOW, LOW, LOW, LOW, HIGH]);
+    let restart = at_wave(5);
+    let times: Vec<u64> = (0..6).map(|n| restart + 64 * n).collect();
+    assert_eq!(
+        generated(&spu, 8, &times),
+        vec![0, LOW, LOW, LOW, LOW, HIGH]
+    );
 }
 
 #[test]
@@ -1085,7 +1244,7 @@ fn given_a_psg_duty_written_while_playing_when_read_then_the_new_duty_applies_at
         ch(8, CNT_OFFSET) + 3,
         Width::Byte,
         0x80 | 1 << 3 | 3 << 5 | 3,
-        at_sample(2),
+        at_wave(2),
     );
     // CNT byte 3 is bits 24-31: start, PSG (3 << 29), loop (1 << 27), duty 3 here.
     assert_eq!(spu.channel(8).duty(), 3);
@@ -1096,8 +1255,8 @@ fn given_format_3_on_channels_0_to_7_when_started_then_it_is_silent_and_busy() {
     let spu = generator(3, 3);
     assert_eq!(
         (
-            generated(&spu, 3, &[at_sample(7)]),
-            busy(&spu, 3, at_sample(1_000_000))
+            generated(&spu, 3, &[at_wave(7)]),
+            busy(&spu, 3, at_wave(1_000_000))
         ),
         (vec![0], true)
     );
@@ -1107,7 +1266,7 @@ fn given_format_3_on_channels_0_to_7_when_started_then_it_is_silent_and_busy() {
 fn given_a_noise_channel_when_played_then_the_outputs_follow_the_formula() {
     let spu = generator(14, 0);
     assert_eq!(
-        generated(&spu, 14, &sample_times(0, 4)),
+        generated(&spu, 14, &wave_times(4)),
         vec![LOW, LOW, LOW, LOW]
     );
 }
@@ -1115,8 +1274,8 @@ fn given_a_noise_channel_when_played_then_the_outputs_follow_the_formula() {
 #[test]
 fn given_noise_on_channel_15_when_caught_up_in_one_jump_then_the_register_matches_stepping() {
     let spu = generator(15, 0);
-    let jump = spu.channel(15).advanced(at_sample(3), memory);
-    let stepped = advance_each(*spu.channel(15), &sample_times(0, 4));
+    let jump = spu.channel(15).advanced(at_wave(3), memory);
+    let stepped = advance_each(*spu.channel(15), &wave_times(4));
     assert_eq!(
         (jump.noise.register(), jump == stepped.decoders),
         (0x43FF, true)
@@ -1126,7 +1285,7 @@ fn given_noise_on_channel_15_when_caught_up_in_one_jump_then_the_register_matche
 #[test]
 fn given_a_noise_channel_when_restarted_then_the_register_starts_again_at_7fff() {
     let mut spu = generator(14, 0);
-    let state = spu.channel(14).advanced(at_sample(9), memory);
+    let state = spu.channel(14).advanced(at_wave(9), memory);
     let mut all = [Decoders::default(); CHANNELS];
     all[14] = state;
     spu.set_decoders(all);
@@ -1135,16 +1294,16 @@ fn given_a_noise_channel_when_restarted_then_the_register_starts_again_at_7fff()
         ch(14, CNT_OFFSET) + 3,
         Width::Byte,
         0,
-        at_sample(10),
+        at_wave(10),
     );
     write(
         &mut spu,
         ch(14, CNT_OFFSET),
         Width::Word,
         start(LOOP, PSG),
-        at_sample(10),
+        at_wave(10),
     );
-    let first = spu.channel(14).advanced(at_sample(10), memory);
+    let first = spu.channel(14).advanced(at_wave(11), memory);
     assert_eq!(first.noise.register(), 0x5FFF);
 }
 

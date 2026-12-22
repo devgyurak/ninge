@@ -113,7 +113,7 @@ fn given_the_adpcm_data_when_decoded_by_the_model_then_it_has_56_values_that_mov
 fn given_the_spuadpcm_rom_when_4_frames_run_then_the_audio_is_the_decoded_loop_and_one_shot() {
     let audio = rom_audio("spuadpcm", FRAMES);
     let values = decoded();
-    let phase = find_offsets(0..4, |starts| matches(&audio, &values, starts));
+    let phase = find_offsets(11..15, |starts| matches(&audio, &values, starts));
     assert!(phase.is_some(), "no phase of the model fits the audio");
 }
 

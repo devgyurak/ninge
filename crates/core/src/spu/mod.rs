@@ -147,6 +147,13 @@ const MIN_WORDS: u32 = 4;
 /// A sample takes `4 * (10000h - TMR)` master cycles: the sample clock is the ARM7 clock halved
 /// and one ARM7 cycle is two master cycles (`sound-registers.md`, "Model").
 const TICKS_PER_TMR_STEP: u64 = 4;
+/// Samples between the start and the first data sample (`spu.md`, "The start delay"): one for PSG
+/// and noise, three for PCM, and eight more for IMA-ADPCM, whose header word takes the time of its
+/// eight samples.
+// TODO(hw-unverified): PSG and noise do not advance during the delay (`spu.md`, "Unverified").
+const PSG_DELAY: u64 = 1;
+const PCM_DELAY: u64 = 3;
+const ADPCM_DELAY: u64 = PCM_DELAY + ADPCM_PER_WORD;
 /// Counts in a TMR period, so a TMR of 0 is the longest sample.
 const TMR_PERIOD: u64 = 0x1_0000;
 /// Samples in a word of a capture: two for PCM16, four for PCM8.
@@ -180,12 +187,16 @@ pub(crate) struct Tick {
     pub(crate) captures: [Option<CaptureWrites>; CAPTURES],
 }
 
-/// The generators a channel advances with the sample clock: the IMA-ADPCM decoder and the noise
-/// register. A channel uses at most one, by its format.
+/// What a channel carries from one output sample to the next: the IMA-ADPCM decoder and the noise
+/// register, which advance with the sample clock (a channel uses at most one, by its format), and
+/// the level it put out last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decoders {
     adpcm: Adpcm,
     noise: Noise,
+    /// The channel's level at the last output sample, which a restart with Hold set keeps for one
+    /// sample (`spu.md`, "The start delay").
+    level: i16,
 }
 
 /// What a channel latches when it starts: the registers that decide where each sample comes from.
@@ -216,8 +227,8 @@ impl Latched {
 }
 
 /// A channel's sample clock (`spu.md`, "Position", "Model"): sample `base` begins at master time
-/// `origin`, and from there a sample takes `period` master cycles. A start sets it to sample 0 at
-/// the time of the write; a TMR write while the channel plays moves it to the sample after the one
+/// `origin`, and from there a sample takes `period` master cycles. It counts the samples of the
+/// start delay too. A start sets it to sample 0 at the time of the write; a TMR write while the channel plays moves it to the sample after the one
 /// in progress, with the new period, so the count never jumps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct SampleClock {
@@ -242,8 +253,11 @@ pub struct Channel {
     latched: Latched,
     /// Where the sample clock is; all zero while stopped.
     clock: SampleClock,
-    /// The IMA-ADPCM decoder and the noise register, advanced as the sample clock runs; each is
-    /// unused by the other formats.
+    /// The level before this start, put out during the first sample of the start delay if Hold was
+    /// set at the start; 0 otherwise.
+    held: i16,
+    /// The IMA-ADPCM decoder and the noise register, advanced as the sample clock runs (each is
+    /// unused by the other formats), and the last level.
     decoders: Decoders,
     /// Master time the busy bit clears, [`NEVER`] if it does not, 0 while stopped. Computed from
     /// the latched registers and the sample clock, at the start and when a TMR write moves the
@@ -253,7 +267,7 @@ pub struct Channel {
 
 impl Channel {
     /// SOUNDxCNT as stored: bit 31 set means started, even after the sound ended (the bit is
-    /// folded away on the next write; a read goes through [`Self::cnt_at`]).
+    /// cleared by a later SOUNDxCNT write; a read goes through [`Self::cnt_at`]).
     pub const fn cnt(&self) -> u32 {
         self.cnt
     }
@@ -299,6 +313,32 @@ impl Channel {
         self.cnt & CNT_START != 0 && now < self.end
     }
 
+    /// Whether the channel puts out its data at master time `now`: while it is busy, and through the
+    /// last sample of a one-shot, whose begin clears the busy bit (`spu.md`, "Position").
+    fn playing(&self, now: u64) -> bool {
+        self.cnt & CNT_START != 0 && now < self.end.saturating_add(self.clock.period)
+    }
+
+    /// Whether a one-shot is past its last sample at master time `now` with nothing for Hold to keep.
+    fn finished(&self, now: u64) -> bool {
+        self.cnt & CNT_START != 0 && !self.playing(now) && !self.hold()
+    }
+
+    /// Clears the start bit and everything a started sound has, except the level of the last output
+    /// sample, which a restart with Hold reads.
+    fn stop(&mut self) {
+        self.cnt &= !CNT_START;
+        self.start = 0;
+        self.latched = Latched::default();
+        self.clock = SampleClock::default();
+        self.held = 0;
+        self.decoders = Decoders {
+            level: self.decoders.level,
+            ..Decoders::default()
+        };
+        self.end = 0;
+    }
+
     /// The master time the sound started, 0 while stopped.
     pub const fn start(&self) -> u64 {
         self.start
@@ -339,15 +379,31 @@ impl Channel {
         (self.cnt >> CNT_FORMAT_SHIFT) & CNT_FORMAT_MASK
     }
 
-    /// Samples elapsed since the start at master time `now`: the position of the sample clock, or
-    /// `None` while the channel is stopped or `now` is before the start (the ARM7 can write at a
-    /// time past the master clock, and a sample event at the master clock is then earlier than the
-    /// write; `spu.md`, "Position"). A time before the clock's origin is inside the sample that
-    /// was in progress when TMR was last written, which ends at the origin (`spu.md`, "Model").
-    // TODO(hw-unverified): the sound starts at the write, with none of GBATEK's start delay (1, 3 or
-    // 11 samples) and the busy bit clears at the end of the last sample, not at its begin
-    // (`spu.md`, "Unverified").
+    /// Data samples elapsed at master time `now`, or `None` while the channel is stopped or still in
+    /// its start delay.
     pub const fn elapsed(&self, now: u64) -> Option<u64> {
+        match self.clocked(now) {
+            Some(clocked) => clocked.checked_sub(self.delay()),
+            None => None,
+        }
+    }
+
+    /// Samples of the start delay (`spu.md`, "The start delay").
+    const fn delay(&self) -> u64 {
+        match self.latched.format {
+            FORMAT_PSG => PSG_DELAY,
+            FORMAT_ADPCM => ADPCM_DELAY,
+            _ => PCM_DELAY,
+        }
+    }
+
+    /// Samples since the start at master time `now`, the start delay included: the position of the
+    /// sample clock, or `None` while the channel is stopped or `now` is before the start (the ARM7
+    /// can write at a time past the master clock, and a sample event at the master clock is then
+    /// earlier than the write; `spu.md`, "Position"). A time before the clock's origin is inside the
+    /// sample that was in progress when TMR was last written, which ends at the origin (`spu.md`,
+    /// "Model").
+    const fn clocked(&self, now: u64) -> Option<u64> {
         let clock = &self.clock;
         if self.cnt & CNT_START == 0 || clock.period == 0 || now < self.start {
             return None;
@@ -411,8 +467,6 @@ impl Channel {
         if latched.one_shot {
             match (elapsed < total, self.hold()) {
                 (true, _) => Position::At(elapsed),
-                // TODO(hw-unverified): the Hold flag during a restart is not modeled
-                // (`spu.md`, "Unverified").
                 (false, true) => Position::Last(total - 1),
                 (false, false) => Position::Silent,
             }
@@ -430,10 +484,10 @@ impl Channel {
     /// The channel's sample at master time `now` as a PCM16 value (`-8000h`-`7FFFh`), or 0 while
     /// it is silent. `read` is the ARM7's side-effect-free byte read of the source data.
     ///
-    /// PCM is a pure function of the start time, the latched registers and `now`; nothing is
-    /// stepped. IMA-ADPCM and noise are the value their generator holds, so [`Channel::advanced`]
-    /// must have caught up to `now` first. After a one-shot ends the sample is 0, or the last one with Hold set
-    /// (`spu.md`, "Position").
+    /// PCM data is a pure function of the start time, the latched registers and `now`; nothing is
+    /// stepped. The first sample of the start delay is the level Hold kept. IMA-ADPCM and noise are
+    /// the value their generator holds, so [`Channel::advanced`] must have caught up to `now` first.
+    /// After a one-shot ends the sample is 0, or the last one with Hold set (`spu.md`, "Position").
     pub fn sample(&self, now: u64, read: impl Fn(u32) -> u8) -> i32 {
         self.sample_using(&self.decoders, now, read)
     }
@@ -442,7 +496,11 @@ impl Channel {
     /// [`Spu::tick`] uses before the caught-up states are stored.
     fn sample_using(&self, decoders: &Decoders, now: u64, read: impl Fn(u32) -> u8) -> i32 {
         let Some(elapsed) = self.elapsed(now) else {
-            return 0;
+            // Stopped, or in the start delay: the level Hold kept lasts for its first sample.
+            return match self.clocked(now) {
+                Some(0) => i32::from(self.held),
+                _ => 0,
+            };
         };
         let (Position::At(index) | Position::Last(index)) = self.position(elapsed) else {
             return 0;
@@ -478,7 +536,7 @@ impl Channel {
     /// The cost is the samples elapsed since the last call, at most a few hundred between two
     /// output samples; no allocation.
     // TODO(hw-unverified): the ADPCM header is read when the first output sample after the start
-    // catches up, not at the start, and what an ADPCM loop whose start is the header does
+    // delay catches up, not at the start, and what an ADPCM loop whose start is the header does
     // (`spu.md`, "Unverified").
     pub fn advanced(&self, now: u64, read: impl Fn(u32) -> u8) -> Decoders {
         let mut decoders = self.decoders;
@@ -528,10 +586,10 @@ impl Channel {
     }
 
     /// The master time the busy bit clears for the latched registers and the sample clock as they
-    /// are: where the clock reaches the last sample's end, [`NEVER`] for a sound with no end
+    /// are: where the clock reaches the begin of the last sample, [`NEVER`] for a sound with no end
     /// (`sound-registers.md`, "Model").
-    // TODO(hw-unverified): no start delay before the first sample, and PNT and LEN written while
-    // busy do not move the end (`sound-registers.md`, "Unverified"; `spu.md`, "Unverified").
+    // TODO(hw-unverified): PNT and LEN written while busy do not move the end
+    // (`sound-registers.md`, "Unverified"; `spu.md`, "Unverified").
     // TODO(hw-unverified): the manual and prohibited repeat modes, and PSG and noise on any
     // channel, never end (`sound-registers.md`, "Unverified").
     fn end_of_run(&self) -> u64 {
@@ -545,8 +603,9 @@ impl Channel {
         if !self.latched.one_shot || words < u64::from(MIN_WORDS) {
             return NEVER;
         }
-        // The samples that begin at the origin or later, each a period long.
-        let left = samples.saturating_sub(self.clock.base);
+        // The samples from the origin to the begin of the last one, each a period long. A sound of
+        // `MIN_WORDS` or more has a last sample.
+        let left = (self.delay() + samples - 1).saturating_sub(self.clock.base);
         self.clock
             .origin
             .saturating_add(left.saturating_mul(self.clock.period))
@@ -558,6 +617,9 @@ impl Channel {
     // a write while the sound plays does not move it (`spu.md`, "Unverified").
     fn latch(&mut self, now: u64, channel: u8) {
         self.start = now;
+        // The level of the last output sample; 0 once one has run after an end without Hold.
+        // TODO(hw-unverified): measured for PCM16 only (`spu.md`, "Unverified").
+        self.held = if self.hold() { self.decoders.level } else { 0 };
         self.decoders = Decoders::default();
         self.latched = Latched {
             sad: self.sad,
@@ -585,7 +647,7 @@ impl Channel {
         let period = ticks_per_sample(self.tmr);
         // `None` only for a time before the start, which the ARM7's own clock never gives a
         // write that follows the start: the value is then kept for the next start.
-        let Some(elapsed) = self.elapsed(now) else {
+        let Some(clocked) = self.clocked(now) else {
             return;
         };
         if period == self.clock.period {
@@ -598,7 +660,7 @@ impl Channel {
             clock.origin = clock
                 .origin
                 .saturating_add(begun.saturating_mul(clock.period));
-            clock.base = elapsed.saturating_add(1);
+            clock.base = clocked.saturating_add(1);
         }
         clock.period = period;
         self.end = self.end_of_run();
@@ -868,10 +930,15 @@ impl Spu {
     /// [`Tick::captures`], because `read` borrows the machine this unit sits in, so the unit
     /// cannot change itself from inside the call.
     pub(crate) fn tick(&self, time: u64, audible: bool, read: impl Fn(u32) -> u8 + Copy) -> Tick {
-        let decoders: [Decoders; CHANNELS] =
+        let mut decoders: [Decoders; CHANNELS] =
             std::array::from_fn(|x| self.channels[x].advanced(time, read));
-        let samples =
+        let samples: [i32; CHANNELS] =
             std::array::from_fn(|x| self.channels[x].sample_using(&decoders[x], time, read));
+        // Every sample is a PCM16 value, so the narrowing keeps it.
+        decoders
+            .iter_mut()
+            .zip(samples)
+            .for_each(|(state, sample)| state.level = sample as i16);
         let mix = self.mix(&samples, self.adding(time));
         Tick {
             decoders,
@@ -907,9 +974,9 @@ impl Spu {
 
     /// Whether capture `x` adds channel `b` into channel `a` for the mixer at master time `time`,
     /// and whether `b` still counts (`sound-capture.md`, "The addition mode"): addition needs bit 0
-    /// and bit 7 of SNDCAPxCNT, and channel `b` is muted when channel `a` is not busy or SOUNDCNT
+    /// and bit 7 of SNDCAPxCNT, and channel `b` is muted when channel `a` is not playing or SOUNDCNT
     /// bit 12 or 13 sends it away from the mixer.
-    // TODO(hw-unverified): "channel a disabled" is "not busy" here (`sound-capture.md`,
+    // TODO(hw-unverified): "channel a disabled" is "not playing" here (`sound-capture.md`,
     // "Unverified").
     // TODO(hw-unverified): the addition for the mixer stops when the busy bit clears, while the final
     // slots of that run are still written with the capture-side addition (`sound-capture.md`,
@@ -920,7 +987,7 @@ impl Spu {
             let (a, not_mixed) = (2 * x, [SOUNDCNT_CH1_NOT_MIXED, SOUNDCNT_CH3_NOT_MIXED][x]);
             Adding {
                 on,
-                b_mixed: self.channels[a].busy(time) && self.cnt & not_mixed == 0,
+                b_mixed: self.channels[a].playing(time) && self.cnt & not_mixed == 0,
             }
         })
     }
@@ -1145,11 +1212,20 @@ impl Spu {
         let reg = offset % CHANNEL_BYTES;
         match reg {
             CNT_OFFSET..SAD_OFFSET => {
-                // A sound that ended on its own is stopped before the write sees it, so a program
-                // that starts the channel again starts it from 0 -> 1.
                 let was_busy = channel.busy(now);
-                channel.cnt = with_byte(channel.cnt_at(now), reg - CNT_OFFSET, byte) & CNT_MASK;
+                if channel.finished(now) {
+                    channel.stop();
+                }
+                channel.cnt = with_byte(channel.cnt, reg - CNT_OFFSET, byte) & CNT_MASK;
+                // Only the byte with the start bit starts or stops: a new volume leaves the last
+                // sample of a one-shot, and one that Hold keeps, playing. A sound that has finished
+                // was stopped above, so a Hold written after its end does not bring it back.
+                // TODO(hw-unverified): what these writes do past the end (`spu.md`, "Unverified").
+                if reg != CNT_OFFSET + 3 {
+                    return;
+                }
                 let started = channel.cnt & CNT_START != 0;
+                // A sound that ended on its own is not busy, so writing 1 starts it again.
                 // Writing 1 while busy does not restart the sound: the end stays.
                 // TODO(hw-unverified): what a write of 1 to a running channel does on the hardware
                 // (`spu.md`, "Unverified").
@@ -1157,11 +1233,8 @@ impl Spu {
                     (false, true) => channel.latch(now, (offset >> CHANNEL_STRIDE_SHIFT) as u8),
                     (true, true) => {}
                     (_, false) => {
-                        channel.start = 0;
-                        channel.latched = Latched::default();
-                        channel.clock = SampleClock::default();
-                        channel.decoders = Decoders::default();
-                        channel.end = 0;
+                        channel.stop();
+                        channel.decoders.level = 0;
                     }
                 }
             }
@@ -1205,8 +1278,8 @@ impl Spu {
 
 impl Checked for Spu {
     /// Every register holds only the bits it keeps, and a stopped unit has no end time. A started
-    /// unit may be past its end (the bit is folded away lazily), and `end` is deliberately not
-    /// checked against `now`: any end time is one a program can have reached. A stopped channel's
+    /// unit may be past its end (the bit stays until a write), and `end` is deliberately not checked
+    /// against `now`: any end time is one a program can have reached. A stopped channel's
     /// sample clock is all zero and a started one's period is one a TMR value gives, as a
     /// capture's is.
     fn well_formed(&self, _times: StateTimes) -> bool {
@@ -1219,7 +1292,7 @@ impl Checked for Spu {
             c.cnt & !CNT_MASK == 0
                 && c.sad & !SAD_MASK == 0
                 && c.len & !LEN_MASK == 0
-                && (c.cnt & CNT_START != 0 || (c.end == 0 && c.start == 0))
+                && (c.cnt & CNT_START != 0 || (c.end == 0 && c.start == 0 && c.held == 0))
                 // The end is derived from the latched registers and the sample clock, so a state
                 // that holds another one is refused rather than rebuilt: the busy bit would lie.
                 && (c.cnt & CNT_START == 0 || c.end == c.end_of_run())

@@ -187,15 +187,16 @@ channel is not documented.
   halved (GBATEK's formula), and one ARM7 cycle is two master cycles (`scheduler.md`).
   A TMR of 0 gives `10000h` cycles per sample, the slowest rate.
 - **The end is computed at the start.** When bit 31 goes from 0 to 1 the model records
-  `end = now + samples * 4 * (10000h - TMR)`, with `now` the master time of the write. A read of
+  `end = now + (delay + samples - 1) * 4 * (10000h - TMR)`, with `now` the master time of the write
+  and `delay` the start delay of the format (`spu.md`, "Position"): the begin of the last sample. A read of
   the register reports busy while the channel has started and `now < end`. No scheduler event and
   no timer are involved. The playback of a channel (`spu.md`, "Position") uses the same end, so
   the busy bit and the output agree. A capture is the same, with a start time and the slots written
   so far instead of an end (`sound-capture.md`, "Model").
 - **A TMR write while the channel is busy moves the end.** The sample in progress keeps its
   length and the samples after it take the new one (`spu.md`, "Position"), so the end becomes the
-  end of the sample in progress plus the samples still to play at the new length. A one-shot in
-  its last sample has none left and its end stays.
+  end of the sample in progress plus the samples still to come before the last one, at the new
+  length. A one-shot in its last sample is no longer busy and its end stays.
 - **A capture is the same**, with the sample rate of channel 1 (capture 0) or channel 3
   (capture 1) taken from their TMR at the moment the capture starts.
 - **The busy bit never clears** for: loop mode, PSG and noise (format 3), the manual (0) and
@@ -229,8 +230,6 @@ channel is not documented.
 Each item carries `TODO(hw-unverified)` at the code site named. "Verify by" is a test ROM on
 hardware, or a comparison with the reference emulator used as an oracle.
 
-- **A start delay before playback begins.** None is modeled; the real channels may take some
-  cycles before the first sample. — `spu/` — verify by a test ROM timing the busy bit.
 - **PNT or LEN written while a channel is busy.** The end time is not recomputed. — `spu/`.
 - **TMR written while a channel is busy.** The rate, and so the end, follow the write from the
   next sample on; the reason and what is not known are in `spu.md`, "Unverified". — `spu/`.

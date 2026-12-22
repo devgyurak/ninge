@@ -5,4 +5,5 @@
 # crates/runner/tests/spucap.rs and corroborated there by an independent model; the hash covers
 # every output sample, the settling between plateaus included. Phase E (the addition for the mixer) is this
 # emulator's model, unverified on hardware (docs/hw/sound-capture.md).
-frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=6b60d90e69e438d0
+# Each start of a channel is silent for its first 3 samples (docs/hw/spu.md, "Position").
+frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=8a65bbc42e133c80

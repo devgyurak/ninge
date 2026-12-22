@@ -121,6 +121,11 @@ pub(crate) fn trap_at<const ARM9: bool>(pc: u32) -> Option<Trap> {
     }
 }
 
+/// Whether the CPU is at a trap, so that [`enter`] does the BIOS's work.
+pub(crate) fn is_next<const ARM9: bool>(cpu: &Cpu<ARM9>) -> bool {
+    trap_at::<ARM9>(cpu.regs().get(PC)).is_some() && cpu.regs().cpsr() & FLAG_T == 0
+}
+
 /// Does the BIOS's work if the CPU is at a trap, and returns the cost in master cycles; `None`
 /// when the CPU is not at one and should execute normally.
 pub(crate) fn enter<const ARM9: bool, B: Bus>(

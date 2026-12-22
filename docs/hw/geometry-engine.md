@@ -165,8 +165,8 @@ time is up**, so a register read during the execution still sees the state from 
 - **DMA mode 7.** An ARM9 channel with start timing 7 starts whenever the FIFO becomes less than
   half full, and then moves 112 words, or fewer if its count runs out, to GXFIFO. A channel with
   repeat on starts again at the next time the condition becomes true; one with repeat off stays
-  finished. The model moves the 112 words as one atomic transfer (`dma.md`), so a burst may push
-  the count past 128 and up to 256 or beyond; what does not fit is covered by the next item.
+  finished. The model moves the 112 words at the start of the transfer (`dma.md`, "Model"), so a burst may
+  push the count past 128 and up to 256 or beyond; what does not fit is covered by the next item.
 - **A write to a full FIFO.** GBATEK says the CPU is frozen for as long as the FIFO is full, and
   that this includes the bus (no DMA, no interrupt, no ARM7 access in that time). The model: the
   ARM9 write that finds no space runs the engine forward until one entry is free, and the ARM9 is
@@ -538,11 +538,10 @@ oracle.
   `gpu3d/`, `machine/`.
 - **DMA mode 7 with repeat on.** Restart at each "less than half" level is the natural reading
   (`dma.md`, "Unverified"). — `io/dma/mod.rs`.
-- **The pause between bursts.** A burst is one atomic transfer and the next one starts after the
-  words of the last have gone by at one bus cycle each, so a channel that never fills the FIFO does
-  not restart at the very same time for ever; the time the next burst is due is saved with the
-  channel. A word that finds the FIFO full holds the ARM9 (see the ARM9 hold). —
-  `io/mod.rs` (`Io::dma_finished`), `io/dma/mod.rs`.
+- **The pause between bursts.** The next burst starts at the end of the last one's transfer if the FIFO is
+  less than half full then, or later when it becomes so. A burst that finds the FIFO full lasts until the
+  engine took its last word (see the ARM9 hold). —
+  `io/mod.rs` (`Io::dma_moved`), `io/dma/mod.rs` (`Dma::finish`) — verify by timing a mode 7 transfer.
 - **Cycle counts starred in GBATEK** (MULT and TRANS) and the +30 of mode 2: which commands it
   covers. NORMAL's 9..12 range for 0..4 lights, which is five settings for four timings. The model
   takes 9 plus the light count, capped at 12. — `gpu3d/`.

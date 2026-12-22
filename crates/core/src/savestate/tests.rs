@@ -19,8 +19,8 @@ use crate::scheduler::LineEvent;
 use crate::{Buttons, Input, Machine, Screen, StopReason, StopSet};
 
 /// Length and FNV-1a 64 of a power-on machine's savestate: pins the layout (see the test).
-const PINNED_LEN: usize = 5_578_237;
-const PINNED_HASH: u64 = 0x10e1_61f5_a3d7_b501;
+const PINNED_LEN: usize = 5_578_254;
+const PINNED_HASH: u64 = 0x4ee4_2504_6981_621a;
 /// The same pin for `counter_rom` after 2 frames: a non-`None` header, non-zero registers and RAM,
 /// so a reordered `Header` or `Cpu` field changes it (the power-on pin cannot see those). The hash
 /// moved when direct boot began setting WRAMCNT = 3 (one register byte and the shared-WRAM
@@ -125,8 +125,11 @@ const PINNED_HASH: u64 = 0x10e1_61f5_a3d7_b501;
 /// Version 59: each of the 16 sound channels' last level and the level Hold keeps over a restart, one
 /// zero byte each at power-on, grew both states by 32.
 /// Version 60: the count of polygons a full RAM dropped, one zero byte in both states.
-const PINNED_BOOTED_LEN: usize = 6_168_161;
-const PINNED_BOOTED_HASH: u64 = 0x0427_19ed_14fc_57f8;
+/// Version 63: each of the eight DMA channels' transfer end and whether it was enabled again meanwhile, two
+/// zero bytes a channel in both states, grew both by 16, and
+/// whether the ARM9 waits for the bus by 1.
+const PINNED_BOOTED_LEN: usize = 6_168_178;
+const PINNED_BOOTED_HASH: u64 = 0x78f3_1864_1f00_fa01;
 /// Bytes before the encoded machine.
 const HEADER_LEN: usize = 28;
 /// The main-RAM word the counter program increments (outside the 0x100-byte ARM9 binary).
@@ -1631,6 +1634,8 @@ struct ChannelBytes {
     count_now: u32,
     pending: bool,
     due: u64,
+    ends: u64,
+    rearmed: bool,
     frame_wait: bool,
 }
 
@@ -1650,6 +1655,8 @@ const fn idle_channel() -> ChannelBytes {
         count_now: 0,
         pending: false,
         due: 0,
+        ends: 0,
+        rearmed: false,
         frame_wait: false,
     }
 }

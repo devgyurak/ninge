@@ -2,7 +2,8 @@
 //! How long the CPUs' accesses take, observed through our own `memtime` test ROM
 //! (`testroms/memtime/`): timer 1's counts, in bus cycles, around 64 instructions of one kind.
 //! Every count includes the same start and read of the timer, so the tests compare differences. The
-//! expected ones come from `docs/hw/memory-timing.md`, "ARM7" and "ARM9", never from running the ROM. The note
+//! expected ones come from `docs/hw/memory-timing.md`, "ARM7" and "ARM9", and `docs/hw/dma.md`, "How long a
+//! transfer takes", never from running the ROM. The note
 //! says what a DS Lite gave for loops of the same kind.
 
 use ninge_core::Machine;
@@ -13,7 +14,7 @@ const RECORD: u32 = 0x0200_5000;
 const SENTINEL_SLOT: u32 = 8;
 /// The ARM9's record, as slots of the ARM7's.
 const ARM9: u32 = 0x100 / 4;
-const ARM9_SENTINEL_SLOT: u32 = ARM9 + 9;
+const ARM9_SENTINEL_SLOT: u32 = ARM9 + 12;
 
 fn boot() -> Machine {
     let rom = load_rom_file(&testrom_path("memtime")).expect("memtime ROM is built");
@@ -89,6 +90,17 @@ fn given_arm9_code_in_main_ram_when_64_more_opcodes_run_then_they_take_576_cycle
 fn given_arm9_code_in_the_instruction_cache_when_64_more_opcodes_run_then_they_take_32_cycles_more()
 {
     assert_eq!(difference(ARM9 + 8, ARM9 + 7), 64 / 2);
+}
+
+#[test]
+fn given_a_dma_within_main_ram_when_it_copies_64_words_more_then_it_takes_1152_cycles_more() {
+    // 9 for each read and 9 for each write: a DS Lite's 18 a word.
+    assert_eq!(difference(ARM9 + 10, ARM9 + 9), 64 * 18);
+}
+
+#[test]
+fn given_a_dma_when_a_loop_in_the_itcm_runs_beside_it_then_the_two_take_no_longer_than_the_dma() {
+    assert_eq!(difference(ARM9 + 11, ARM9 + 9), 0);
 }
 
 #[test]

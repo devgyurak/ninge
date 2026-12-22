@@ -1,7 +1,9 @@
 # DMA
 
 Sources: GBATEK "DS DMA Transfers" (the DMA registers, the control bits, the start-timing
-tables, the fill registers); GBATEK "DS Interrupts" for the IF bits (see `interrupts.md`).
+tables, the fill registers, the CPU during a transfer, main RAM to main RAM); GBATEK "GBA DMA
+Transfers" (the time of a transfer, the priority, the paused CPU); GBATEK "DS Memory Timings"; GBATEK
+"DS Interrupts" for the IF bits (see `interrupts.md`).
 Used by: `crates/core/src/io/dma/mod.rs`, `crates/core/src/io/mod.rs`, `crates/core/src/machine/mod.rs`,
 `crates/core/src/scheduler/mod.rs`   Phase: 3 (#26)
 
@@ -171,8 +173,48 @@ When the last unit is written:
 - **A transfer whose destination is an IPC FIFO** sends one word per unit through the same path as
   a CPU write, so a full FIFO sets its error bit as `ipc.md` ("Behavior") says it does for a
   write.
-- **Two channels due at once** run one after the other in channel order; each finishes before the
-  next starts.
+- **Two channels due at once** run one after the other in channel order.
+
+### How long a transfer takes
+
+GBATEK gives the rule on its GBA page: *n* units take `2N + 2(n-1)S + xI`, the first read and write
+non-sequential, the others sequential, and *x* internal cycles, 2 in the usual case. Its DS page
+("DS DMA Transfers", "NDS Sequential Main Memory DMA") adds that when source and destination are both in main RAM, every access is
+non-sequential, because each one breaks the burst of the other side. A transfer is counted in bus
+cycles (33 MHz) on both CPUs. The model's numbers, a word (a halfword):
+
+| Memory | First | Next |
+|---|---|---|
+| Main RAM | 9 (8) | 2 (1) |
+| VRAM, and the ARM9's palette RAM | 2 (1) | 2 (1) |
+| Everything else | 1 (1) | 1 (1) |
+
+The ARM9 waits 3 cycles more for a first access outside main RAM (`memory-timing.md`). The transfer
+takes 2 cycles, plus the reads, plus the writes; from main RAM to main RAM each of them is a first one.
+
+**Measured.** A DS Lite takes 590,170 timer ticks (bus cycles) for 32,768 words from main RAM to
+main RAM (cleancart.nds, #321, `games/ledgerine/docs/HW-QA.md`, `dma-itcm-runs`, run of 2026-11-17): 18 a
+word and a few hundred for the code around it. No other pair of memories was measured.
+
+**Where the 9 comes from.** GBATEK's table of data accesses has 10 for a first word in main RAM, which would
+make 20 a word. The model takes the 9 of its opcode column, for the read and for the write, because their
+sum is the measured 18. The CPUs' own data accesses have other numbers (`memory-timing.md`).
+
+### The CPU during a transfer
+
+GBATEK, "DS DMA Transfers": the ARM9 goes on during a DMA for as long as it uses only its TCMs and its
+caches; at the first access to the bus it waits until the DMA has finished. The ARM7 has neither, so it
+stops for the whole transfer, as the GBA's CPU does (GBATEK, "GBA DMA Transfers": the CPU is paused). The same DS Lite run shows the first half: a loop in the ITCM, started
+with the DMA above, adds nothing to its 590,170 ticks.
+
+A register is on the bus too, so a program that polls DMAxCNT from its cache reads it once, after the end.
+In the model only the CPU that owns the channel waits (see "Unverified").
+
+### Priority
+
+Channel 0 goes before 1, 1 before 2, 2 before 3 (GBATEK, "GBA DMA Transfers"). A channel that starts while a
+channel of the same CPU with a higher priority is under way waits for its end; one that starts
+while a channel with a lower priority is under way goes first, and the other ends that much later.
 
 ## Model (not hardware)
 
@@ -183,17 +225,23 @@ hardware behavior.
   slot, queued when the start is known: at the end of the enable write for Immediate, at the
   trigger's time for VBlank and HBlank. Events for channels triggered together are queued in
   channel order, so `(time, seq)` fires them 0 to 3.
-- **The transfer is atomic.** When the event fires, all units move at once, at that master time,
-  and the CPUs are not stopped while it happens. The enable bit stays set until it is done.
+- **The units move at the start, the end comes later.** When the start event fires, all units move at
+  once, at that master time. The channel then has the bus for the time the table above gives, and its
+  slot holds the event of its end. Until that fires, enable stays set; then the IRQ is raised and the
+  repeat rules apply. The end is saved with the channel, so a load rebuilds the event.
+- **The CPU waits for the bus.** The ARM9 runs on until an instruction needs the bus; that instruction is
+  then undone and runs after the end, while the events in between fire. The ARM7 runs
+  nothing until the end event has fired, a few cycles late when an ARM9 instruction ran past it. The HLE BIOS's routines wait on the ARM9 whatever they touch.
+- **A level is asked for again at the end.** A cartridge word or a geometry FIFO that is less than half
+  full starts the next unit or burst when the last one has had its time.
 - **An ARM7 start can be late.** The ARM7's clock lags the master clock inside a round, so a
   transfer an ARM7 write starts fires at the end of the round, up to `MAX_LAG` later
   (`scheduler.md`, "Interleaving"; `timers.md`, "Model" has the same lag for a timer).
 - **The transfer uses the owning CPU's bus view with no TCM**, and the ARM7 side uses the ARM7's
   clock for the register reads it makes.
-- **A geometry burst's pause is state.** The pause between two geometry bursts (the burst's words
-  at one bus cycle each) is the due time of the channel's next start, kept in the channel, so a load
-  rebuilds the start event at that time and not earlier (`geometry-engine.md`, "The FIFO IRQ, the
-  DMA start and the stall").
+- **A full geometry FIFO makes the transfer longer.** The transfer then takes as long as the engine
+  needs to make room, if that is longer than its own time (`geometry-engine.md`, "The FIFO IRQ, the DMA start
+  and the stall").
 - **A unit's write is floored at `now`.** A unit's write is not an instruction, so an event it
   queues (the start of a chained Immediate channel, written through DMAxCNT) may fire no earlier
   than the transfer's own master time. It waits for the next round and fires at `now`, the time a
@@ -216,11 +264,36 @@ hardware behavior.
   channel set to start on the slot is enabled while a word already waits for its CPU, so the transfer
   never stalls on the order of the two writes — `crates/core/src/io/mod.rs` (`Io::apply`,
   `Io::route`), `crates/core/src/io/cart/mod.rs` (`Cart::held_signals`) — verify with a test ROM that enables the channel late.
-- **Cost and CPU stall.** A real transfer takes cycles and holds the bus; the model takes none
-  and stops no CPU — `crates/core/src/io/dma/mod.rs`, `crates/core/src/machine/mod.rs` — revisit with the
-  Phase 8 timing work, verify with a cycle-count test ROM on hardware.
-- **Preemption by priority.** On hardware a lower-numbered channel can pre-empt a running one; the
-  atomic transfer cannot be pre-empted — `crates/core/src/machine/mod.rs` — same fix as above.
+- **When each unit moves.** On hardware the units move over the whole transfer; the model moves them at
+  its start, so another CPU or a device sees all of them at once, and a channel that goes first
+  comes too late to be ahead of the units of the one it interrupts —
+  `crates/core/src/machine/events.rs` (`run_dma`) — verify with a test ROM whose ARM7 watches the
+  destination.
+- **The table.** Only the sum of a read and a write of a word within main RAM was measured, not that each is
+  half of it, nor the halfword's 8. The 2 cycles of setup, the 3 more of an ARM9 first access,
+  the palette's bus and all the pairs with another memory are GBATEK's or derived from it. The GBA
+  slot is timed as WRAM; GBATEK's example has 6 to 19 cycles. GBATEK also says that reads from main RAM
+  reportedly overlap the writes to another memory in some cases; the model adds them. A fixed or
+  decrementing address is timed as an incrementing one, and a transfer that crosses into another
+  memory by where it starts —
+  `crates/core/src/bus/access/mod.rs` (`dma_cycles`) — verify by timing each pair.
+- **A cartridge unit** takes the time of a transfer of one unit, with its setup —
+  `crates/core/src/io/dma/mod.rs` (`Transfer::duration`) — verify by timing a block read by DMA.
+- **A trigger during the channel's own transfer** is lost — `crates/core/src/io/dma/mod.rs`
+  (`Dma::trigger`) — verify with an HBlank channel whose transfer is longer than a line.
+- **Enable cleared during a transfer.** It frees the bus and raises no IRQ, and the units have all moved —
+  `crates/core/src/io/dma/mod.rs` (`Dma::write_control`) — verify from code in the ITCM, or from the
+  other channels' transfers.
+- **The BIOS's routines during a transfer.** The ARM9's BIOS is on its own bus, so a routine that touches
+  only a TCM may go on; the model's waits — `crates/core/src/machine/mod.rs` (`arm9_beside_dma`) —
+  verify by timing a `Div` beside a DMA.
+- **The other CPU during a transfer.** A DMA of one CPU does not slow the other one down, on main RAM or
+  anywhere else — `crates/core/src/io/dma/mod.rs` (`Dma::bus_taken_until`) — verify by timing an ARM7 loop
+  over main RAM beside an ARM9 DMA.
+- **A buffered write during a transfer.** A store to a region with its write-buffer bit set needs no bus in
+  the model (`memory-timing.md`, "Unverified"), so the ARM9 goes on past it during a DMA, and the
+  store lands at once. GBATEK names only the TCMs and cached memory —
+  `crates/core/src/bus/view.rs` (`Arm9View::time_data`) — verify by timing STR loops beside a DMA.
 - **ARM7 start lag** (see "Model") — `crates/core/src/machine/mod.rs` — the same bounded approximation as
   the ARM7 timer lag (#118).
 - **Bit 0 of an address register.** GBATEK gives the ranges as ending in an even address
@@ -243,11 +316,11 @@ hardware behavior.
   the priority rule — `crates/core/src/io/dma/mod.rs`, `crates/core/src/io/mod.rs`.
 - **What is behind a TCM window.** GBATEK says DMA cannot reach the TCMs; that its access falls
   through to the address behind the window is the model's choice —
-  `crates/core/src/machine/mod.rs` (`run_dma`) — verify with a test ROM that DMAs from a mapped DTCM
+  `crates/core/src/machine/events.rs` (`run_dma`) — verify with a test ROM that DMAs from a mapped DTCM
   address.
 - **Writes to the channel's own registers during its transfer.** The transfer works on its
-  latched copies; at its end enable is cleared or kept by the repeat rule above, whatever the
-  register held — `crates/core/src/io/dma/mod.rs`.
+  latched copies; at its end enable is cleared or kept by the repeat rule above, by what the
+  register then holds — `crates/core/src/io/dma/mod.rs`.
 - **A channel re-armed by its own transfer.** If the transfer clears and sets its own enable, for
   any start timing, the new latched copies and start are kept and the end-of-transfer rules do not
   touch the channel; the transfer's IRQ is still raised from the live control —
@@ -255,6 +328,8 @@ hardware behavior.
 - **Half and byte accesses** to a register split into bytes in ascending address order, and the
   enable edge is seen when the byte holding bit 31 is written (`arm9-memory-map.md`,
   "Unverified") — `crates/core/src/io/dma/mod.rs`.
-- **IRQ with enable cleared mid-transfer.** The IRQ bit is read at the end — `io/dma/mod.rs`.
+- **The IRQ bit** is read at the end of the transfer — `io/dma/mod.rs`.
 - **The interrupt-during-DMA note** in GBATEK ("raw TCM-only IRQs may be processed during
-  DMA(?)", `interrupts.md`) is not modeled: no CPU runs during an atomic transfer.
+  DMA(?)", `interrupts.md`): in the model the ARM9 takes an interrupt during a transfer if its vectors
+  and its handler are in a TCM or a cache and it is not waiting for the bus already, and otherwise after it —
+  `crates/core/src/machine/mod.rs` (`arm9_beside_dma`) — verify with a timer IRQ handler in the ITCM.

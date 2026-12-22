@@ -6,7 +6,7 @@
 mod access;
 mod memory;
 mod view;
-pub(crate) use access::{Arm7Timing, MAX_ARM7_STEP, MAX_ARM9_STEP};
+pub(crate) use access::{Arm7Timing, MAX_ARM7_STEP, MAX_ARM9_STEP, dma_cycles};
 
 #[cfg(test)]
 pub use memory::Region;

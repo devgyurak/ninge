@@ -229,5 +229,35 @@ impl Arm9Timing {
     }
 }
 
+/// Bus cycles a DMA takes before and after its units.
+const DMA_SETUP: u64 = 2;
+
+/// Master cycles a DMA of `count` units (words when `word`, halfwords otherwise) takes, from the
+/// memory at `source` to the one at `destination` (`docs/hw/dma.md`, "How long a transfer takes"). A
+/// transfer that leaves the memory it starts in is timed as if it did not.
+// TODO(hw-unverified): all but main RAM to main RAM (`dma.md`, "Unverified").
+pub(crate) fn dma_cycles(arm9: bool, source: u32, destination: u32, count: u32, word: bool) -> u64 {
+    // The ARM9's palette RAM is on a 16-bit bus as VRAM is.
+    let region = |addr: u32| match addr >> 24 {
+        0x05 if arm9 => Region::Vram,
+        _ => Region::of(addr),
+    };
+    let (source, destination) = (region(source), region(destination));
+    // Both in main RAM: each access breaks the run of the other side, so none is a following one.
+    let broken = source == Region::Main && destination == Region::Main;
+    let side = |region: Region| {
+        let (first, next) = match (region, word) {
+            (Region::Main, true) => (9, 2),
+            (Region::Main, false) => (8, 1),
+            // The ARM9 waits 3 cycles more for a first access.
+            (Region::Vram, true) => (2 + 3 * u64::from(arm9), 2),
+            (Region::Vram, false) | (Region::Other, _) => (1 + 3 * u64::from(arm9), 1),
+        };
+        let following = u64::from(count.saturating_sub(1));
+        first + following * if broken { first } else { next }
+    };
+    (DMA_SETUP + side(source) + side(destination)) * BUS_CYCLE
+}
+
 #[cfg(test)]
 mod tests;

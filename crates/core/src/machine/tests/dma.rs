@@ -4,7 +4,7 @@
 //! enable write retires, VBlank at line 192, HBlank in lines 0-191, channels 0 to 3 in order;
 //! "Transferring": through the owning CPU's bus with the TCM off; "Fill"; "The end of a
 //! transfer": IF bit 8 + n; "Edge cases": a register or an IPC FIFO as source or destination;
-//! "Model": one DMA-start event per channel, atomic transfer, an ARM7 start fires at the end of
+//! "Model": one event per channel, the units moved at the start, an ARM7 start fires at the end of
 //! the round), `docs/hw/display-timing.md` (line 192 begins at `192 * LINE_CYCLES`; "Hooks for
 //! later features"), `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle from its cache;
 //! "Interleaving"; "Savestate checks"), `docs/hw/ipc.md` ("Sending", "Error", "Disabled FIFO")
@@ -72,6 +72,11 @@ pub(super) fn rom_with(arm9: &[u32], arm7: &[u32]) -> Vec<u8> {
     image.arm9_code = words(arm9);
     image.arm7_code = words(arm7);
     image.build()
+}
+
+/// Whole rounds, until every transfer these tests start has had its time on the bus.
+fn finish_dma(m: &mut Machine) {
+    rounds(m, 10);
 }
 
 pub(super) fn machine() -> Machine {
@@ -222,9 +227,10 @@ fn given_a_queued_immediate_start_when_one_round_runs_then_the_words_are_copied(
 }
 
 #[test]
-fn given_a_queued_immediate_start_when_one_round_runs_then_enable_clears_and_no_start_remains() {
+fn given_a_queued_immediate_start_when_its_time_has_passed_then_enable_clears_and_no_start_remains()
+{
     let mut m = immediate9();
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (busy9(&m, 0), m.inspect().dma9().pending(0), dma_events(&m)),
         (0, false, vec![])
@@ -297,14 +303,14 @@ fn given_an_arm7_start_written_while_it_lags_the_clock_when_the_round_ends_then_
 }
 
 #[test]
-fn given_an_arm7_start_queued_late_when_the_next_round_runs_then_the_words_are_copied_and_enable_clears()
+fn given_an_arm7_start_queued_late_when_its_time_has_passed_then_the_words_are_copied_and_enable_clears()
  {
     let mut m = machine();
     run_round(&mut m);
     poke_words(&mut m, SRC, &[0x0BAD_CAFE]);
     set7(&mut m, 10, 0, SRC, DST, ENABLE | WORD | 1);
     let before = (peek_words(&m, DST, 1), m.inspect().dma7().pending(0));
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (
             before,
@@ -325,7 +331,7 @@ fn arm9_irq_failures() -> Vec<(u32, u32)> {
         .filter_map(|ch| {
             let mut m = machine();
             set9(&mut m, ch, SRC, DST, ENABLE | IRQ | WORD | 1);
-            rounds(&mut m, 1);
+            finish_dma(&mut m);
             let got = m.inspect().irq9().if_();
             (got != if_dma(ch)).then_some((ch, got))
         })
@@ -347,7 +353,8 @@ fn given_an_arm7_ahead_of_the_clock_when_its_dma_starts_a_timer_then_the_timer_s
     set7(&mut m, 0, 0, SRC, 0x0400_0100, ENABLE | WORD | 1);
     m.arm7_clock = 100;
     run_round(&mut m);
-    assert_eq!(m.scheduler.next_time(), Some(32));
+    let times: Vec<u64> = m.scheduler.pending().iter().map(|e| e.time).collect();
+    assert!(times.contains(&32), "{times:?}");
 }
 
 /// `(channel, IF)` for each ARM7 channel that does not raise exactly IF bit 8 + n on the ARM7.
@@ -356,7 +363,7 @@ fn arm7_irq_failures() -> Vec<(u32, u32)> {
         .filter_map(|ch| {
             let mut m = machine();
             set7(&mut m, 0, ch, SRC, DST, ENABLE | IRQ | WORD | 1);
-            rounds(&mut m, 1);
+            finish_dma(&mut m);
             let got = m.inspect().irq7().if_();
             (got != if_dma(ch) || m.inspect().irq9().if_() != 0).then_some((ch, got))
         })
@@ -422,11 +429,11 @@ fn given_a_vblank_channel_when_line_192_starts_then_its_start_is_queued_at_that_
 }
 
 #[test]
-fn given_a_vblank_channel_when_the_round_after_line_192_runs_then_the_words_are_copied_and_enable_clears()
+fn given_a_vblank_channel_when_its_time_after_line_192_has_passed_then_the_words_are_copied_and_enable_clears()
  {
     let mut m = vblank9();
     run_until(&mut m, 0, 192);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (peek_words(&m, DST, 4), busy9(&m, 0), dma_events(&m).len()),
         (vec![1, 2, 3, 4], 0, 0)
@@ -434,7 +441,7 @@ fn given_a_vblank_channel_when_the_round_after_line_192_runs_then_the_words_are_
 }
 
 #[test]
-fn given_an_arm7_vblank_channel_when_line_192_starts_and_a_round_runs_then_the_words_are_copied_with_the_arm7_irq()
+fn given_an_arm7_vblank_channel_when_line_192_starts_and_its_time_has_passed_then_the_words_are_copied_with_the_arm7_irq()
  {
     let mut m = machine();
     poke_words(&mut m, SRC, &[7, 8]);
@@ -448,7 +455,7 @@ fn given_an_arm7_vblank_channel_when_line_192_starts_and_a_round_runs_then_the_w
     );
     run_until(&mut m, 0, 192);
     let queued = dma_events(&m);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (
             queued,
@@ -514,7 +521,7 @@ fn given_a_vblank_channel_enabled_during_vblank_when_the_next_line_192_starts_th
     run_until(&mut m, 0, 200);
     set9(&mut m, 0, SRC, DST, ENABLE | WORD | ARM9_VBLANK | 4);
     run_until(&mut m, 1, 192);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (peek_words(&m, DST, 4), busy9(&m, 0)),
         (vec![1, 2, 3, 4], 0)
@@ -637,7 +644,7 @@ fn given_four_vblank_channels_enabled_in_reverse_when_line_192_runs_then_they_ru
 {
     let mut m = chained_vblank9();
     run_until(&mut m, 0, 192);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(peek_words(&m, DST, 4), vec![0x1234_5678; 4]);
 }
 
@@ -677,12 +684,13 @@ fn given_a_mapped_dtcm_when_a_dma_reads_from_its_window_then_it_reads_the_ram_be
 // ---------------------------------------------------- registers and FIFOs as endpoints
 
 #[test]
-fn given_a_dma_writing_another_channels_control_when_it_ends_then_that_channel_is_armed_and_queued()
-{
+fn given_a_dma_writing_another_channels_control_when_its_unit_moves_then_that_channel_is_armed_and_queued()
+ {
     // Channel 0 stores the word `ENABLE | 1` into DMA1CNT: a register write like any other
     // (`dma.md`, "Edge cases"), so channel 1 starts as if a CPU had enabled it. The write lands
     // at the master time the transfer ran (1); a DMA unit's write is floored at `now`, not one
-    // instruction later, so the start is queued at 1 (`dma.md`, "Model").
+    // instruction later, so the start is queued at 1 (`dma.md`, "Model"). Channel 0 itself has the bus
+    // for 2 + 9 + 4 bus cycles, to 31.
     let mut m = machine();
     poke_words(&mut m, SRC, &[ENABLE | 1]);
     poke_halfwords(&mut m, SRC + 0x100, &[0xABCD]);
@@ -696,19 +704,18 @@ fn given_a_dma_writing_another_channels_control_when_it_ends_then_that_channel_i
             peek_halfwords(&m, DST, 1),
             busy9(&m, 0)
         ),
-        (true, vec![(1, true, 1)], vec![0], 0)
+        (true, vec![(1, true, 1), (31, true, 0)], vec![0], 1)
     );
 }
 
 #[test]
-fn given_a_dma_that_armed_another_channel_when_the_next_round_runs_then_that_channel_moves_its_data()
- {
+fn given_a_dma_that_armed_another_channel_when_both_have_ended_then_that_channel_moves_its_data() {
     let mut m = machine();
     poke_words(&mut m, SRC, &[ENABLE | 1]);
     poke_halfwords(&mut m, SRC + 0x100, &[0xABCD]);
     set9(&mut m, 1, SRC + 0x100, DST, 1);
     set9(&mut m, 0, SRC, cnt_addr(1), ENABLE | WORD | 1);
-    rounds(&mut m, 2);
+    finish_dma(&mut m);
     assert_eq!(
         (
             peek_halfwords(&m, DST, 1),
@@ -739,7 +746,7 @@ fn given_a_dma_whose_destination_is_its_own_registers_when_it_runs_then_the_tran
     let mut m = machine();
     poke_words(&mut m, SRC, &[DST + 0x40, 0]);
     set9(&mut m, 0, SRC, dad_addr(0), ENABLE | WORD | 2);
-    rounds(&mut m, 1);
+    finish_dma(&mut m);
     assert_eq!(
         (
             m.inspect().dma9().destination(0),

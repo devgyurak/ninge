@@ -317,6 +317,9 @@ impl Io {
                 };
                 scheduler.cancel(kind);
                 let due = device_call!(self, ARM9, port, ref, slot_due(slot), None);
+                // A transfer's end is exact. It can lie before `now` in a round a stop interrupted.
+                let ends = matches!(port, Port::Dma) && self.dma_under_way::<ARM9>(slot);
+                let floor = if ends { 0 } else { floor };
                 if let Some(time) = due {
                     scheduler.schedule(time.max(floor), kind);
                 }
@@ -410,37 +413,37 @@ impl Io {
         self.schedule_slots::<false>(scheduler, Port::Dma, queued7, floor);
     }
 
-    /// The transfer of a CPU's channel ended at `end`: the channel repeats or is disabled, and
-    /// its IRQ is raised (`dma.md`, "The end of a transfer").
-    pub(crate) fn dma_finished(
+    /// Whether the transfer of a CPU's channel `slot` is under way.
+    fn dma_under_way<const ARM9: bool>(&self, slot: u8) -> bool {
+        let index = usize::from(slot);
+        let ends = if ARM9 {
+            self.dma9.ends(index)
+        } else {
+            self.dma7.ends(index)
+        };
+        ends != 0
+    }
+
+    /// The units of a CPU's transfer have moved, which left its addresses at `end`; `stall` is how long
+    /// a full geometry FIFO held them up. The channel's end event is queued for when the transfer has had
+    /// its time on the bus (`dma.md`, "How long a transfer takes").
+    // TODO(hw-unverified): a burst into a full FIFO lasts until the engine took its last word, and the
+    // next one starts at its end (`geometry-engine.md`, "Unverified").
+    pub(crate) fn dma_moved(
         &mut self,
         scheduler: &mut Scheduler,
         transfer: &Transfer,
         end: End,
-        arm9_held_until: u64,
+        stall: u64,
     ) {
-        let effect = if transfer.arm9 {
-            self.dma9.finish(transfer, end)
+        let now = scheduler.now();
+        let cycles = transfer.duration().max(stall);
+        if transfer.arm9 {
+            let moved = self.dma9.moved(transfer, end, now, cycles);
+            self.schedule_slots::<true>(scheduler, Port::Dma, moved, now);
         } else {
-            self.dma7.finish(transfer, end)
-        };
-        self.request_irq(effect.requests);
-        // A burst into the geometry FIFO ended with the FIFO still less than half full: the channel
-        // goes on, once the burst's words have gone by at a bus cycle each. The pause keeps a channel
-        // that never fills the FIFO from restarting at the very same time for ever.
-        // TODO(hw-unverified): one word a bus cycle (`geometry-engine.md`, "Unverified").
-        if transfer.is_geometry_burst()
-            && self
-                .held_signals::<true>()
-                .contains(Signal::GeometryFifoHalf)
-        {
-            // The next burst waits for its words to have gone by and for the ARM9 hold the burst
-            // may have caused (a DMA that stalled paused the ARM9 with it).
-            let time = scheduler
-                .now()
-                .saturating_add(transfer.duration())
-                .max(arm9_held_until);
-            self.route(scheduler, Signals::of(Signal::GeometryFifoHalf), time);
+            let moved = self.dma7.moved(transfer, end, now, cycles);
+            self.schedule_slots::<false>(scheduler, Port::Dma, moved, now);
         }
     }
 

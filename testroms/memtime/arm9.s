@@ -3,8 +3,8 @@
 @ entered at 0x02000000 (docs/hw/cart-header.md). It gives VRAM bank C to the ARM7
 @ (docs/hw/vram-banks.md) and then does its own timing as arm7.s does.
 @
-@ Timer 1 counts bus cycles (F/1), two ARM9 cycles each. The code of slots 0-4 is copied to the ITCM and
-@ runs there; that of slots 5-8 runs where it is, in main RAM. The data cache is always off, the
+@ Timer 1 counts bus cycles (F/1), two ARM9 cycles each. The code of slots 0-4 and 9-11 is copied to the
+@ ITCM and runs there; that of slots 5-8 runs where it is, in main RAM. The data cache is always off, the
 @ instruction cache is on for slots 7 and 8.
 @
 @ Record at 0x02005100, one word per slot:
@@ -13,13 +13,18 @@
 @   4  64 LDRs from an I/O register
 @   5  64 instructions run from main RAM       6  128 instructions run from main RAM
 @   7  as slot 5 with the instruction cache    8  as slot 6 with the instruction cache
-@ Slot 9: sentinel, written last.
+@   9  DMA 3 copies 64 words in main RAM      10  DMA 3 copies 128 words in main RAM
+@  11  as slot 9 with a loop of 100 rounds in the ITCM before the timer is read
+@ Slots 9-11 read the timer over the bus, so the read waits for the end of the DMA (docs/hw/dma.md, "The
+@ CPU during a transfer").
+@ Slot 12: sentinel, written last.
     .equ REC, 0x02005100
     .equ MAIN, 0x02006100
     .equ COPY, 0x01FF8000       @ the ITCM, in the last mirror of its 32 MiB
     .equ ITCM_DATA, 0x01FFF000
     .equ IO_DATA, 0x04000210    @ IE
     .equ TM1, 0x04000104
+    .equ DMA3SAD, 0x040000D4    @ then DMA3DAD and DMA3CNT
     .include "common/icache.inc"
     .include "memtime/timed.inc"
 
@@ -54,17 +59,43 @@ copy:
     RUNC 2, ldm4, MAIN
     RUNC 3, ldm12, MAIN
     RUNC 4, ldr1, IO_DATA
+    RUNC 9, dma64, DMA3SAD
+    RUNC 10, dma128, DMA3SAD
+    RUNC 11, dma64loop, DMA3SAD
     RUN 5, nop64, 0
     RUN 6, nop128, 0
     ICACHE_ON
     RUN 7, nop64, 0
     RUN 8, nop128, 0
-    ldr r0, =(REC + 4 * 9)
+    ldr r0, =(REC + 4 * 12)
     ldr r1, =0x600DF00D
     str r1, [r0]
 spin:
     b spin
     .ltorg
+
+    @ A routine like those of TIMED: DMA 3 copies \words words within main RAM, and a loop of \rounds
+    @ rounds runs beside it. In: r0 = DMA3SAD.
+    .macro COPY_BY_DMA name, words, rounds
+\name:
+    ldr r2, =MAIN
+    add r3, r2, #0x1000
+    ldr r4, =(0x84000000 | \words)  @ enable, 32-bit, start at once
+    mov r5, #\rounds
+    ldr r13, =TM1
+    mov r12, #0
+    str r12, [r13]
+    mov r12, #0x00800000
+    str r12, [r13]
+    stmia r0, {r2-r4}
+    .if \rounds
+1:  subs r5, r5, #1
+    bne 1b
+    .endif
+    ldrh r1, [r13]
+    bx r14
+    .ltorg
+    .endm
 
     TIMED nop64, 64, mov r2, r2
     TIMED nop128, 128, mov r2, r2
@@ -73,4 +104,7 @@ block:
     TIMED ldm4, 64, ldmia r0, {r1-r4}
     TIMED ldm12, 64, ldmia r0, {r1-r12}
     TIMED ldr1, 64, ldr r1, [r0]
+    COPY_BY_DMA dma64, 64, 0
+    COPY_BY_DMA dma128, 128, 0
+    COPY_BY_DMA dma64loop, 64, 100
 block_end:

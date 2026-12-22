@@ -81,7 +81,8 @@ impl Machine {
             &self.rom,
             TcmConfig::NONE,
         )
-        .with_hold(self.arm9_hold_until);
+        .with_hold(self.arm9_hold_until)
+        .behind_dma();
         view.follow_cp15(self.arm9.cp15());
         let mut completed = true;
         while view.clock() < target
@@ -110,11 +111,18 @@ impl Machine {
                 view.advance(stop - view.clock());
                 break;
             }
-            if control.is_active() && control.stops_before(true, self.arm9.next_instruction()) {
+            if control.is_active()
+                && control.stops_before(true, self.arm9.next_instruction(), self.arm9_waits)
+            {
                 completed = false;
                 break;
             }
-            arm9_instruction(&mut self.arm9, &mut self.bios.arm9, &mut view);
+            let ran = arm9_instruction(&mut self.arm9, &mut self.bios.arm9, &mut view);
+            self.arm9_waits = !ran;
+            if !ran {
+                control.did_not_run();
+                continue;
+            }
             let writes = self.arm9.cp15().mapping_writes();
             if writes != mapping_writes {
                 mapping_writes = writes;
@@ -128,13 +136,19 @@ impl Machine {
     /// Runs the ARM7 until its clock reaches `target`; false when a stop condition of `control`
     /// ended it first.
     fn arm7_until(&mut self, target: u64, control: &mut RunControl) -> bool {
+        // A DMA of the ARM7's starts and ends between two rounds, so whether it has the bus is known
+        // here. The ARM7 has no memory of its own: it waits at its next fetch, awake or not, until the
+        // end event has fired, which an ARM9 instruction can make a few cycles late.
+        let taken = self.io.dma7().bus_taken_until() != 0;
         self.with_arm7_bus(|arm7, bios, view| {
             while view.clock() < target {
-                if arm7.halted() && !view.io().irq7().wakes() {
+                if taken || arm7.halted() && !view.io().irq7().wakes() {
                     view.advance(target - view.clock());
                     break;
                 }
-                if control.is_active() && control.stops_before(false, arm7.next_instruction()) {
+                if control.is_active()
+                    && control.stops_before(false, arm7.next_instruction(), false)
+                {
                     return false;
                 }
                 arm7_instruction(arm7, bios, view);
@@ -202,18 +216,18 @@ impl Machine {
     /// Runs a DMA transfer through the owning CPU's bus view with the TCM switched off: DMA
     /// cannot reach it (`docs/hw/dma.md`, "Transferring"). The view is the CPU's own, so the
     /// units reach RAM, VRAM and the I/O registers (the DMA registers too) as an instruction's
-    /// accesses would. The channel then repeats or ends and raises its IRQ.
+    /// accesses would.
     ///
-    /// The transfer is atomic: all units move at the event's master time and take no cycles of
-    /// their own. The one thing that holds a CPU is an ARM9 word that finds the geometry FIFO
-    /// full: it holds the ARM9 for the engine's wait (`geometry-engine.md`, "The FIFO IRQ, the DMA
-    /// start and the stall"). An ARM7 start comes late by what the ARM7 lags the master clock, under
-    /// one slice.
-    // TODO(hw-unverified): the transfer takes no cycles, holds no CPU but through a full geometry
-    // FIFO and cannot be pre-empted by a lower channel, and an ARM7 start can be late
-    // (`docs/hw/dma.md`, "Unverified"); revisit with the Phase 8 timing work.
+    /// All units move at the event's master time; the transfer then has the bus for the time they
+    /// take, and its end is an event of its own, which repeats or disables the channel and raises its
+    /// IRQ (`dma.md`, "Model"). Until then the CPU waits at its first access to the bus. An ARM9 word
+    /// that finds the geometry FIFO full also holds the ARM9 for the engine's wait
+    /// (`geometry-engine.md`, "The FIFO IRQ, the DMA start and the stall"). An ARM7 start comes late by
+    /// what the ARM7 lags the master clock.
+    // TODO(hw-unverified): the units move at the start, and an ARM7 start can be late
+    // (`docs/hw/dma.md`, "Unverified").
     fn run_dma(&mut self, transfer: crate::io::dma::Transfer) {
-        let end = if transfer.arm9 {
+        let (end, stall) = if transfer.arm9 {
             let mut view = Arm9View::new(
                 &mut self.memory,
                 &mut self.io,
@@ -233,14 +247,14 @@ impl Machine {
             self.arm9_hold_until = self
                 .arm9_hold_until
                 .max(self.scheduler.now().saturating_add(stall));
-            end
+            (end, stall)
         } else {
             // A DMA unit may write HALTCNT: the ARM7 halts at once, not after its next instruction
             // (`with_arm7_unit_bus`).
-            self.with_arm7_unit_bus(|view| transfer.run(view))
+            (self.with_arm7_unit_bus(|view| transfer.run(view)), 0)
         };
         self.io
-            .dma_finished(&mut self.scheduler, &transfer, end, self.arm9_hold_until);
+            .dma_moved(&mut self.scheduler, &transfer, end, stall);
     }
 
     /// A line begins at `time` (`docs/hw/display-timing.md`). VBlank starts here too, when the

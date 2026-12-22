@@ -81,6 +81,9 @@ pub struct Machine {
     pub(crate) arm7_timing: Arm7Timing,
     // The master time the ARM9 is held until by a full geometry FIFO; 0 or the past: not held.
     pub(crate) arm9_hold_until: u64,
+    /// The ARM9's next instruction was refused the bus by a DMA and runs again when it is free
+    /// (`docs/hw/dma.md`, "The CPU during a transfer"): a breakpoint on it was asked about already.
+    pub(crate) arm9_waits: bool,
     pub(crate) scheduler: Scheduler,
     // The round a stop of `run_until` interrupted, if one did (`docs/hw/scheduler.md`, "Run
     // control"). Plain data: saving it is what makes a save, a load and a continue equal an
@@ -114,14 +117,59 @@ pub(crate) const AUDIO_CAPACITY: usize =
 /// TCM when CP15 changes (`run_arm9_until`).
 // TODO(hw-unverified): the line is sampled before each instruction and an IME or IE write reaches
 // it at once, here and in `arm7_instruction` (`docs/hw/interrupts.md`, "Unverified").
-fn arm9_instruction(arm9: &mut Cpu<true>, bios: &mut SwiRecord, view: &mut Arm9View<'_>) {
+///
+/// Returns whether the instruction ran. It does not while a DMA has the bus it needs: it is then as if
+/// it had not begun, and the ARM9 is held until the bus is free.
+fn arm9_instruction(arm9: &mut Cpu<true>, bios: &mut SwiRecord, view: &mut Arm9View<'_>) -> bool {
     if arm9.halted() {
         if !view.io().irq9().wakes() {
             view.advance(ARM9_INSTRUCTION_COST);
-            return;
+            return true;
         }
         arm9.set_halted(false);
     }
+    if view.bus_taken() {
+        return arm9_beside_dma(arm9, bios, view);
+    }
+    let cost = arm9_step(arm9, bios, view);
+    view.advance(cost);
+    // A write to a full geometry FIFO held the ARM9 for the engine's cycles: it runs no instruction
+    // until then, while the events in between still fire (`geometry-engine.md`, "The FIFO IRQ, the
+    // DMA start and the stall").
+    let stall = view.take_stall();
+    view.hold(view.clock().saturating_add(stall));
+    true
+}
+
+/// [`arm9_instruction`] while a DMA has the ARM9's bus (`docs/hw/dma.md`, "The CPU during a transfer").
+/// Whether the instruction needs the bus shows only as it runs, so it runs on a copy of the CPU: an
+/// access to the bus is refused, and the instruction then changed nothing but a TCM or cached memory it
+/// will write the same again. (A program that marks the registers as cached can lose what it read from a
+/// FIFO before the refusal.)
+// TODO(hw-unverified): the BIOS's routines wait for the bus whatever they touch, and an interrupt is
+// taken here if its vector needs no bus (`dma.md`, "Unverified").
+#[cold]
+fn arm9_beside_dma(arm9: &mut Cpu<true>, bios: &mut SwiRecord, view: &mut Arm9View<'_>) -> bool {
+    // An interrupt goes before the BIOS's work, and its entry can be undone.
+    if !crate::hle::is_next(arm9) || arm9.takes_irq(view.io().irq9().line()) {
+        let mut next = arm9.clone();
+        let cost = arm9_step(&mut next, bios, view);
+        if !view.refused() {
+            *arm9 = next;
+            view.advance(cost);
+            return true;
+        }
+    }
+    view.wait_for_the_bus();
+    false
+}
+
+/// The ends of transfers a debugger's ARM7 step waits for at most.
+const STEP_WAIT_LIMIT: u32 = 16;
+
+/// The step of [`arm9_instruction`]: an interrupt entry, the BIOS's work or an instruction. Returns its
+/// cost.
+fn arm9_step(arm9: &mut Cpu<true>, bios: &mut SwiRecord, view: &mut Arm9View<'_>) -> u64 {
     let irq = view.io().irq9().line();
     let now = view.clock();
     // The cost is known only once the instruction ends, so the floor is handed in: an event the
@@ -132,7 +180,7 @@ fn arm9_instruction(arm9: &mut Cpu<true>, bios: &mut SwiRecord, view: &mut Arm9V
     // which takes the instruction's place there, is next (`docs/hw/hle-swi.md`).
     // The cost is as for the ARM7 below.
     let accesses = |cost: u64, view: &Arm9View<'_>| cost.max(view.spent());
-    let cost = match arm9.take_interrupt(view, irq, false) {
+    match arm9.take_interrupt(view, irq, false) {
         Some(cost) => accesses(cost, view),
         None => match crate::hle::enter(arm9, view, bios) {
             Some(cost) => cost,
@@ -141,13 +189,7 @@ fn arm9_instruction(arm9: &mut Cpu<true>, bios: &mut SwiRecord, view: &mut Arm9V
                 accesses(cost, view)
             }
         },
-    };
-    view.advance(cost);
-    // A write to a full geometry FIFO held the ARM9 for the engine's cycles: it runs no instruction
-    // until then, while the events in between still fire (`geometry-engine.md`, "The FIFO IRQ, the
-    // DMA start and the stall").
-    let stall = view.take_stall();
-    view.hold(view.clock().saturating_add(stall));
+    }
 }
 
 /// One ARM7 instruction through `view` at the view's ARM7 clock, which it advances by the cost;
@@ -225,6 +267,7 @@ impl Machine {
             arm7_clock: 0,
             arm7_timing: Arm7Timing::default(),
             arm9_hold_until: 0,
+            arm9_waits: false,
             scheduler: Scheduler::new(),
             round: None,
             bios: BiosState::default(),
@@ -423,7 +466,18 @@ impl Machine {
     // under (`docs/hw/arm9-memory-map.md`, "Unverified").
     pub fn step_arm9(&mut self) {
         self.finish_round();
-        self.step_arm9_instruction();
+        // An instruction that needs the bus a DMA has runs when the DMA has ended, which is an event. If
+        // the next DMA took the bus at once, the step was the wait alone.
+        let ran = self.step_arm9_instruction();
+        self.settle_step();
+        if !ran {
+            self.step_arm9_instruction();
+            self.settle_step();
+        }
+    }
+
+    /// After a lone ARM9 step of a booted program the ARM7 and the events catch up.
+    fn settle_step(&mut self) {
         if self.header.is_some() {
             crate::scheduler::settle(self);
         }
@@ -432,7 +486,8 @@ impl Machine {
     /// One ARM9 instruction and its cost, with nothing else; see [`arm9_instruction`].
     // TODO(hw-unverified): the line is sampled before each instruction and an IME or IE write
     // reaches it at once (`docs/hw/interrupts.md`, "Unverified").
-    fn step_arm9_instruction(&mut self) {
+    /// Returns whether one ran, which it does not while a DMA has the bus it needs.
+    fn step_arm9_instruction(&mut self) -> bool {
         let mut view = Arm9View::new(
             &mut self.memory,
             &mut self.io,
@@ -440,16 +495,28 @@ impl Machine {
             &self.rom,
             TcmConfig::NONE,
         )
-        .with_hold(self.arm9_hold_until);
+        .with_hold(self.arm9_hold_until)
+        .behind_dma();
         view.follow_cp15(self.arm9.cp15());
-        // A hold that is already on ends before the step: the ARM9 runs no instruction in it.
+        // A hold that is already on ends before the step: the ARM9 runs no instruction in it. The events
+        // up to its end, the end of a DMA among them, come before the instruction.
         let waiting = view.hold_until().saturating_sub(view.clock());
         view.advance(waiting);
-        arm9_instruction(&mut self.arm9, &mut self.bios.arm9, &mut view);
+        if waiting != 0
+            && view
+                .next_event_time()
+                .is_some_and(|time| time <= view.clock())
+        {
+            self.arm9_hold_until = 0;
+            return false;
+        }
+        let ran = arm9_instruction(&mut self.arm9, &mut self.bios.arm9, &mut view);
         // A lone step runs the whole hold: a debugger step is one instruction and what it cost.
         let rest = view.hold_until().saturating_sub(view.clock());
         view.advance(rest);
         self.arm9_hold_until = 0;
+        self.arm9_waits = !ran;
+        ran
     }
 
     /// Runs one ARM7 instruction and its cost, for a debugger, as [`Machine::step_arm9`] does for
@@ -464,6 +531,22 @@ impl Machine {
         // The ARM7 may be ahead already, by what is left of its last instruction: the ARM9 and the
         // events come first, as in a round, so the step sees what they did in that time.
         crate::scheduler::catch_up(self, self.arm7_clock);
+        // A DMA of the ARM7's has the bus: the step begins with the wait for its end, which another
+        // channel can put off. If transfers go on without a gap the step is the wait alone.
+        let mut waits = 0;
+        while self.io.dma7().bus_taken_until() != 0 {
+            if waits == STEP_WAIT_LIMIT {
+                return;
+            }
+            waits += 1;
+            let past = self
+                .io
+                .dma7()
+                .bus_taken_until()
+                .saturating_add(crate::cpu::ARM7_INSTRUCTION_COST);
+            self.arm7_clock = self.arm7_clock.max(past);
+            crate::scheduler::catch_up(self, self.arm7_clock);
+        }
         self.step_arm7_instruction();
         // They catch up to the ARM7's clock again, which the step moved ahead.
         crate::scheduler::catch_up(self, self.arm7_clock);

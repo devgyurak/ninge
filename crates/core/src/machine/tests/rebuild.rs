@@ -395,3 +395,42 @@ fn resume_at_the_first_late_event(m: &mut Machine) -> Machine {
     loaded.audio = m.audio.clone();
     loaded
 }
+
+#[test]
+fn given_a_dma_that_ended_just_before_a_stop_when_saved_mid_round_and_loaded_then_its_end_keeps_its_time()
+ {
+    // Immediate copies of 1 to 39 words, each stopped as an ARM9 instruction of 5 cycles leaves it.
+    let failures: Vec<String> = (1..40).filter_map(dma_end_a_load_moves).collect();
+    assert_eq!(failures, Vec::<String>::new());
+}
+
+/// Stops the machine in a round whose ARM9 ran past the end of a DMA of `words` words and loads its
+/// state; what differs, if the queue is not the same.
+fn dma_end_a_load_moves(words: u32) -> Option<String> {
+    let mut m = machine();
+    m.bus9().write32(0x0400_00B0, 0x0220_0000);
+    m.bus9().write32(0x0400_00B4, 0x0230_0000);
+    m.bus9().write32(0x0400_00B8, 1 << 31 | 1 << 26 | words);
+    rounds(&mut m, 1);
+    let ends = m.inspect().dma9().ends(0);
+    // As an instruction of 5 cycles leaves it: the ARM9 is past the end, the round not over.
+    let now = m.scheduler.now();
+    m.scheduler.advance(ends + 5 - now);
+    m.arm7_clock = ends;
+    m.round = Some(crate::scheduler::Round {
+        target: ends,
+        stop: Some(ends + 5),
+    });
+    let queued = |m: &Machine| {
+        pending_pairs(m)
+            .into_iter()
+            .find(|(_, kind)| matches!(kind, EventKind::Slot { device, .. } if *device == crate::io::DeviceId::Dma))
+            .map(|(time, _)| time)
+    };
+    let want = queued(&m);
+    let mut loaded = Machine::new();
+    loaded.load_rom(m.rom().to_vec()).expect("same image");
+    let result = loaded.load_state(&m.save_state());
+    let got = queued(&loaded).filter(|_| result.is_ok());
+    (got != want || want != Some(ends)).then(|| format!("{words}: {want:?} {got:?}"))
+}

@@ -250,7 +250,8 @@ pub struct Arm9View<'a> {
     /// Master cycles the step's writes have held the ARM9 so far ([`Arm9View::take_stall`]).
     stalled: u64,
     /// The master time the ARM9 is held until (a write to a full geometry FIFO, a DMA burst into
-    /// it): the run loop skips to it, or to the next event, without running instructions
+    /// it, a DMA that has the bus): the run loop skips to it, or to the next event, without running
+    /// instructions
     /// (`geometry-engine.md`, "The FIFO IRQ, the DMA start and the stall").
     hold_until: u64,
     /// What the caches and the write buffer serve; nothing until [`Arm9View::follow_cp15`].
@@ -263,6 +264,12 @@ pub struct Arm9View<'a> {
     /// The number of the last page of data looked up outside the TCMs, or [`NO_PAGE`], and what of it
     /// is served without the bus.
     data_page: (u32, u8),
+    /// The master time until which a DMA of the ARM9's has the bus (`dma.md`, "The CPU during a
+    /// transfer"); at or before `now` the bus is free.
+    bus_taken_until: u64,
+    /// The step asked for the bus while a DMA had it. Every access from then on does nothing: the caller
+    /// undoes the step and runs it when the bus is free.
+    refused: bool,
 }
 
 /// No page has this number.
@@ -296,6 +303,8 @@ impl<'a> Arm9View<'a> {
             timing: Arm9Timing::default(),
             free_code_page: NO_PAGE,
             data_page: (NO_PAGE, 0),
+            bus_taken_until: 0,
+            refused: false,
         }
     }
 
@@ -314,11 +323,11 @@ impl<'a> Arm9View<'a> {
         self.data_page = (NO_PAGE, 0);
     }
 
-    /// Times an opcode fetch of `size` bytes.
-    fn time_fetch(&mut self, addr: u32, size: u32) {
+    /// Times an opcode fetch of `size` bytes; false when a DMA has the bus it needs.
+    fn time_fetch(&mut self, addr: u32, size: u32) -> bool {
         let page = addr >> PAGE_BITS;
         if page == self.free_code_page {
-            return;
+            return true;
         }
         let itcm = &self.tcm.itcm;
         if itcm.serves_fetch(addr) {
@@ -329,15 +338,18 @@ impl<'a> Arm9View<'a> {
         } else if self.cache.served(addr) & CODE != 0 {
             self.free_code_page = page;
         } else {
+            self.refused |= self.now < self.bus_taken_until;
             self.timing.fetch(addr, size);
         }
+        !self.refused
     }
 
-    /// Times a data access of `size` bytes, a write when `write`.
-    fn time_data(&mut self, addr: u32, size: u32, write: bool) {
+    /// Times a data access of `size` bytes, a write when `write`; false when a DMA has the bus it needs.
+    // TODO(hw-unverified): a buffered write needs no bus, during a DMA too (`dma.md`, "Unverified").
+    fn time_data(&mut self, addr: u32, size: u32, write: bool) -> bool {
         if self.tcm.itcm.serves_data(addr, write) || self.tcm.dtcm.serves_data(addr, write) {
             self.timing.free_data();
-            return;
+            return !self.refused;
         }
         let page = addr >> PAGE_BITS;
         if page != self.data_page.0 {
@@ -346,8 +358,32 @@ impl<'a> Arm9View<'a> {
         if self.data_page.1 & (if write { WRITE } else { READ }) != 0 {
             self.timing.free_data();
         } else {
+            self.refused |= self.now < self.bus_taken_until;
             self.timing.data(addr, size);
         }
+        !self.refused
+    }
+
+    /// The view is the CPU's and not a DMA unit's: it gets the bus when the ARM9's transfers under way
+    /// have ended.
+    pub(crate) fn behind_dma(mut self) -> Self {
+        self.bus_taken_until = self.io.dma9().bus_taken_until();
+        self
+    }
+
+    /// Whether a DMA has the bus at the ARM9's clock, so a step may be refused it.
+    pub(crate) fn bus_taken(&self) -> bool {
+        self.clock() < self.bus_taken_until
+    }
+
+    /// Whether the step in progress asked for the bus while a DMA had it.
+    pub(crate) fn refused(&self) -> bool {
+        self.refused
+    }
+
+    /// Holds the ARM9 until the DMA is done with the bus.
+    pub(crate) fn wait_for_the_bus(&mut self) {
+        self.hold(self.bus_taken_until);
     }
 
     /// The ARM9 is held until `time` already: the machine's saved hold.
@@ -386,6 +422,7 @@ impl<'a> Arm9View<'a> {
         self.now = now;
         self.floor = floor;
         self.timing = Arm9Timing::default();
+        self.refused = false;
     }
 
     /// The register devices, for the interrupt line and the wake test between instructions.
@@ -423,37 +460,53 @@ impl<'a> Arm9View<'a> {
 
 impl Bus for Arm9View<'_> {
     fn fetch32(&mut self, addr: u32) -> u32 {
-        self.time_fetch(addr, 4);
+        if !self.time_fetch(addr, 4) {
+            return 0;
+        }
         u32::from_le_bytes(self.access().fetch(addr))
     }
     fn fetch16(&mut self, addr: u32) -> u16 {
-        self.time_fetch(addr, 2);
+        if !self.time_fetch(addr, 2) {
+            return 0;
+        }
         u16::from_le_bytes(self.access().fetch(addr))
     }
     fn read8(&mut self, addr: u32) -> u8 {
-        self.time_data(addr, 1, false);
+        if !self.time_data(addr, 1, false) {
+            return 0;
+        }
         u8::from_le_bytes(self.access().read(addr))
     }
     fn read16(&mut self, addr: u32) -> u16 {
-        self.time_data(addr, 2, false);
+        if !self.time_data(addr, 2, false) {
+            return 0;
+        }
         u16::from_le_bytes(self.access().read(addr))
     }
     fn read32(&mut self, addr: u32) -> u32 {
-        self.time_data(addr, 4, false);
+        if !self.time_data(addr, 4, false) {
+            return 0;
+        }
         u32::from_le_bytes(self.access().read(addr))
     }
     fn write8(&mut self, addr: u32, value: u8) {
-        self.time_data(addr, 1, true);
+        if !self.time_data(addr, 1, true) {
+            return;
+        }
         let written = self.access().write(addr, value.to_le_bytes());
         self.stall(written.stall);
     }
     fn write16(&mut self, addr: u32, value: u16) {
-        self.time_data(addr, 2, true);
+        if !self.time_data(addr, 2, true) {
+            return;
+        }
         let written = self.access().write(addr, value.to_le_bytes());
         self.stall(written.stall);
     }
     fn write32(&mut self, addr: u32, value: u32) {
-        self.time_data(addr, 4, true);
+        if !self.time_data(addr, 4, true) {
+            return;
+        }
         let written = self.access().write(addr, value.to_le_bytes());
         self.stall(written.stall);
     }

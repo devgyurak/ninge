@@ -478,22 +478,18 @@ fn given_a_loaded_state_when_the_geometry_ram_is_inspected_then_it_has_room_for_
 }
 
 #[test]
-fn given_a_geometry_burst_while_the_arm9_is_held_when_it_ends_then_the_next_burst_waits_for_the_hold()
+fn given_a_dma_that_finds_the_geometry_fifo_full_when_its_words_moved_then_it_ends_with_the_arm9s_hold()
  {
-    // A mode-7 channel of 300 words on an empty FIFO: the first burst of 112 leaves the FIFO below
-    // half, so the next is due right after its words (224 master cycles), but the ARM9 is held far
-    // longer, so the next burst is due when the hold ends.
+    // The FIFO has room for a few of the 40 words, so the DMA and the ARM9 wait for the engine, which
+    // waits for the VBlank: far longer than the words' own time.
     let mut m = machine();
-    poke_words(&mut m, SRC, &[MTX_PUSH; 300]);
-    set9(
-        &mut m,
-        0,
-        SRC,
-        GXFIFO,
-        ENABLE | WORD | DEST_FIXED | 7 << 27 | 300,
-    );
-    let hold = m.scheduler.now() + 1_000_000;
-    m.arm9_hold_until = hold;
+    hold_the_engine_with(&mut m, 250);
+    poke_words(&mut m, SRC, &[MTX_PUSH; 40]);
+    set9(&mut m, 0, SRC, GXFIFO, ENABLE | WORD | DEST_FIXED | 40);
     run_round(&mut m);
-    assert_eq!(dma_events(&m), vec![(hold, true, 0)]);
+    let held = m.arm9_hold_until;
+    assert_eq!(
+        (held > 192 * 4_260, dma_events(&m)),
+        (true, vec![(held, true, 0)])
+    );
 }

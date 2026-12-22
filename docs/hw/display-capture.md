@@ -105,7 +105,7 @@ frame." Bit 15 of each pixel is unused.
 
 **Model.** A line is 256 pixels = 128 words = 32 requests of 4 words. The model keeps the FIFO as a
 queue of 15-bit pixels with room for one line (256). A channel in start mode 4 gets 32 requests at
-once, in one atomic transfer of `32 * count` words (`count` is 4 for the layout above), raised
+once, in one transfer of `32 * count` words (`count` is 4 for the layout above), raised
 once per line for the **next** line: at the start of every visible line but the last, and at the
 start of the last line of the frame, so line 0 already finds its pixels. A word written to
 DISP_MMEM_FIFO (by the DMA unit or by the CPU) pushes its two pixels, low halfword first; a pixel

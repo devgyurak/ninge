@@ -125,8 +125,9 @@ impl RunControl {
     }
 
     /// Asked before each instruction of CPU `arm9` at `pc`: whether the run stops there. Counts the
-    /// instruction when it does not.
-    pub(crate) fn stops_before(&mut self, arm9: bool, pc: u32) -> bool {
+    /// instruction when it does not. `asked` says that this was asked before the instruction was refused
+    /// the bus, so its breakpoint had its turn, in this call or an earlier one.
+    pub(crate) fn stops_before(&mut self, arm9: bool, pc: u32, asked: bool) -> bool {
         if self
             .stops
             .instructions
@@ -138,12 +139,17 @@ impl RunControl {
         // The breakpoint the run last stopped at runs once instead of stopping again.
         if self.resume == Some((arm9, pc)) {
             self.resume = None;
-        } else if self.stops.has_breakpoint(arm9, pc) {
+        } else if !asked && self.stops.has_breakpoint(arm9, pc) {
             self.hit = Some(StopReason::Breakpoint { arm9, pc });
             return true;
         }
         self.executed += 1;
         false
+    }
+
+    /// The instruction just counted did not run: it waits for the bus and is counted when it does.
+    pub(crate) fn did_not_run(&mut self) {
+        self.executed = self.executed.saturating_sub(1);
     }
 }
 

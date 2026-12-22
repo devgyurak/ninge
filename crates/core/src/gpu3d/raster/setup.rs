@@ -57,7 +57,7 @@ pub(super) enum ColorMode {
     Decal,
     /// Mode 2: the table colour, indexed by the vertex red, replaces the vertex colour.
     Toon,
-    /// As toon, and the table colour is added to a textured pixel.
+    /// As toon, and the table colour is added to the pixel.
     Highlight,
 }
 

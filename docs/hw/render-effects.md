@@ -51,9 +51,11 @@ the formulas for 6-bit channels (5-bit values widened with *X x 2 + 1* for *X > 
   be.
 - **Highlight with a texture:** the same, plus *Rs* (and *Gs*, *Bs*) added, with the result held
   at 63.
-- **Without a texture** GBATEK gives no formula for either mode. It says shading can be used on a
-  uniform texture "more or less the same as" on a uniform vertex colour, which makes the table
-  colour the pixel's colour in both modes.
+- **Without a texture** GBATEK gives no formula for either mode. It says shading a uniform texture
+  is "more or less the same as" shading a uniform vertex colour. The model takes that as: in mode 2
+  no texture gives what a white, solid texel gives (*Rt* = 63, *At* = 31), as it already does in
+  modulation (mode 0). The modulated part is then *Rs* itself, so **toon** gives *R = Rs*,
+  **highlight** gives *R = min(63, Rs + Rs)*, likewise G and B, and the alpha is *Av*.
 
 The table has 32 entries and *Rv* has 6 bits. The 6-bit value is a 5-bit one widened, so *Rv >> 1*
 gives the original 5-bit red back (*(2X + 1) >> 1 = X*) and is the index the model uses.
@@ -208,9 +210,9 @@ fogs the edge colour too.
 - Whether the toon table is indexed by *Rv >> 1* (the 5-bit red) or in another way, and whether the
   table's colours are widened to 6 bits as a vertex colour is. — `gpu3d/raster/span.rs` and
   `setup.rs` — verify by a test ROM with a table of distinct entries and a vertex red of every value.
-- What an untextured polygon of mode 2 draws in highlight mode (the model: the table colour, with
-  no addition), and the alpha of an untextured pixel (the model: *Av*). — `gpu3d/raster/span.rs` —
-  verify by a test ROM.
+- What an untextured polygon of mode 2 draws in highlight mode (the model: twice the table colour,
+  held at 63, as over a white texture), and the alpha of an untextured pixel (the model: *Av*). —
+  `gpu3d/raster/span.rs` — verify by a test ROM.
 - Whether the edge, fog and toon colours of the registers are widened to 6 bits as a vertex colour
   is (the model: yes, so the 15-bit output shows the register's value). — `gpu3d/raster/` —
   verify by a test ROM.

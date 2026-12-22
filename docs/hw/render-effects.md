@@ -178,8 +178,12 @@ All of the following is a choice of the model (see "Unverified"):
   the edge flag of the outline, in place of the whole pixel next to it.
 - The 1-dot polygons, line segments and wire frames are unaffected, so the accident GBATEK
   describes does not occur. (The model does not reproduce that glitch.)
-- The edge marking colours a pixel and keeps its alpha, so a partial edge pixel marked as an edge
-  stays translucent, in line with the "accident" GBATEK describes.
+- The edge marking colours a pixel and keeps the alpha the buffer holds for it. For a partial edge
+  pixel that is its coverage with blending off, and with blending on the larger of its coverage and
+  the alpha that was there. So a marked edge over nothing, or over something more transparent than
+  its coverage, is translucent, in line with the "accident" GBATEK describes; over an opaque pixel
+  or rear plane with blending on it is opaque (alpha 31) and has the full edge colour, so the
+  accident does not show there.
 
 ## The order of the effects
 
@@ -258,5 +262,7 @@ fogs the edge colour too.
   "The model" of anti-aliasing, and that GBATEK's "correctly not applied to edge-marked edges" is
   not modelled (the model smooths every opaque polygon alike). — `gpu3d/raster/span.rs` and
   `setup.rs` — verify by a test ROM.
-- How anti-aliasing and edge marking combine (the model: the marked pixel keeps its partial alpha
-  and takes the edge colour, no double blending). — `gpu3d/raster/` — verify by a test ROM.
+- How anti-aliasing and edge marking combine (the model: the marked pixel takes the edge colour and
+  keeps the buffer's alpha, which after a blend is the larger of the partial one and the one behind
+  it; no double blending). GBATEK's "alpha = 16 or so?" does not say what the edge lies over. —
+  `gpu3d/raster/` — verify by a test ROM.

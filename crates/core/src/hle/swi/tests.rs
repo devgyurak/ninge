@@ -11,7 +11,9 @@ use super::copy::{cpu_fast_set, cpu_set};
 use super::lz77::{Stream, decode, decode_vram, decode_wram};
 use super::math::{divide, sqrt};
 use super::misc::crc16_halfwords;
+use super::rle;
 use super::sound::{pitch, sine, volume};
+use super::unpack::bit_unpack;
 use crate::cpu::Bus;
 use proptest::prelude::*;
 
@@ -658,6 +660,157 @@ fn given_the_largest_size_when_the_source_is_all_zero_then_decoding_ends_after_t
     let mut stream = CountStream { count: 0 };
     decode(0x00FF_FFFF, &mut stream);
     assert_eq!(stream.count, 0x00FF_FFFF);
+}
+
+// ---------------------------------------------------------------------- run-length decoding
+
+/// The output of the run-length decoder for `size` bytes from `data`.
+fn run_length_decoded(size: u32, data: &[u8]) -> Vec<u8> {
+    let mut stream = VecStream {
+        input: data.iter().copied(),
+        out: Vec::new(),
+    };
+    rle::decode(size, &mut stream);
+    stream.out
+}
+
+#[test]
+fn given_a_run_and_literals_of_the_shortest_length_when_decoding_then_three_and_one_bytes_come_out()
+{
+    // A field of 0 is a run of 3 with bit 7 set and 1 literal with it clear.
+    assert_eq!(
+        run_length_decoded(4, &[0x80, 0xAA, 0x00, 0x55]),
+        [0xAA, 0xAA, 0xAA, 0x55]
+    );
+}
+
+#[test]
+fn given_items_of_the_largest_length_when_decoding_then_a_run_is_130_bytes_and_literals_are_128() {
+    let literals: Vec<u8> = (0..128).collect();
+    let data = [&[0xFF, 0xAA, 0x7F][..], &literals].concat();
+    assert_eq!(
+        run_length_decoded(258, &data),
+        [&[0xAA; 130][..], &literals].concat()
+    );
+}
+
+#[test]
+fn given_a_size_inside_an_item_when_decoding_then_the_item_is_cut_at_the_size() {
+    let cut_run = run_length_decoded(2, &[0x80, 0xAA]);
+    let cut_literals = run_length_decoded(2, &[0x03, 1, 2, 3, 4]);
+    assert_eq!((cut_run, cut_literals), (vec![0xAA; 2], vec![1, 2]));
+}
+
+#[test]
+fn given_a_size_of_zero_when_run_lengths_are_decoded_then_nothing_is_output() {
+    assert_eq!(run_length_decoded(0, &[0x80, 0xAA]), Vec::<u8>::new());
+}
+
+#[test]
+fn given_a_run_length_stream_when_the_two_forms_run_then_one_writes_bytes_and_the_other_halfwords()
+{
+    let stream = [0x81, 0xAA, 0x01, 0x11, 0x22];
+    let mut wram = bus_with_stream(6, &stream);
+    rle::decode_wram(&mut wram, SRC, DST);
+    let mut vram = bus_with_stream(6, &stream);
+    rle::decode_vram(&mut vram, SRC, DST);
+    let widths = |bus: &FlatBus| bus.writes.iter().map(|w| w.0).collect::<Vec<_>>();
+    let expected = [0xAA, 0xAA, 0xAA, 0xAA, 0x11, 0x22];
+    assert_eq!(
+        (
+            wram.get(DST, 6),
+            widths(&wram),
+            vram.get(DST, 6),
+            widths(&vram)
+        ),
+        (expected.to_vec(), vec![1; 6], expected.to_vec(), vec![2; 3])
+    );
+}
+
+// ------------------------------------------------------------------------------ BitUnPack
+
+/// Where the tests put the unpack information.
+const INFO: u32 = BASE + 0x300;
+
+/// The bus after `source` is unpacked from `from`-bit units to `to`-bit units with `offset`, and
+/// the number of words written.
+fn unpacked(source: &[u8], from: u8, to: u8, offset: u32) -> (FlatBus, usize) {
+    let mut bus = FlatBus::new();
+    bus.put(SRC, source);
+    bus.put(INFO, &(source.len() as u16).to_le_bytes());
+    bus.put(INFO + 2, &[from, to]);
+    bus.put(INFO + 4, &offset.to_le_bytes());
+    bus.fill(DST, 0x100, 0xAA);
+    bit_unpack(&mut bus, SRC, DST, INFO);
+    let words = bus.writes.len();
+    (bus, words)
+}
+
+#[test]
+fn given_one_bit_units_when_unpacked_to_bytes_then_the_offset_is_added_to_zeros_only_with_the_flag()
+{
+    // 05h: the units are 1 0 1 0 0 0 0 0, bit 0 first.
+    let (plain, _) = unpacked(&[0x05], 1, 8, 1);
+    let (flagged, _) = unpacked(&[0x05], 1, 8, 1 << 31 | 1);
+    assert_eq!(
+        (plain.get(DST, 8), flagged.get(DST, 8)),
+        (vec![2, 0, 2, 0, 0, 0, 0, 0], vec![2, 1, 2, 1, 1, 1, 1, 1])
+    );
+}
+
+#[test]
+fn given_units_of_every_source_width_when_unpacked_then_the_low_bits_of_a_byte_come_first() {
+    // B4h = 10 11 01 00b = Bh 4h, each followed by a byte of zeros, to 8-bit units.
+    let two = unpacked(&[0xB4, 0], 2, 8, 0).0.get(DST, 4);
+    let four = unpacked(&[0xB4, 0], 4, 8, 0).0.get(DST, 4);
+    let eight = unpacked(&[0xB4, 0, 1, 2], 8, 8, 0).0.get(DST, 4);
+    assert_eq!(
+        [two, four, eight],
+        [vec![0, 1, 3, 2], vec![4, 0xB, 0, 0], vec![0xB4, 0, 1, 2]]
+    );
+}
+
+#[test]
+fn given_units_of_every_destination_width_when_unpacked_then_words_fill_from_bit_0() {
+    // Eight 1-bit units from 81h (the first and the last are 1), with an offset of 0.
+    let to = |width: u8, count: usize| {
+        let source = vec![0x81; count];
+        let (bus, words) = unpacked(&source, 1, width, 0);
+        (bus.word(DST), words)
+    };
+    assert_eq!(
+        [to(1, 4), to(2, 2), to(4, 1), to(16, 1), to(32, 1)],
+        [
+            (0x8181_8181, 1),
+            (0x4001_4001, 1),
+            (0x1000_0001, 1),
+            (0x0000_0001, 4),
+            (0x0000_0001, 8)
+        ]
+    );
+}
+
+#[test]
+fn given_an_incomplete_last_word_when_unpacked_then_it_is_not_written_as_the_note_models_unverified()
+ {
+    // Three 8-bit units: GBATEK asks for a multiple of 4 bytes.
+    let (bus, words) = unpacked(&[1, 2, 3], 8, 8, 0);
+    assert_eq!((bus.word(DST), words), (0xAAAA_AAAA, 0));
+}
+
+#[test]
+fn given_a_width_the_bios_does_not_support_when_unpacked_then_nothing_is_written_unverified() {
+    let words = [(0, 8), (3, 8), (16, 8), (255, 8), (1, 0), (1, 3), (1, 64)]
+        .map(|(from, to)| unpacked(&[0xFF; 32], from, to, 0).1);
+    assert_eq!(words, [0; 7]);
+}
+
+#[test]
+fn given_a_unit_wider_than_its_destination_when_unpacked_then_it_is_cut_as_the_note_models_unverified()
+ {
+    // FFh + 1 does not fit 8 bits: the neighbours are not touched.
+    let (bus, _) = unpacked(&[0xFF, 1, 1, 1], 8, 8, 1);
+    assert_eq!(bus.get(DST, 4), [0, 2, 2, 2]);
 }
 
 // ------------------------------------------------------------------------ the sound tables

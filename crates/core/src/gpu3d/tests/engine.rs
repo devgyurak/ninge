@@ -242,7 +242,7 @@ fn given_swap_buffers_in_flight_when_the_cpu_goes_on_then_only_the_engine_is_bus
 
 /// The first line-192 start at or after each time.
 fn next_vblanks(times: &[u64]) -> Vec<u64> {
-    times.iter().map(|&t| next_vblank_start(t)).collect()
+    times.iter().map(|&t| next_vblank_start(t, 0)).collect()
 }
 
 #[test]

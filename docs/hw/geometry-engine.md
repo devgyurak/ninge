@@ -149,7 +149,8 @@ cycles (GBATEK's own table, restated). A time marked `*` is the base; see below 
 - NORMAL takes 9 cycles plus one per enabled light, capped by GBATEK's own range 9 to 12; see
   "Unverified" for the count-versus-range puzzle.
 - SWAP_BUFFERS is not executed until the next VBlank (line 192 begins) and the engine is held until
-  then; it then takes 392 cycles. The wait is the engine's, not the CPU's.
+  then; it then takes 392 cycles. The wait is the engine's, not the CPU's. A VCOUNT write moves that
+  VBlank (`display-timing.md`, "Writing VCOUNT").
 - An invalid ID costs nothing and takes no parameters (`gx-stub.md`).
 
 The engine begins a command when all of its entries are present in the PIPE and the FIFO. It

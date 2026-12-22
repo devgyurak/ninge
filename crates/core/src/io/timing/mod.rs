@@ -21,6 +21,8 @@ pub const DISPSTAT_ADDR: u32 = 0x0400_0004;
 pub const VCOUNT_ADDR: u32 = 0x0400_0006;
 /// VCOUNT's offset in the register space of [`Timing`], which starts at DISPSTAT.
 const VCOUNT_OFFSET: u32 = VCOUNT_ADDR - DISPSTAT_ADDR;
+/// VCOUNT bits 0-8, the line; the rest is not used.
+const VCOUNT_MASK: u16 = 0x01FF;
 
 /// Lines in a frame (`display-timing.md`, "Frame layout").
 pub const LINES: u16 = 263;
@@ -34,12 +36,20 @@ pub const RENDER_START_LINE: u16 = 214;
 // (`display-timing.md`, "Unverified").
 pub const VBLANK_END_LINE: u16 = 262;
 
-/// The first master time at or after `time` at which line 192 begins, the start of VBlank.
-/// Line *k* of the run starts at `k * LINE_CYCLES`, so the frame position is a function of the time
-/// alone (`scheduler.md`, "Savestate checks"). The geometry engine waits for it before it swaps
+/// The lines in which a write to VCOUNT counts, for the line it is made in and for the value
+/// (`display-timing.md`, "Writing VCOUNT").
+const WRITE_LINES: core::ops::RangeInclusive<u16> = 202..=212;
+/// The host's frame ends after this many lines even when VCOUNT never comes back to 0, so a program
+/// that sets it back for ever cannot hold the host (`display-timing.md`, "Writing VCOUNT").
+pub const MAX_FRAME_LINES: u16 = 2 * LINES;
+
+/// The first master time at or after `time` at which line 192 begins, the start of VBlank, when
+/// the frames start `shift` lines after the multiples of `FRAME_CYCLES` ([`Timing::shift`]). A line
+/// starts at every multiple of `LINE_CYCLES`, so the frame position is a function of the time and
+/// the shift (`scheduler.md`, "Savestate checks"). The geometry engine waits for it before it swaps
 /// buffers (`geometry-engine.md`, "SWAP_BUFFERS").
-pub(crate) const fn next_vblank_start(time: u64) -> u64 {
-    let vblank = FIRST_VBLANK_LINE as u64 * LINE_CYCLES;
+pub(crate) const fn next_vblank_start(time: u64, shift: u16) -> u64 {
+    let vblank = ((FIRST_VBLANK_LINE + shift) % LINES) as u64 * LINE_CYCLES;
     let frame_start = time - time % FRAME_CYCLES;
     if time - frame_start <= vblank {
         frame_start + vblank
@@ -107,6 +117,13 @@ impl Stat {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Timing {
     vcount: u16,
+    /// What VCOUNT was written in this line; the next line start takes it.
+    written: Option<u16>,
+    /// How many lines the frames start after the multiples of `FRAME_CYCLES`, below [`LINES`]:
+    /// what the VCOUNT writes so far have added.
+    shift: u16,
+    /// Lines begun since the host's frame ended, below [`MAX_FRAME_LINES`].
+    frame_lines: u16,
     vblank: bool,
     hblank: bool,
     // TODO(hw-unverified): each CPU has its own enables and setting; GBATEK lists the register
@@ -121,6 +138,9 @@ impl Timing {
     pub fn new() -> Self {
         Self {
             vcount: 0,
+            written: None,
+            shift: 0,
+            frame_lines: 0,
             vblank: false,
             hblank: false,
             arm9: Stat::new(),
@@ -131,6 +151,32 @@ impl Timing {
     /// VCOUNT: the current line, 0-262.
     pub fn vcount(&self) -> u16 {
         self.vcount
+    }
+
+    /// How many lines the frames start after the multiples of `FRAME_CYCLES`.
+    pub(crate) fn shift(&self) -> u16 {
+        self.shift
+    }
+
+    /// Whether the line that just began ends the host's frame: it is line 0, or the frame has
+    /// gone on for [`MAX_FRAME_LINES`].
+    pub(crate) fn frame_ended(&self) -> bool {
+        self.frame_lines == 0
+    }
+
+    /// The line after this one: the one VCOUNT was set to, when both are in the lines a write
+    /// counts in, else the next one. A write moves the frame, so the shift takes the difference.
+    // TODO(hw-unverified): the written line is the next one, not the one after it; the line grid
+    // stays; a write outside lines 202-212 is dropped (`display-timing.md`, "Unverified").
+    fn next_line(&mut self) -> u16 {
+        let next = (self.vcount + 1) % LINES;
+        let set = self
+            .written
+            .take()
+            .filter(|line| WRITE_LINES.contains(line) && WRITE_LINES.contains(&self.vcount));
+        let line = set.unwrap_or(next);
+        self.shift = (self.shift + LINES + next - line) % LINES;
+        line
     }
 
     /// DISPSTAT as the ARM9 reads it when `ARM9`, else as the ARM7 does.
@@ -161,13 +207,18 @@ impl Timing {
         }
     }
 
-    /// A new line begins: VCOUNT advances (262 wraps to 0), the HBlank flag clears, the VBlank
+    /// A new line begins: VCOUNT advances (262 wraps to 0) or takes what was written to it
+    /// (`display-timing.md`, "Writing VCOUNT"), the HBlank flag clears, the VBlank
     /// flag follows the line, and each CPU's VCount-match flag is compared again
     /// (`display-timing.md`, "Flags"). Returns the requests of the flags that rose.
     // TODO(hw-unverified): the VCount-match flag is evaluated only here, not on a write to the
     // setting; the VBlank IRQ is raised at the line start (`display-timing.md`, "Unverified").
     pub(crate) fn line_started(&mut self) -> Requests {
-        self.vcount = (self.vcount + 1) % LINES;
+        self.vcount = self.next_line();
+        self.frame_lines = match self.vcount {
+            0 => 0,
+            _ => (self.frame_lines + 1) % MAX_FRAME_LINES,
+        };
         self.hblank = false;
         let was_vblank = self.vblank;
         self.vblank = (FIRST_VBLANK_LINE..VBLANK_END_LINE).contains(&self.vcount);
@@ -217,13 +268,21 @@ impl Timing {
         (value >> (8 * (offset - base))) as u8
     }
 
-    /// Writes a byte of DISPSTAT; the flags and the unused bit 6 ignore it. A byte of VCOUNT
-    /// is ignored.
-    // TODO(hw-unverified): a write to a flag bit or bit 6 changes nothing
-    // (`display-timing.md`, "Unverified").
-    // TODO(hw-unverified): GBATEK says VCOUNT is writable but not what a write does; it is
-    // dropped here (`display-timing.md`, "Unverified").
+    /// Writes a byte of DISPSTAT; the flags and the unused bit 6 ignore it. A byte of VCOUNT waits
+    /// for the next line start, joined to the other byte.
+    // TODO(hw-unverified): a write to a flag bit or bit 6 changes nothing; VCOUNT reads the old line
+    // until the next begins, and the last write of either CPU counts (`display-timing.md`,
+    // "Unverified").
     fn write_byte<const ARM9: bool>(&mut self, offset: u32, value: u8) {
+        if let VCOUNT_OFFSET | 3 = offset {
+            let line = self.written.unwrap_or(self.vcount);
+            let byte = u16::from(value);
+            self.written = Some(match offset {
+                VCOUNT_OFFSET => line & 0xFF00 | byte,
+                _ => line & 0x00FF | (byte << 8 & VCOUNT_MASK),
+            });
+            return;
+        }
         let stat = self.stat_mut::<ARM9>();
         match offset {
             0 => {
@@ -241,7 +300,7 @@ impl Timing {
     /// settled has this at its master time; `line_started` adds one to VCOUNT and never looks at
     /// the time, so a value that is wrong stays wrong (`state-contents.md`).
     pub(crate) fn follows(&self, time: u64) -> bool {
-        let line = (time / LINE_CYCLES) % u64::from(LINES);
+        let line = (time / LINE_CYCLES + u64::from(LINES - self.shift)) % u64::from(LINES);
         u64::from(self.vcount) == line && self.hblank == (time % LINE_CYCLES >= HBLANK_START_CYCLES)
     }
 
@@ -250,6 +309,9 @@ impl Timing {
     /// anything else is corrupt (`savestate`).
     pub(crate) fn is_well_formed(&self) -> bool {
         self.vcount < LINES
+            && self.shift < LINES
+            && self.frame_lines < MAX_FRAME_LINES
+            && self.written.is_none_or(|line| line <= VCOUNT_MASK)
             && self.vblank == (FIRST_VBLANK_LINE..VBLANK_END_LINE).contains(&self.vcount)
             && (self.arm9.control | self.arm7.control) & !WRITABLE == 0
     }

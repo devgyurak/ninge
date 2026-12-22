@@ -167,6 +167,9 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             pace.sink.resumed();
         }
         app.step();
+        if let Some(cycles) = app.frame_cycles() {
+            pace.pacer.frame_ran(cycles);
+        }
         if pace.pacer.feeds_audio() && !app.audio().is_empty() {
             pace.sink.push(app.audio());
         }

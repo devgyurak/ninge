@@ -303,6 +303,9 @@ pub struct Gpu3d {
     log: CommandLog,
     /// The command the engine executes, if any (`geometry-engine.md`, "Executing a command").
     running: Option<Running>,
+    /// The display's frame shift as of the last line start (`io::timing::Timing::shift`), for the
+    /// VBlank a SWAP_BUFFERS waits for.
+    frame_shift: u16,
 }
 
 /// The command the engine is executing: its effect is applied when `ends` is reached.
@@ -704,6 +707,34 @@ impl Gpu3d {
         self.start(*at);
     }
 
+    /// The display's frame starts `shift` lines after the multiples of its length from the line that
+    /// begins at `now` on. When that changed, a SWAP_BUFFERS still waiting for the VBlank waits for the
+    /// new one. Returns whether the end of the running command moved.
+    // TODO(hw-unverified): that it waits for the moved VBlank; and a SWAP_BUFFERS that a write to a
+    // full FIFO has already run ahead of time keeps the old one (`display-timing.md`, "Unverified").
+    pub(crate) fn frame_moved(&mut self, shift: u16, now: u64) -> bool {
+        let old = std::mem::replace(&mut self.frame_shift, shift);
+        let locked = self.locked;
+        let (before, after) = (next_vblank_start(now, old), next_vblank_start(now, shift));
+        match &mut self.running {
+            Some(running)
+                if shift != old
+                    && !locked
+                    && running.command == CMD_SWAP_BUFFERS
+                    && running.ends >= before =>
+            {
+                running.ends = running.ends - before + after;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The frame shift the engine works with, for the check a load runs.
+    pub(crate) fn frame_shift(&self) -> u16 {
+        self.frame_shift
+    }
+
     /// Runs the engine up to master time `time`: every command that ends by then takes effect, and
     /// the next starts where it ended.
     fn advance(&mut self, time: u64) {
@@ -741,7 +772,7 @@ impl Gpu3d {
         // TODO(hw-unverified): the wait ends at the first line-192 start at or after the command
         // begins, the next frame's inside VBlank (`geometry-engine.md`, "Unverified").
         let begins = match front.command {
-            CMD_SWAP_BUFFERS => at.max(next_vblank_start(at)),
+            CMD_SWAP_BUFFERS => at.max(next_vblank_start(at, self.frame_shift)),
             _ => at,
         };
         self.running = Some(Running {

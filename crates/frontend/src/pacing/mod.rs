@@ -54,6 +54,11 @@ pub trait Pacer {
     /// A frame starts at `now`.
     fn frame_started(&mut self, now: Instant);
 
+    /// The frame that started last took `cycles` master cycles of the machine's time. Most take
+    /// [`FRAME_CYCLES`]; a program can stretch one by writing VCOUNT (`docs/hw/display-timing.md`,
+    /// "Writing VCOUNT"). A pacer that follows sound needs nothing: a longer frame made more of it.
+    fn frame_ran(&mut self, _cycles: u64) {}
+
     /// How long to wait, at `now`, before the next frame; zero when it is already due.
     fn remaining(&self, now: Instant) -> Duration;
 
@@ -64,23 +69,39 @@ pub trait Pacer {
     }
 }
 
-/// One frame every [`FRAME_TIME`]. A frame that overran is not made up for: the next one starts
+/// The time of `cycles` master cycles on the machine.
+fn machine_time(cycles: u64) -> Duration {
+    let nanos = u128::from(cycles) * 1_000_000_000 / u128::from(MASTER_CLOCK_HZ);
+    Duration::from_nanos(nanos as u64)
+}
+
+/// One frame every [`FRAME_TIME`], or in the time the machine's frame took when that is known
+/// ([`Pacer::frame_ran`]). A frame that overran is not made up for: the next one starts
 /// when its predecessor ended, so the rate neither catches up in a burst nor drifts.
 #[derive(Clone, Copy, Debug)]
 pub struct FramePacer {
+    started: Instant,
     deadline: Instant,
 }
 
 impl FramePacer {
     /// A pacer whose first frame is due at `now`.
     pub fn new(now: Instant) -> Self {
-        Self { deadline: now }
+        Self {
+            started: now,
+            deadline: now,
+        }
     }
 }
 
 impl Pacer for FramePacer {
     fn frame_started(&mut self, now: Instant) {
+        self.started = now;
         self.deadline = now + FRAME_TIME;
+    }
+
+    fn frame_ran(&mut self, cycles: u64) {
+        self.deadline = self.started + machine_time(cycles);
     }
 
     /// The time left until the deadline, or zero once it has passed. Zero still lets the caller
@@ -229,6 +250,12 @@ impl<F: Fn() -> Level> Pacer for Pacing<F> {
         }
         if let Mode::Frame(pacer) = &mut self.0 {
             pacer.frame_started(now);
+        }
+    }
+
+    fn frame_ran(&mut self, cycles: u64) {
+        if let Mode::Frame(pacer) = &mut self.0 {
+            pacer.frame_ran(cycles);
         }
     }
 

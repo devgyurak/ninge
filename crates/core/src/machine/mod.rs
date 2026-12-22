@@ -9,7 +9,8 @@ use crate::gpu3d::{ScanlineExecutor, SequentialExecutor};
 use crate::hle::{BiosState, SwiRecord};
 use crate::input::Input;
 use crate::io::Io;
-use crate::scheduler::{EventKind, FRAME_CYCLES, LineEvent, Round, Scheduler};
+use crate::io::timing::MAX_FRAME_LINES;
+use crate::scheduler::{EventKind, LINE_CYCLES, LineEvent, Round, Scheduler};
 use crate::spu::OUTPUT_SAMPLE_CYCLES;
 use serde::{Deserialize, Serialize};
 
@@ -94,9 +95,11 @@ pub struct Machine {
     pub(crate) audio: Vec<i16>,
 }
 
-/// The most `i16` values (two per output sample) one frame's audio holds: a frame's output samples
-/// and one more for a frame that does not start on the grid.
-pub(crate) const AUDIO_CAPACITY: usize = 2 * (FRAME_CYCLES / OUTPUT_SAMPLE_CYCLES + 2) as usize;
+/// The most `i16` values (two per output sample) one frame's audio holds: the output samples of the
+/// longest frame, which VCOUNT writes stretch (`docs/hw/display-timing.md`, "Writing VCOUNT"), and
+/// one more for a frame that does not start on the grid.
+pub(crate) const AUDIO_CAPACITY: usize =
+    2 * (MAX_FRAME_LINES as u64 * LINE_CYCLES / OUTPUT_SAMPLE_CYCLES + 2) as usize;
 
 /// One ARM9 instruction through `view`, and its cost added to the master clock. If the
 /// controller's line was asserted before it and CPSR I is clear, the IRQ entry takes the

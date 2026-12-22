@@ -31,6 +31,27 @@ fn given_a_new_pacer_when_it_is_asked_before_any_frame_then_the_first_frame_is_d
 }
 
 #[test]
+fn given_a_frame_of_526_lines_when_it_ran_then_the_wait_is_two_frame_times() {
+    let started = Instant::now();
+    let mut pacer = FramePacer::new(started);
+    pacer.frame_started(started);
+    pacer.frame_ran(2 * FRAME_CYCLES);
+    // Twice the time of a frame, which FRAME_TIME rounds down to a whole nanosecond.
+    let wait = pacer.remaining(started);
+    assert!(wait - FRAME_TIME * 2 <= Duration::from_nanos(1), "{wait:?}");
+}
+
+#[test]
+fn given_a_long_frame_when_the_next_starts_then_it_gets_the_normal_time_again() {
+    let started = Instant::now();
+    let mut pacer = Pacing::<fn() -> Level>::frame(started);
+    pacer.frame_started(started);
+    pacer.frame_ran(2 * FRAME_CYCLES);
+    pacer.frame_started(started);
+    assert_eq!(pacer.remaining(started), FRAME_TIME);
+}
+
+#[test]
 fn given_an_overrun_frame_when_the_next_starts_then_it_gets_a_whole_frame_time() {
     let now = Instant::now();
     let mut pacer = FramePacer::new(now);

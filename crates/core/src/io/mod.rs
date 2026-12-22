@@ -373,6 +373,18 @@ impl Io {
         fired.transfer
     }
 
+    /// A line begins at `time`: the display goes to its next line. When a VCOUNT write moved the frame, a
+    /// SWAP_BUFFERS that waits for the VBlank waits for the moved one (`display-timing.md`, "Writing
+    /// VCOUNT"). Returns the display's requests.
+    pub(crate) fn line_started(&mut self, scheduler: &mut Scheduler, time: u64) -> Requests {
+        let requests = self.timing.line_started();
+        if self.gpu3d.frame_moved(self.timing.shift(), time) {
+            let floor = scheduler.now();
+            self.schedule_slots::<true>(scheduler, Port::Gpu3d, SlotMask::MAX, floor);
+        }
+        requests
+    }
+
     /// `trigger` happened at master time `time`: every channel of both CPUs that waits for it is
     /// queued to start, the ARM9's first, each in channel order. The event is never before the
     /// master clock (`scheduler.md`, "Savestate checks"). The line events (VBlank, HBlank, the

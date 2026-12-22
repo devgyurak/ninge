@@ -13,8 +13,10 @@
 @
 @ Regions (the expected picture is in crates/runner/tests/gxtoon.rs, worked out from the note):
 @   R1  four flat opaque quads of polygon mode 2 with a vertex red of 0, 1, 16 and 31 (and a green of
-@       31): each shows TOON_TABLE[red], the green and blue being unused. The same in highlight mode.
-@   R2  a translucent quad (alpha 15) of mode 2, red 9: the table colour blends over the rear plane.
+@       31): each shows TOON_TABLE[red], the green and blue being unused; twice that, held at the
+@       maximum, in highlight mode.
+@   R2  a translucent quad (alpha 15) of mode 2, red 9: the colour R1 would give blends over the rear
+@       plane.
 @   R3  a mode 2 quad with a direct-colour 8x8 texture, red 31: the texel modulated by the table colour
 @       (toon), or the same plus the table colour held at 63 (highlight).
 @   R4  a mode 0 quad as a control: the vertex colour as it is in both modes.

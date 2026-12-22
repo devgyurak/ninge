@@ -90,9 +90,36 @@ fn given_two_vertex_colours_with_one_red_when_toon_shaded_then_green_and_blue_ch
 }
 
 #[test]
-fn given_a_highlight_polygon_without_a_texture_when_drawn_then_the_pixel_is_the_table_entry() {
-    let regs = table_with(20, 0x2B5A);
-    assert_eq!(untextured(rgb(20, 3, 9), HIGHLIGHT, &regs).color, 0x2B5A);
+fn given_a_highlight_polygon_without_a_texture_when_drawn_then_the_pixel_is_twice_the_table_entry()
+{
+    // Table entry (4, 8, 12) widens to (9, 17, 25); doubled it is (18, 34, 50) in 6 bits and
+    // (9, 17, 25) in 5.
+    let regs = table_with(20, rgb(4, 8, 12));
+    assert_eq!(
+        untextured(rgb(20, 3, 9), HIGHLIGHT, &regs).color,
+        rgb(9, 17, 25)
+    );
+}
+
+#[test]
+fn given_a_bright_table_entry_when_highlight_shades_without_a_texture_then_the_sum_is_held_at_63() {
+    // Entry 16 widens to 33: 66 is held at 63, 31 in 5 bits. An entry of 0 adds nothing.
+    let regs = table_with(20, rgb(16, 0, 31));
+    assert_eq!(
+        untextured(rgb(20, 3, 9), HIGHLIGHT, &regs).color,
+        rgb(31, 0, 31)
+    );
+}
+
+#[test]
+fn given_a_highlight_polygon_when_it_has_no_texture_then_it_looks_like_one_with_a_white_texture() {
+    // Every entry the same, so the vertex red of either polygon picks the same colour.
+    let mut regs = regs();
+    regs.toon_table = [rgb(4, 11, 20); 32];
+    assert_eq!(
+        untextured(rgb(20, 3, 9), HIGHLIGHT, &regs),
+        textured_pixel(WHITE, HIGHLIGHT, &regs)
+    );
 }
 
 #[test]

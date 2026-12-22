@@ -49,6 +49,12 @@ fn shaded(texel: u16, shade: u16, highlight: bool) -> u16 {
     channel(0) | (channel(5) << 5) | (channel(10) << 10)
 }
 
+/// The colour of a polygon of mode 2 with no texture: the table colour, and for highlight the table
+/// colour added to itself, as a white texel gives.
+fn flat(shade: u16, highlight: bool) -> u16 {
+    shaded(0x7FFF, shade, highlight)
+}
+
 /// `new` blended over `old` (both 15-bit) with the 5-bit alpha `alpha`.
 fn blend(old: u16, new: u16, alpha: u16) -> u16 {
     let channel = |shift: u16| {
@@ -63,13 +69,17 @@ fn expected(highlight: bool) -> Vec<u16> {
     let mut grid = vec![BLUE; SCREEN_WIDTH * SCREEN_HEIGHT];
     // The texture's texel (x, y) is colour(x + 8y); the quad shows it at 8x6 pixels per texel.
     let texel = |x: usize, y: usize| colour((x / 8 + 8 * (y / 6)) as u16);
-    // R1: four stripes of 16 pixels, vertex red 0, 1, 16 and 31: the table entry of that red.
-    paint(&mut grid, 0, 0, |x, _| table([0, 1, 16, 31][x / 16]));
+    // R1: four stripes of 16 pixels, vertex red 0, 1, 16 and 31: the table entry of that red, and
+    // twice that (held at 63) in highlight.
+    paint(&mut grid, 0, 0, |x, _| {
+        flat(table([0, 1, 16, 31][x / 16]), highlight)
+    });
     // R2: vertex red 9, alpha 15 over the opaque blue rear plane. With blending on a translucent
     // polygon keeps its lower edge (one more line, 48 below the top) but not a vertical right one.
-    paint(&mut grid, 1, 0, |_, _| blend(BLUE, table(9), 15));
+    let translucent = blend(BLUE, flat(table(9), highlight), 15);
+    paint(&mut grid, 1, 0, |_, _| translucent);
     let lower = (REGION_ROWS[0] + 48) * SCREEN_WIDTH + REGION_COLS[1];
-    grid[lower..lower + 64].fill(blend(BLUE, table(9), 15));
+    grid[lower..lower + 64].fill(translucent);
     // R3 and R5: the texture shaded by the table entry of vertex red 31 and 8.
     paint(&mut grid, 2, 0, |x, y| {
         shaded(texel(x, y), table(31), highlight)

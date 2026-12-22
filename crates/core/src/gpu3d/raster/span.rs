@@ -207,6 +207,15 @@ fn depth_test(poly: &PolyDraw, attrs: &Attrs, iw: i64, kept: u32) -> Option<u32>
     passes.then_some(depth)
 }
 
+/// `color` with the table colour added, held at 63, in highlight mode; `color` as it is in the
+/// others (`render-effects.md`, "Toon and highlight shading").
+fn highlight(mode: ColorMode, color: [u8; 3], table: [u8; 3]) -> [u8; 3] {
+    match mode {
+        ColorMode::Highlight => [0, 1, 2].map(|k| color[k].saturating_add(table[k]).min(63)),
+        ColorMode::Modulate | ColorMode::Decal | ColorMode::Toon => color,
+    }
+}
+
 /// The colour stage: the vertex colour, the texel and the toon table combined by the polygon's
 /// colour mode. A textured pixel's colour and alpha come from the texel and the vertex colour; its
 /// alpha is what the alpha test, the blend and the buffers see (`textures.md`, "Texture alpha,
@@ -232,21 +241,13 @@ fn shade(poly: &PolyDraw, attrs: &Attrs, iw: i64, env: &Env<'_>) -> Shaded {
                 ColorMode::Decal => texture::decal(texel, vertex, poly.alpha),
                 ColorMode::Modulate | ColorMode::Toon | ColorMode::Highlight => {
                     let (color, alpha) = texture::modulate(texel, table, poly.alpha);
-                    // Highlight adds the table colour to the modulated one, held at 63.
-                    let add = match poly.color_mode {
-                        ColorMode::Highlight => table,
-                        ColorMode::Modulate | ColorMode::Decal | ColorMode::Toon => [0; 3],
-                    };
-                    (
-                        [0, 1, 2].map(|k| color[k].saturating_add(add[k]).min(63)),
-                        alpha,
-                    )
+                    (highlight(poly.color_mode, color, table), alpha)
                 }
             }
         }
-        // TODO(hw-unverified): without a texture, toon and highlight both give the table colour
-        // (`render-effects.md`, "Unverified").
-        None => (table, poly.alpha),
+        // TODO(hw-unverified): without a texture a pixel is what a white, solid texel would give:
+        // the table colour in toon, twice it in highlight (`render-effects.md`, "Unverified").
+        None => (highlight(poly.color_mode, table, table), poly.alpha),
     };
     Shaded { color6, alpha }
 }

@@ -79,8 +79,9 @@ model clears them when SWAP_BUFFERS ends, 784 master cycles after VBlank begins 
 
 Bit 13 is the Polygon RAM / Vertex RAM overflow flag. The geometry engine sets it when it has to
 drop a polygon or a vertex because a RAM is full. A write of 1 to the bit clears it. Bit 12 (the
-colour-buffer underflow flag) belongs to the rasterizer (#49); until then it reads 0. Both are
-status flags and are not plain read/write bits, as in `gx-stub.md`.
+colour-buffer underflow flag) belongs to the rendering engine; the model has no underflow
+(`rasterizer.md`, "The model"), so it reads 0. Both are status flags and are not plain read/write
+bits, as in `gx-stub.md`.
 
 ## Behavior
 
@@ -340,7 +341,7 @@ except RDLINES_COUNT and DISP3DCNT.
 
 | Address | Register | Width | Stored bits |
 | --- | --- | --- | --- |
-| `0400_0320h` | RDLINES_COUNT (R) | 1 | read only (46 until #49) |
+| `0400_0320h` | RDLINES_COUNT (R) | 1 | read only (always 46 in the model) |
 | `0400_0330h` | EDGE_COLOR 0-7 (W) | 8 x 2 | bits 0-14 of each |
 | `0400_0340h` | ALPHA_TEST_REF (W) | 1 | bits 0-4 |
 | `0400_0350h` | CLEAR_COLOR (W) | 4 | bits 0-20 and 24-29 |
@@ -354,7 +355,7 @@ except RDLINES_COUNT and DISP3DCNT.
 A register is stored with the unused bits cleared. A write of any width lands on the bytes it
 covers, as for DISP3DCNT (`TODO(hw-unverified)`, see "Unverified"). A read of a write-only
 register returns 0, as for the rest of the block,
-and RDLINES_COUNT reads 46 until the rasterizer exists (`gx-stub.md`). POWCNT1 bit 2 clear makes
+and RDLINES_COUNT always reads 46 (`gx-stub.md`, "Unverified"). POWCNT1 bit 2 clear makes
 the block read-only, so the writes are dropped (`gx-stub.md`, "Power control"; DISP3DCNT is
 outside that range). CLEAR_DEPTH and CLRIMAGE_OFFSET are one word: a word write to `0400_0354h`
 stores both halves.
@@ -527,8 +528,8 @@ oracle.
 - **Whether the engine runs during the ARM9 stall in the real order** and whether the ARM7 and DMA
   stop (GBATEK says the bus is frozen, including for the ARM7). The model charges the ARM9 only. —
   `gpu3d/`, `machine/`.
-- **DMA mode 7 with repeat on.** Restart at each "less than half" level is the natural reading and
-  answers the stub's Unverified item on a repeating channel. — `io/dma/mod.rs`.
+- **DMA mode 7 with repeat on.** Restart at each "less than half" level is the natural reading
+  (`dma.md`, "Unverified"). — `io/dma/mod.rs`.
 - **The pause between bursts.** A burst is one atomic transfer and the next one starts after the
   words of the last have gone by at one bus cycle each, so a channel that never fills the FIFO does
   not restart at the very same time for ever; the time the next burst is due is saved with the

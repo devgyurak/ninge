@@ -15,7 +15,8 @@
 @   1  DISP3DCNT then: no overflow.
 @   2  RAM_COUNT after a triangle with one corner beyond the right plane: it is clipped to four
 @      corners, so +1 polygon and +4 vertices.
-@   3  RAM_COUNT after 2045 more triangles: Polygon RAM holds 2048, the last triangle was dropped.
+@   3  RAM_COUNT after 2045 more triangles: Polygon RAM holds 2048, so the last triangle was dropped,
+@      but it is counted.
 @   4  DISP3DCNT then: bit 13, the overflow flag.
 @   5  DISP3DCNT after a write of 1 to bit 13.
 @   6  RAM_COUNT after SWAP_BUFFERS: the set the geometry engine fills is empty again.

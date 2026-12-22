@@ -8,8 +8,8 @@
 //!   two vertices: 4 vertices) are 3 polygons and 7 vertices, `0007_0003h`. Slot 1: no overflow, 0.
 //! - Slot 2: a triangle whose second corner is at x = 2.0 is cut by the right plane into four
 //!   corners: one more polygon and four more vertices, 4 polygons and 11 vertices, `000B_0004h`.
-//! - Slot 3: 2045 more triangles. Polygon RAM holds 2048, so 2044 fit and the last is dropped:
-//!   2048 polygons and 11 + 3 x 2044 = 6143 vertices (`17FFh`), `17FF_0800h`. Slot 4: DISP3DCNT
+//! - Slot 3: 2045 more triangles. Polygon RAM holds 2048, so 2044 fit and the last is dropped, but
+//!   counted: 2049 polygons and 11 + 3 x 2044 = 6143 vertices (`17FFh`), `17FF_0801h`. Slot 4: DISP3DCNT
 //!   bit 13, `2000h`. Slot 5: a write of 1 to that bit clears it, 0.
 //! - Slot 6: after SWAP_BUFFERS the set the geometry engine fills is empty: 0.
 
@@ -48,7 +48,7 @@ fn given_the_gxpoly_rom_when_4_frames_run_then_the_record_holds_the_note_values(
             0x000B_0004, // a clipped triangle: +1 polygon, +4 vertices
             // TODO(hw-unverified): the polygon that does not fit is dropped (`geometry-engine.md`,
             // "Unverified").
-            0x17FF_0800, // Polygon RAM full: 2048 polygons, 6143 vertices
+            0x17FF_0801, // Polygon RAM full: 2049 polygons sent, 6143 vertices stored
             0x2000,      // DISP3DCNT bit 13: overflow
             0,           // acknowledged
             0,           // after SWAP_BUFFERS the set is empty

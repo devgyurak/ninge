@@ -68,10 +68,17 @@ be in the PIPE when the FIFO count is 0, which is why bit 27 exists).
 
 | Bits | Meaning |
 |---|---|
-| 0-11 | Polygons now held in Polygon RAM (0-2048) |
+| 0-11 | Polygons since the swap: those in Polygon RAM and those dropped because a RAM was full |
 | 16-28 | Vertices now held in Vertex RAM (0-6144) |
 
 Bits 12-15 and 29-31 read 0. The counts describe the buffer the geometry engine is filling.
+
+**The polygon count goes past 2048.** GBATEK gives its range as 0-2048. On a DS Lite it read 2979
+with 2980 triangles sent before the swap (cleancart.nds, #321, `3d-limits-ram`, two runs), and 2310
+in another scene over the limit (`l2-acc-dual`). So a polygon that no longer fits is counted all the
+same. The second scene fills Vertex RAM first: with only the stored polygons counted, ninge read 1536
+there, which is 6144 / 4. So a polygon counts whichever RAM is full.
+
 After a SWAP_BUFFERS the counters are cleared 10 cycles after the next VBlank begins (GBATEK). The
 model clears them when SWAP_BUFFERS ends, 784 master cycles after VBlank begins (see "Unverified").
 
@@ -599,6 +606,11 @@ oracle.
   at the second corner of the first edge, so the first corner moves on by one for every plane.
   GBATEK says only that vertices outside a side are replaced by two new ones and nothing about the
   order, so the whole order is the model's choice. — `gpu3d/polygon.rs` (`clip`).
+- **RAM_COUNT past the limits.** The console read 2979 for 2980 triangles. The program does not wait
+  for the geometry engine before it reads, so the last triangle was probably still in it. The measured
+  counts stay under 4096, so what the 12-bit field shows past that is not known: the model wraps. The vertex count was not looked at: the model stops it at
+  what is stored. — `gpu3d/polygon.rs` (`ram_count`) — verify by reading RAM_COUNT after 2049, 2980
+  and 4097 triangles.
 - **RAM_COUNT and the swap's instant.** GBATEK clears the counters 10 cycles after VBlank; the model
   swaps the sets and clears them when SWAP_BUFFERS' own execution ends, 784 master cycles after
   VBlank. Where a swap and a VBlank clear coincide is not modelled. — `gpu3d/polygon.rs` (`swap`).

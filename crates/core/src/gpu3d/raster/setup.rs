@@ -139,11 +139,12 @@ pub(super) struct PolyDraw {
     pub(super) count: usize,
     /// The texture the pixels are blended with, if the polygon has one that is drawn.
     pub(super) tex: Option<Tex>,
-    /// Anti-aliasing is on and the polygon is one it applies to: opaque, not a wire frame, not a
-    /// shadow polygon (`render-effects.md`, "Anti-aliasing"). TODO(hw-unverified): these
-    /// exclusions are the model's; GBATEK says wire frames and dots are affected by accident, and
-    /// that edge-marked edges are not smoothed (the model smooths them like any other and lets edge
-    /// marking keep the partial alpha; `render-effects.md`, "Unverified").
+    /// Anti-aliasing is on and the polygon is one it applies to: opaque, not a wire frame or a line
+    /// segment (unless that is one dot), not a shadow polygon (`render-effects.md`,
+    /// "Anti-aliasing"). TODO(hw-unverified): these exclusions are the model's; GBATEK says wire
+    /// frames are affected by accident, and that edge-marked edges are not smoothed (the model
+    /// smooths them like any other and lets edge marking keep the partial alpha;
+    /// `render-effects.md`, "Unverified").
     pub(super) antialias: bool,
     /// Edge marking is on: an opaque pixel on this polygon's outline is flagged as a possible edge.
     pub(super) flag_edges: bool,
@@ -382,7 +383,11 @@ fn poly_draw(
         shape: shape_of(dot, wire, flat),
         pass,
         flag_edges: disp3dcnt & disp3dcnt::EDGE_MARKING != 0,
-        antialias: disp3dcnt & disp3dcnt::ANTIALIAS != 0 && !wire && !translucent && !shadow,
+        antialias: disp3dcnt & disp3dcnt::ANTIALIAS != 0
+            && !translucent
+            && !shadow
+            // A dot is a dot even when two of its corners are equal, as in a line segment.
+            && (!wire || (dot.is_some() && alpha == OPAQUE)),
         id: ((p.attr >> ATTR_ID_SHIFT) & 0x3F) as u8,
         // A wire frame (alpha 0) draws at alpha 31, as does an opaque polygon.
         // TODO(hw-unverified): a wire frame (alpha 31 here) goes through the alpha test like

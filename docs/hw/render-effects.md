@@ -180,8 +180,13 @@ All of the following is a choice of the model (see "Unverified"):
   pixel boundary (coverage 0), which a polygon without anti-aliasing would have drawn. A vertical
   right edge is not smoothed even when the left one is. The partial pixel at either end carries
   the edge flag of the outline, in place of the whole pixel next to it.
-- The 1-dot polygons, line segments and wire frames are unaffected, so the accident GBATEK
-  describes does not occur. (The model does not reproduce that glitch.)
+- An opaque 1-dot polygon does not draw at all, as GBATEK says and a DS Lite confirmed
+  (cleancart.nds, #321, `aa-opaque-dot-hidden`; the same dot shows with alpha 30, and with
+  anti-aliasing off). It does draw when edge marking is on and its polygon ID differs from the one
+  the buffer holds, the exception GBATEK gives for line segments and wire frames.
+- Line segments and wire frames are unaffected, so the dirty lines GBATEK describes do not occur. The
+  console does drop pixels: it showed 190 of the 192 of an opaque line segment, and all 192 of a
+  translucent one (the same ROM, two runs). Which two is not known.
 - The edge marking colours a pixel and keeps the alpha the buffer holds for it. For a partial edge
   pixel that is its coverage with blending off, and with blending on the larger of its coverage and
   the alpha that was there. So a marked edge over nothing, or over something more transparent than
@@ -258,7 +263,9 @@ fogs the edge colour too.
   `gpu3d/raster/fog.rs`, `setup.rs` and `rear.rs` — verify by a test ROM.
 - Everything of the anti-aliasing in "The model": the coverage's definition, its 1/32
   quantization, that only the ends of a span are partial, that horizontal edges stay sharp, that
-  it reads no neighbours, how it blends, and what it does to wire frames and 1-dot polygons. —
+  it reads no neighbours, how it blends, what it does to line segments and wire frames, and that
+  edge marking brings back a 1-dot polygon. A dot that only its texture makes translucent stays
+  visible here; that was not measured. —
   `gpu3d/raster/span.rs` — verify by a test ROM drawing slanted opaque edges over a known
   background, read back through capture.
 - Two opaque polygons that share a sloped edge both draw a partial pixel along it, each blending

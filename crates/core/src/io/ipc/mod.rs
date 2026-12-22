@@ -54,15 +54,14 @@ const CNT_RECV_IRQ_ENABLE_BIT: u16 = 1 << 10;
 const CNT_ERROR_BIT: u16 = 1 << 14;
 const CNT_ENABLE_BIT: u16 = 1 << 15;
 
-/// One direction's FIFO: a ring of 16 words. Plain data (AGENTS.md §2 rule 5).
+/// One direction's FIFO: a ring of 16 words. A word stays in its entry after it is received or
+/// cleared, and an empty read shows the entry before the head (`ipc.md`, "Behavior"). Plain data
+/// (AGENTS.md §2 rule 5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Fifo {
     words: [u32; FIFO_CAPACITY as usize],
     head: u8,
     len: u8,
-    // The most recently received word: what an empty read returns. 0 after a flush
-    // (`ipc.md`, "Behavior").
-    last: u32,
 }
 
 impl Fifo {
@@ -71,7 +70,6 @@ impl Fifo {
             words: [0; FIFO_CAPACITY as usize],
             head: 0,
             len: 0,
-            last: 0,
         }
     }
 
@@ -99,22 +97,24 @@ impl Fifo {
         let word = self.words[self.slot(0)];
         self.head = self.head.wrapping_add(1) & FIFO_INDEX_MASK;
         self.len -= 1;
-        self.last = word;
         word
     }
 
-    /// What a read would return without taking anything: the oldest word, or the last one
-    /// received when empty.
+    /// What a read would return without taking anything: the oldest word, or the entry before the
+    /// head when empty, which is the last word received unless the FIFO was cleared since.
     fn front(&self) -> u32 {
         match self.is_empty() {
-            true => self.last,
+            true => self.words[self.slot(FIFO_INDEX_MASK)],
             false => self.words[self.slot(0)],
         }
     }
 
-    /// Empties the FIFO and forgets the last word (`ipc.md`, "Clear").
+    /// Empties the FIFO: the ring starts again at entry 0 and keeps its words (`ipc.md`, "Clear").
+    // TODO(hw-unverified): the ring's restart at entry 0 is read from one measurement (`ipc.md`,
+    // "Unverified").
     fn clear(&mut self) {
-        *self = Self::new();
+        self.head = 0;
+        self.len = 0;
     }
 
     fn is_well_formed(&self) -> bool {
@@ -359,8 +359,8 @@ impl Ipc {
 
     /// A CPU's read of IPCFIFORECV: returns the word and what the read asks the controllers to
     /// latch (the sender's FIFO may just have become empty).
-    // TODO(hw-unverified): a disabled FIFO that is empty answers with the last word and no error
-    // (`ipc.md`, "Unverified").
+    // TODO(hw-unverified): a disabled FIFO that is empty answers as an enabled one does, but with no
+    // error (`ipc.md`, "Unverified").
     pub(crate) fn receive<const ARM9: bool>(&mut self) -> (u32, Requests) {
         let before = self.conditions();
         let (port, _, recv) = self.own_mut::<ARM9>();
@@ -370,7 +370,7 @@ impl Ipc {
         }
         if recv.is_empty() {
             port.error = true;
-            return (recv.last, Requests::default());
+            return (recv.front(), Requests::default());
         }
         let word = recv.pop();
         (word, self.rises(before))

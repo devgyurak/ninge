@@ -85,7 +85,7 @@ fn vertices(gpu: &Gpu3d) -> Vec<Vertex> {
 
 /// A device with one list of `primitive` made of `points`.
 fn list(primitive: u32, points: &[(i16, i16, i16)]) -> Gpu3d {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     begin(&mut gpu, primitive);
     points.iter().for_each(|&(x, y, z)| vtx(&mut gpu, x, y, z));
     gpu
@@ -181,7 +181,7 @@ fn given_end_vtxs_in_the_middle_of_a_list_when_sent_then_the_list_goes_on() {
 
 #[test]
 fn given_vertices_before_any_begin_when_sent_then_no_polygon_is_built() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     vtxs(&mut gpu, &[(0, 0, 0), (1, 0, 0), (2, 0, 0)]);
     assert_eq!(gpu.geometry_ram().polygons.len(), 0);
 }
@@ -190,7 +190,7 @@ fn given_vertices_before_any_begin_when_sent_then_no_polygon_is_built() {
 
 #[test]
 fn given_each_vertex_command_when_it_runs_then_the_position_changes_as_the_note_says() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     begin(&mut gpu, QUADS);
     // VTX_16 (1, 2, 3); VTX_XY keeps z; VTX_XZ keeps y; VTX_YZ keeps x; VTX_DIFF adds (+1, -1, +2).
     vtx(&mut gpu, 1, 2, 3);
@@ -206,7 +206,7 @@ fn given_each_vertex_command_when_it_runs_then_the_position_changes_as_the_note_
 
 #[test]
 fn given_a_vtx_diff_when_it_runs_then_each_field_is_added_to_the_previous_coordinate() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     begin(&mut gpu, TRIANGLES);
     vtx(&mut gpu, 100, 100, 100);
     // +1, -1 (3FFh), +2 in the three 10-bit fields.
@@ -218,7 +218,7 @@ fn given_a_vtx_diff_when_it_runs_then_each_field_is_added_to_the_previous_coordi
 
 #[test]
 fn given_a_vtx_10_in_a_triangle_when_stored_then_the_coordinates_are_the_fields_times_64() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     begin(&mut gpu, TRIANGLES);
     send_command(&mut gpu, VTX_10, &[3 << 20 | 0x3FF << 10 | 1]);
     vtx(&mut gpu, 0, 0, 0);
@@ -240,7 +240,7 @@ fn given_a_translation_in_the_position_matrix_when_a_vertex_is_sent_then_it_is_t
 
 #[test]
 fn given_a_color_when_a_polygon_is_stored_then_its_vertices_carry_the_colour_set_before_each() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     begin(&mut gpu, TRIANGLES);
     send_command(&mut gpu, COLOR_CMD, &[0x001F]);
     vtx(&mut gpu, 0, 0, 0);
@@ -255,8 +255,8 @@ fn given_a_color_when_a_polygon_is_stored_then_its_vertices_carry_the_colour_set
 #[test]
 fn given_attributes_when_a_polygon_is_stored_then_they_are_those_of_the_begin_and_the_current_texture_state()
  {
-    let mut gpu = Gpu3d::new();
-    send_command(&mut gpu, POLYGON_ATTR, &[0x1F00_0000 | 5]);
+    let mut gpu = both_sides();
+    send_command(&mut gpu, POLYGON_ATTR, &[0x1F00_0000 | BOTH_SIDES | 5]);
     begin(&mut gpu, TRIANGLES);
     // A POLYGON_ATTR after BEGIN_VTXS waits for the next one.
     send_command(&mut gpu, POLYGON_ATTR, &[0xFFFF]);
@@ -266,7 +266,7 @@ fn given_attributes_when_a_polygon_is_stored_then_they_are_those_of_the_begin_an
     let polygon = gpu.geometry_ram().polygons[0];
     assert_eq!(
         (polygon.attr, polygon.texture, polygon.palette),
-        (0x1F00_0005, 0xAAAA, 0xBBBB)
+        (0x1F00_00C5, 0xAAAA, 0xBBBB)
     );
 }
 
@@ -303,7 +303,7 @@ fn colored(gpu: &mut Gpu3d, color: u32, x: i16, y: i16) {
 /// The cut triangle again with a colour on each corner: A red, B green beyond the right plane, C
 /// blue.
 fn colored_cut_triangle() -> Gpu3d {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     begin(&mut gpu, TRIANGLES);
     colored(&mut gpu, 0x001F, 0, 0);
     colored(&mut gpu, 0x03E0, 0x2000, 0);
@@ -368,7 +368,7 @@ fn given_a_corner_just_beyond_a_plane_when_sent_then_the_polygon_is_clipped() {
 
 /// A triangle with one corner past the far plane, `attr` as POLYGON_ATTR.
 fn far_triangle(attr: u32) -> Gpu3d {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     send_command(&mut gpu, POLYGON_ATTR, &[attr]);
     begin(&mut gpu, TRIANGLES);
     vtx(&mut gpu, 0, 0, 0);
@@ -379,12 +379,12 @@ fn far_triangle(attr: u32) -> Gpu3d {
 
 #[test]
 fn given_a_polygon_crossing_the_far_plane_when_attr_bit_12_is_clear_then_it_is_hidden() {
-    assert_eq!(far_triangle(0).geometry_ram().polygons.len(), 0);
+    assert_eq!(far_triangle(BOTH_SIDES).geometry_ram().polygons.len(), 0);
 }
 
 #[test]
 fn given_a_polygon_crossing_the_far_plane_when_attr_bit_12_is_set_then_it_is_stored_clipped() {
-    let gpu = far_triangle(1 << 12);
+    let gpu = far_triangle(1 << 12 | BOTH_SIDES);
     assert_eq!(
         (
             gpu.geometry_ram().polygons.len(),
@@ -409,11 +409,94 @@ fn given_a_triangle_strip_with_a_clipped_triangle_when_sent_then_the_clipped_one
     );
 }
 
+// ------------------------------------------------------------------------ hidden sides
+
+const BACK: u32 = 0x40;
+const FRONT: u32 = 0x80;
+/// Anti-clockwise with y up: the front faces the viewer.
+const FACING_FRONT: [(i16, i16, i16); 3] = [(0, 0, 0), (0x800, 0, 0), (0, 0x800, 0)];
+/// The same corners clockwise: the back faces the viewer.
+const FACING_BACK: [(i16, i16, i16); 3] = [(0, 0, 0), (0, 0x800, 0), (0x800, 0, 0)];
+
+/// RAM_COUNT's polygons and vertices after a list of `primitive` with POLYGON_ATTR `attr`.
+fn counts(attr: u32, primitive: u32, points: &[(i16, i16, i16)]) -> (u32, u32) {
+    let mut gpu = Gpu3d::new();
+    send_command(&mut gpu, POLYGON_ATTR, &[attr]);
+    begin(&mut gpu, primitive);
+    vtxs(&mut gpu, points);
+    let count = read(&gpu, RAM_COUNT, Width::Word);
+    (count & 0xFFFF, count >> 16)
+}
+
+#[test]
+fn given_a_triangle_facing_front_when_each_side_is_rendered_then_only_the_front_bit_stores_it() {
+    let stored = [0, BACK, FRONT, BOTH_SIDES].map(|attr| counts(attr, TRIANGLES, &FACING_FRONT));
+    assert_eq!(stored, [(0, 0), (0, 0), (1, 3), (1, 3)]);
+}
+
+#[test]
+fn given_a_triangle_facing_back_when_each_side_is_rendered_then_only_the_back_bit_stores_it() {
+    let stored = [0, BACK, FRONT, BOTH_SIDES].map(|attr| counts(attr, TRIANGLES, &FACING_BACK));
+    assert_eq!(stored, [(0, 0), (1, 3), (0, 0), (1, 3)]);
+}
+
+#[test]
+fn given_a_hidden_triangle_cut_by_a_plane_when_sent_then_nothing_is_stored() {
+    let cut = [(0, 0, 0), (0, 0x800, 0), (0x2000, 0, 0)];
+    assert_eq!(
+        [FRONT, BACK].map(|attr| counts(attr, TRIANGLES, &cut)),
+        [(0, 0), (1, 4)]
+    );
+}
+
+#[test]
+fn given_a_line_segment_when_no_side_is_rendered_then_it_is_stored() {
+    let segment = [(0, 0, 0), (0x800, 0x800, 0), (0, 0, 0)];
+    assert_eq!(counts(0, TRIANGLES, &segment), (1, 3));
+}
+
+#[test]
+fn given_a_quad_with_a_repeated_vertex_when_no_side_is_rendered_then_it_is_not_a_line_segment() {
+    let quad = [(0, 0, 0), (0x800, 0, 0), (0x800, 0x800, 0), (0, 0, 0)];
+    assert_eq!(counts(0, QUADS, &quad), (0, 0));
+}
+
+#[test]
+fn given_a_strip_whose_second_triangle_folds_back_when_sent_then_only_its_new_vertex_is_missing() {
+    // Triangle 0 is (0, 1, 2) and faces front. Vertex 3 lies on vertex 0's side of the edge
+    // 1-2, so triangle 1 folds over it and shows its back, and no other
+    // triangle uses it.
+    let strip = [(0, 0, 0), (0x800, 0, 0), (0, 0x800, 0), (0x100, 0x100, 0)];
+    assert_eq!(
+        [FRONT, BOTH_SIDES].map(|attr| counts(attr, TRIANGLE_STRIP, &strip)),
+        [(1, 3), (2, 4)]
+    );
+}
+
+/// `count` triangles that show their hidden back, then one that shows its front.
+fn hidden_then_shown(count: u32) -> Gpu3d {
+    let mut gpu = Gpu3d::new();
+    send_command(&mut gpu, POLYGON_ATTR, &[FRONT]);
+    begin(&mut gpu, TRIANGLES);
+    (0..count).for_each(|_| vtxs(&mut gpu, &FACING_BACK));
+    vtxs(&mut gpu, &FACING_FRONT);
+    gpu
+}
+
+#[test]
+fn given_2048_hidden_triangles_and_one_shown_when_sent_then_no_overflow_is_raised() {
+    let gpu = hidden_then_shown(2048);
+    assert_eq!(
+        (gpu.geometry_ram().polygons.len(), gpu.ram_overflow()),
+        (1, false)
+    );
+}
+
 // -------------------------------------------------------------------------- RAM limits
 
 /// `count` separate triangles in one list.
 fn many(count: u32, clipped: bool) -> Gpu3d {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     begin(&mut gpu, TRIANGLES);
     (0..count).for_each(|_| {
         let corner = if clipped { 0x2000 } else { 0x800 };
@@ -628,7 +711,7 @@ fn drawn_viewports(gpu: &Gpu3d) -> Vec<u32> {
 
 #[test]
 fn given_a_viewport_before_each_triangle_when_swapped_then_each_polygon_keeps_its_own() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     send_command(&mut gpu, VIEWPORT, &[0x0100_0000]);
     begin(&mut gpu, TRIANGLES);
     vtxs(&mut gpu, &[(0, 0, 0), (0x800, 0, 0), (0, 0x800, 0)]);
@@ -641,7 +724,7 @@ fn given_a_viewport_before_each_triangle_when_swapped_then_each_polygon_keeps_it
 
 #[test]
 fn given_a_viewport_after_the_triangle_when_swapped_then_the_drawn_polygon_keeps_the_old_one() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     send_command(&mut gpu, VIEWPORT, &[0x1234]);
     begin(&mut gpu, TRIANGLES);
     vtxs(&mut gpu, &[(0, 0, 0), (0x800, 0, 0), (0, 0x800, 0)]);

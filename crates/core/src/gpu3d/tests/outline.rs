@@ -40,11 +40,12 @@ fn vertex(gpu: &mut Gpu3d, (x, y): (i16, i16)) {
     command(gpu, VTX_16_ID, &[xy, 0]);
 }
 
-/// One list of `primitive` under `viewport` and POLYGON_ATTR `attr`, not yet swapped.
+/// One list of `primitive` under `viewport` and POLYGON_ATTR `attr` with both sides
+/// rendered, not yet swapped.
 fn unswapped(primitive: u32, attr: u32, viewport: u32, points: &[(i16, i16)]) -> Gpu3d {
     let mut gpu = Gpu3d::new();
     command(&mut gpu, VIEWPORT_ID, &[viewport]);
-    command(&mut gpu, POLYGON_ATTR_ID, &[attr]);
+    command(&mut gpu, POLYGON_ATTR_ID, &[attr | BOTH_SIDES]);
     command(&mut gpu, BEGIN_VTXS_ID, &[primitive]);
     points.iter().for_each(|&p| vertex(&mut gpu, p));
     gpu

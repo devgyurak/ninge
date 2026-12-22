@@ -589,7 +589,12 @@ oracle.
   interpolation of colour and texture coordinates for a new vertex, the rounding of the new
   position, and the handling of *w <= 0* are not stated. The model interpolates every attribute
   linearly in clip space along the edge, `a + (b - a) x da / (da - db)` in 128-bit integers, and
-  the division truncates toward zero. The "one pixel below
+  the division truncates toward zero. The coordinate that meets the plane is then set to *w* or
+  *-w* itself: truncated apart, the two can differ by one unit, and a polygon cut at the top of the
+  screen would leave line 0 uncovered. On a DS Lite it is covered: cleancart.nds (#321) draws a
+  scene whose walls run past the top of the view, and finds no uncovered pixel in the lines it
+  samples, every fourth one from line 0 (`elevane-l3-acc-split-hdma`). Nothing was measured for the
+  near and far planes, which the model treats alike. The "one pixel below
   or right of the edge" exception is not modelled. — `gpu3d/`.
 - **Strip clipping**: a clipped polygon in a strip becomes separate polygons and the strip
   continues from the unclipped vertices. The model stores the clipped polygon's corners afresh and

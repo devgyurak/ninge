@@ -689,9 +689,10 @@ const FAR: usize = 5;
 
 /// The point on the edge `a` to `b` where its distance to the plane is 0, every attribute
 /// interpolated linearly in clip space. The parameter is `da / (da - db)` and each field is
-/// `a + (b - a) x da / (da - db)`, truncated toward zero.
+/// `a + (b - a) x da / (da - db)`, truncated toward zero, but for the coordinate that meets `plane`
+/// (an index of [`distance`]): that one is W itself, or its negative.
 // TODO(hw-unverified): the interpolation and its rounding (`geometry-engine.md`, "Unverified").
-fn intersect(a: &Vertex, b: &Vertex, da: i64, db: i64) -> Vertex {
+fn intersect(plane: usize, a: &Vertex, b: &Vertex, da: i64, db: i64) -> Vertex {
     let span = i128::from(da - db);
     let lerp = |from: i64, to: i64| -> i64 {
         (i128::from(from) + i128::from(to - from) * i128::from(da) / span) as i64
@@ -701,7 +702,7 @@ fn intersect(a: &Vertex, b: &Vertex, da: i64, db: i64) -> Vertex {
         let value = lerp(channel(a.color, 5 * n), channel(b.color, 5 * n)).clamp(0, 31) as u16;
         color | value << (5 * n)
     });
-    Vertex {
+    let mut cut = Vertex {
         x: lerp(i64::from(a.x), i64::from(b.x)) as i32,
         y: lerp(i64::from(a.y), i64::from(b.y)) as i32,
         z: lerp(i64::from(a.z), i64::from(b.z)) as i32,
@@ -709,7 +710,18 @@ fn intersect(a: &Vertex, b: &Vertex, da: i64, db: i64) -> Vertex {
         color,
         s: lerp(i64::from(a.s), i64::from(b.s)) as i16,
         t: lerp(i64::from(a.t), i64::from(b.t)) as i16,
+    };
+    // The two coordinates that meet at the plane truncate apart by one unit, which would put the
+    // point just inside it and leave the first line or column of the screen uncovered.
+    match plane {
+        0 => cut.x = cut.w.wrapping_neg(),
+        1 => cut.x = cut.w,
+        2 => cut.y = cut.w.wrapping_neg(),
+        3 => cut.y = cut.w,
+        4 => cut.z = cut.w.wrapping_neg(),
+        _ => cut.z = cut.w,
     }
+    cut
 }
 
 /// Clips a polygon of 3 or 4 corners against the six sides of the view volume, one plane after the
@@ -777,8 +789,8 @@ fn clip_plane(
         crossed |= da < 0 || db < 0;
         let produced = match (da >= 0, db >= 0) {
             (true, true) => [Some(b), None],
-            (true, false) => [Some(intersect(a, &b, da, db)), None],
-            (false, true) => [Some(intersect(a, &b, da, db)), Some(b)],
+            (true, false) => [Some(intersect(plane, a, &b, da, db)), None],
+            (false, true) => [Some(intersect(plane, a, &b, da, db)), Some(b)],
             (false, false) => [None, None],
         };
         for vertex in produced.into_iter().flatten() {

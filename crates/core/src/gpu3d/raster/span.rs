@@ -17,8 +17,8 @@ use super::setup::{
 };
 use super::texture;
 use super::work::{WorkLine, WorkPixel};
-use crate::SCREEN_WIDTH;
 use crate::bus::Textures;
+use crate::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// A weight of 1.0 in `lerp`.
 const WEIGHT_ONE: i64 = 1 << 16;
@@ -35,6 +35,9 @@ pub(super) fn lerp(a: &Attrs, b: &Attrs, t: i64) -> Attrs {
     });
     out
 }
+
+/// The last line of the screen, in 1/256 pixel.
+const LAST_ROW: i64 = (SCREEN_HEIGHT as i64 - 1) << FRAC;
 
 /// A crossing of the scanline with an edge.
 #[derive(Clone, Copy)]
@@ -445,9 +448,11 @@ fn fill(
     // last row (`render-effects.md`, "Edge marking"). TODO(hw-unverified): which pixels are flagged.
     // The first row the polygon fills is the first whole row at or below its top, the last the last
     // whole row at or above its bottom, whatever fraction the vertices have.
-    let outline_row = row - ONE < poly.y_min || row + ONE > poly.y_max;
+    // Where the polygon runs past the screen, its outline is on the border line or column.
+    let outline_row = row - ONE < poly.y_min.max(0) || row + ONE > poly.y_max.min(LAST_ROW);
     let start = first - i64::from(partial_left.is_some());
-    (start.max(0)..=last.min(SCREEN_WIDTH as i64 - 1)).for_each(|x| {
+    let (shown_first, shown_last) = (start.max(0), last.min(SCREEN_WIDTH as i64 - 1));
+    (shown_first..=shown_last).for_each(|x| {
         let coverage = match (x < first, x == right.x >> FRAC) {
             (true, _) => partial_left.unwrap_or(OPAQUE as u8),
             // A right pixel of coverage 0 is dropped, unless the width rule widened the span to it: then
@@ -456,7 +461,7 @@ fn fill(
             (false, false) => OPAQUE as u8,
         };
         let site = Site {
-            edge: outline_row || x == start || x == last,
+            edge: outline_row || x == shown_first || x == shown_last,
             coverage,
         };
         let t = if span == 0 {

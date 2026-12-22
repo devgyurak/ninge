@@ -83,11 +83,13 @@ not blended; and a translucent polygon that writes depth upsets the depth compar
 A pixel carries an **edge flag** in the frame's working state. An opaque pixel that passes its
 depth test sets the flag when it lies on its polygon's edge, and clears it otherwise; a
 translucent pixel leaves the flag as it is. A pixel is on the edge when it is the first or last
-pixel of the polygon's span on its line, or the line is the first or last line of the polygon;
-every pixel of a wire frame or a one-dot polygon is. The marking runs over the whole frame after all
-polygons, the translucent ones included, from the frame's ID and depth, so it reads the line
-above and the line below (the frame's second pass, `rasterizer.md`, "Edge marking and fog read
-neighbours"). A marked pixel takes the edge colour's colour and keeps its alpha.
+pixel of the polygon's span on its line, or the line is the first or last line of the polygon,
+counting only the pixels and lines on the screen; every pixel of a wire frame or a one-dot polygon
+is. So a filled polygon that reaches or passes a border of the screen has an outline along that
+border, on all four sides alike, and the border rule above decides whether it is marked. The
+marking runs over the whole frame after all polygons, the translucent ones included, from the
+frame's ID and depth, so it reads the line above and the line below (the frame's second pass,
+`rasterizer.md`, "Edge marking and fog read neighbours"). A marked pixel takes the edge colour's colour and keeps its alpha.
 
 ## Fog (DISP3DCNT bit 7)
 
@@ -218,6 +220,10 @@ fogs the edge colour too.
   per-pixel depth the border does not use), and whether the marking reads the translucent pixels'
   IDs and depths (the model: yes). —
   `gpu3d/raster/resolve.rs` — verify by a test ROM.
+- That a filled polygon that reaches or passes a border of the screen is flagged along it (lines 0
+  and 191, columns 0 and 255). GBATEK says which ID a border pixel seems to be compared with, not
+  which pixels are flagged. — `gpu3d/raster/span.rs` — verify by a test ROM with a polygon that
+  fills the screen.
 - GBATEK words the condition two ways: the new polygon's ID differs from the old ID in the
   attribute buffer when it is drawn, and (when the pass runs) a neighbour has another ID and a
   greater depth. The model uses only the second, from the finished buffer. — `gpu3d/raster/resolve.rs`

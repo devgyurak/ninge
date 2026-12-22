@@ -172,3 +172,59 @@ fn given_vertices_between_lines_when_edge_marking_is_on_then_the_first_and_last_
         vec![EDGE, EDGE, RED]
     );
 }
+
+#[test]
+fn given_a_quad_that_fills_the_screen_when_edge_marking_is_on_then_all_four_borders_are_outlined() {
+    // Its lower edge is at 192, below the last line, so line 191 is the last one it shows.
+    let ram = scene(&[(opaque(1), quad(0, 0, 256, 192, 0, RED))]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    let borders = [(128, 0), (128, 191), (0, 96), (255, 96)];
+    assert_eq!(colors(&lines, &borders), vec![EDGE; 4]);
+}
+
+#[test]
+fn given_a_quad_that_fills_the_screen_when_edge_marking_is_on_then_the_lines_inside_the_border_keep_their_colour()
+ {
+    let ram = scene(&[(opaque(1), quad(0, 0, 256, 192, 0, RED))]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(128, 1), (128, 190)]), vec![RED; 2]);
+}
+
+#[test]
+fn given_a_quad_that_starts_above_the_screen_when_edge_marking_is_on_then_line_0_is_outlined() {
+    // A viewport taller than the screen puts vertices above line 0.
+    let ram = scene(&[(opaque(1), quad(10, -8, 20, 20, 0, RED))]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(15, 0), (15, 1)]), vec![EDGE, RED]);
+}
+
+#[test]
+fn given_a_full_screen_quad_of_the_rear_planes_id_when_edge_marking_is_on_then_the_last_line_has_no_edge()
+ {
+    let ram = scene(&[(opaque(0), quad(0, 0, 256, 192, 0, RED))]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(128, 191)]), vec![RED]);
+}
+
+#[test]
+fn given_a_slanted_edge_that_touches_the_right_border_when_edge_marking_is_on_then_column_255_is_outlined()
+ {
+    // The right corner is at (256, line 20): on that line the span's last column is 256, off the
+    // screen, so 255 is the last one it shows. Line 20 is inside the polygon's lines 10 to 30.
+    let corners = vec![
+        vertex(200, 10, 0, RED),
+        vertex(200, 30, 0, RED),
+        vertex(240, 30, 0, RED),
+        vertex(256, 20, 0, RED),
+        vertex(240, 10, 0, RED),
+    ];
+    let lines = draw(&scene(&[(opaque(1), corners)]), EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(254, 20), (255, 20)]), vec![RED, EDGE]);
+}
+
+#[test]
+fn given_a_quad_that_starts_left_of_the_screen_when_edge_marking_is_on_then_column_0_is_outlined() {
+    let ram = scene(&[opaque_quad(1, -8, 20, 0, RED)]);
+    let lines = draw(&ram, EDGE_MARKING, &edge_regs());
+    assert_eq!(colors(&lines, &[(0, 15), (1, 15)]), vec![EDGE, RED]);
+}

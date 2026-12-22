@@ -238,3 +238,16 @@ fn given_bg0_as_the_second_target_when_bg1_blends_then_the_3d_pixel_is_the_pixel
     let composed = scene_composed(GRAPHICS_BGS | 1 << 3, &regs, &line);
     assert_eq!((composed[5], composed[6]), (15 | 15 << 5, 0x03E0));
 }
+
+#[test]
+fn given_a_translucent_3d_pixel_as_first_target_when_composed_then_its_alpha_mixes_it_with_bg1() {
+    // Magenta 31,0,31 of alpha 15 over the green BG1: 31 * 16 / 32 = 15 in every channel. EVA 16 and
+    // EVB 0 would show it unmixed.
+    let line = line_at_5_and_20(Pixel3d {
+        color: MAGENTA_OPAQUE.color,
+        alpha: 15,
+    });
+    let regs = [(BLDCNT_OFFSET, 1 | 1 << 6 | 1 << 9), (BLDALPHA_OFFSET, 16)];
+    let composed = scene_composed(GRAPHICS_BGS | 1 << 3, &regs, &line);
+    assert_eq!((composed[5], composed[6]), (15 | 15 << 5 | 15 << 10, GREEN));
+}

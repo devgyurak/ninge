@@ -137,21 +137,21 @@ fn given_a_branch_to_the_next_opcode_when_it_refills_then_the_first_fetch_starts
 fn costs_through_the_view() -> [u64; 8] {
     let mut bench = Bench::new();
     let mut view = bench.arm7(0);
-    let mut cost = |access: &dyn Fn(&mut Arm7View<'_>)| {
+    let mut cost = |access: fn(&mut Arm7View<'_>)| {
         view.begin_step(0, 0);
         view.branch();
         access(&mut view);
         view.timing().spent() / 2
     };
     [
-        cost(&|view| _ = view.fetch16(MAIN)),
-        cost(&|view| _ = view.fetch32(MAIN)),
-        cost(&|view| _ = view.read8(MAIN)),
-        cost(&|view| _ = view.read16(MAIN)),
-        cost(&|view| _ = view.read32(MAIN)),
-        cost(&|view| view.write8(MAIN, 0)),
-        cost(&|view| view.write16(MAIN, 0)),
-        cost(&|view| view.write32(MAIN, 0)),
+        cost(|view| _ = view.fetch16(MAIN)),
+        cost(|view| _ = view.fetch32(MAIN)),
+        cost(|view| _ = view.read8(MAIN)),
+        cost(|view| _ = view.read16(MAIN)),
+        cost(|view| _ = view.read32(MAIN)),
+        cost(|view| view.write8(MAIN, 0)),
+        cost(|view| view.write16(MAIN, 0)),
+        cost(|view| view.write32(MAIN, 0)),
     ]
 }
 

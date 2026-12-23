@@ -3,7 +3,8 @@
 @ RAM, Vertex RAM and the double buffer"). No libnds, no crt0. Loaded at 0x02000000 and entered
 @ there (docs/hw/cart-header.md). The ARM7 spins (arm7.s).
 @
-@ With the matrices at their reset (the identity) the ARM9 sends separate triangles, a triangle strip
+@ With the matrices at their reset (the identity) and POLYGON_ATTR rendering both sides (at its reset
+@ it renders neither, and no polygon would be stored) the ARM9 sends separate triangles, a strip
 @ and a triangle with a corner beyond the right plane, waits for the geometry engine to be idle and
 @ reads RAM_COUNT and DISP3DCNT; then it fills Polygon RAM past its 2048 polygons, reads the
 @ overflow flag (DISP3DCNT bit 13), acknowledges it, sends SWAP_BUFFERS and reads RAM_COUNT again.
@@ -79,6 +80,12 @@ _start:
     ldr r8, =REC
     ldr r7, =GXFIFO
     ldr r9, =GXSTAT
+
+    @ POLYGON_ATTR (command 29h): bits 6 and 7 render the back and the front.
+    mov r0, #0x29
+    str r0, [r7]
+    mov r0, #0xC0
+    str r0, [r7]
 
     @ A triangle, then a triangle strip of four vertices (two triangles sharing two).
     BEGIN 0

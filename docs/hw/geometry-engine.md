@@ -286,8 +286,24 @@ inside when *-w <= x <= w*, *-w <= y <= w*, *-w <= z <= w* (the model's reading;
 - A polygon from a strip that gets clipped becomes a separate polygon, which costs more Vertex RAM.
 - POLYGON_ATTR bit 12 selects what happens to a polygon that crosses the **far** plane: 1 renders
   it clipped; 0 hides it entirely.
+- A polygon whose visible side is not rendered is not stored either; see "Hidden sides".
 - POLYGON_ATTR bit 13 and DISP_1DOT_DEPTH decide what happens to polygons the size of one dot; that
   is a rendering decision (#49) and the geometry engine only stores the bit.
+
+### Hidden sides
+
+POLYGON_ATTR bits 6 and 7 say whether the back and the front of a polygon are rendered. A polygon
+that shows the viewer a side that is not rendered does not stay in Polygon RAM: RAM_COUNT does not
+count it. GBATEK gives the two bits but not where they act. The evidence is a DS Lite: for a convex
+cube of six quads with its back faces hidden, cleancart.nds (#321, `corvane` item
+`sys-dma-gfx-polys-any`) accepts one to three polygons in RAM_COUNT, the most that can face the
+viewer, and the console passed (one run). The model keeps such a polygon out of Vertex RAM too. A
+line segment has no sides and is kept whatever the bits say, unless clipping has given it more than
+three corners: it then counts as an ordinary polygon of zero area.
+
+Which side shows is decided from the polygon's corners on the screen (`rasterizer.md`, "Facing"),
+after clipping. In a strip a hidden polygon does not store its vertices, but the next polygon stores
+those that it shares.
 
 ### Polygon RAM, Vertex RAM and the double buffer
 
@@ -612,6 +628,11 @@ oracle.
 - **RAM_COUNT and the swap's instant.** GBATEK clears the counters 10 cycles after VBlank; the model
   swaps the sets and clears them when SWAP_BUFFERS' own execution ends, 784 master cycles after
   VBlank. Where a swap and a VBlank clear coincide is not modelled. — `gpu3d/polygon.rs` (`swap`).
+- **Where a hidden side is decided.** The console's polygon count shows only that hidden polygons do
+  not stay in Polygon RAM. That their vertices take no Vertex RAM, whether the test comes before or after clipping, whether it uses the
+  viewport, and what a hidden polygon of a strip does to its shared vertices are the model's
+  choices. — `gpu3d/polygon.rs` (`hidden`) — verify by reading RAM_COUNT after strips and cut
+  polygons with one side rendered.
 - **RAM overflow behavior**: what is dropped (the polygon, the vertex, or both), and when bit 13 is
   set. The model drops the whole polygon that does not fit and sets the flag. — `gpu3d/`.
 - **The precision of the lighting products.** GBATEK gives the equation (see "Lighting") but not

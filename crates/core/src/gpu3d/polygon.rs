@@ -9,6 +9,7 @@
 
 use super::lighting::{Lighting, direction, unpack};
 use super::matrix::{Matrix, ONE};
+use super::raster::renders_side;
 use super::render::SWAP_MASK;
 use serde::{Deserialize, Serialize};
 
@@ -401,6 +402,8 @@ impl Geometry {
         let mut cut = [Vertex::default(); MAX_POLYGON_VERTICES];
         match clip_polygon(corners, self.attr & ATTR_FAR_PLANE != 0, &mut cut) {
             Clipped::Outside => {}
+            Clipped::Inside if self.hidden(corners) => {}
+            Clipped::Cut(count) if self.hidden(&cut[..count]) => {}
             Clipped::Inside => {
                 let needed = order
                     .iter()
@@ -442,6 +445,15 @@ impl Geometry {
                 self.push_polygon(count, indices);
             }
         }
+    }
+
+    /// Whether POLYGON_ATTR hides the side of the polygon of `source` that faces the viewer. Such a
+    /// polygon takes no room in the RAMs, and a strip goes on past it (`geometry-engine.md`,
+    /// "Hidden sides").
+    // TODO(hw-unverified): the test runs on what clipping left (`geometry-engine.md`,
+    // "Unverified").
+    fn hidden(&self, source: &[Vertex]) -> bool {
+        !renders_side(source, self.attr, self.viewport)
     }
 
     /// Whether a polygon with `vertices` new vertices fits; raises the overflow flag when it does

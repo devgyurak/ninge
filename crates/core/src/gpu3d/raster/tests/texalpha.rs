@@ -129,20 +129,60 @@ fn given_a_translucent_polygon_when_its_texel_alpha_is_partial_then_the_two_alph
     assert_eq!(at(&draw_with(&ram, TEXTURES_ON, &mem), 20, 20).alpha, 8);
 }
 
-#[test]
-fn given_a_wire_frame_when_its_a5i3_texel_has_alpha_16_then_its_lines_draw_at_16_and_the_inside_is_empty()
- {
-    // A wire frame has a vertex alpha of 31, so only the texel's alpha makes its lines translucent.
+/// [`wire_of_alpha`] with the alpha test on at `reference`.
+fn wire_tested(alpha: u8, reference: u8) -> Vec<Line3d> {
+    wire_with(alpha, TEXTURES_ON | ALPHA_TEST, reference)
+}
+
+/// A white wire frame on the unit quad with an A5I3 texture of alpha `alpha` in every texel. Its
+/// rear plane is transparent, or opaque blue with blending on.
+fn wire_of_alpha(alpha: u8, disp3dcnt: u16) -> Vec<Line3d> {
+    wire_with(alpha, disp3dcnt, 0)
+}
+
+fn wire_with(alpha: u8, disp3dcnt: u16, alpha_test_ref: u8) -> Vec<Line3d> {
     let mem = TexMem::new()
-        .image(0, &filled(16 << 3))
-        .palette(0, &palette_of(8));
-    let attr = FRONT_BACK;
-    let ram = textured(&[(attr, param(0, 0, A5I3, REPEAT_S | REPEAT_T), 0, unit_quad())]);
-    let lines = draw_with(&ram, TEXTURES_ON, &mem);
+        .image(0, &filled(alpha << 3))
+        .palette(0, &[0x7FFF]);
+    let texture = param(0, 0, A5I3, REPEAT_S | REPEAT_T);
+    let ram = textured(&[(FRONT_BACK | 1 << 24, texture, 0, unit_quad())]);
+    let rear_alpha = if disp3dcnt & BLENDING != 0 { 31 } else { 0 };
+    let regs = RenderRegs {
+        clear_color: 0x7C00 | rear_alpha << 16,
+        alpha_test_ref,
+        ..regs()
+    };
+    draw_regs(&ram, disp3dcnt, &mem, &regs)
+}
+
+#[test]
+fn given_a_wire_frame_when_its_a5i3_texel_has_alpha_16_then_its_lines_are_opaque_and_the_inside_is_empty()
+ {
+    let lines = wire_of_alpha(16, TEXTURES_ON);
     assert_eq!(
         (at(&lines, 20, 16).alpha, at(&lines, 20, 20).alpha),
-        (16, 0)
+        (31, 0)
     );
+}
+
+#[test]
+fn given_a_wire_frame_with_a_translucent_texture_when_blending_is_on_then_its_lines_do_not_blend() {
+    // White texels over a blue rear plane of alpha 31.
+    let lines = wire_of_alpha(15, TEXTURES_ON | BLENDING);
+    assert_eq!(at(&lines, 20, 16).color, 0x7FFF);
+}
+
+#[test]
+fn given_a_wire_frame_when_its_texel_alpha_is_at_the_alpha_test_reference_then_it_is_hidden() {
+    // The test sees the texel's alpha, not the 31 the line is drawn at.
+    let shown = [8, 9].map(|alpha| at(&wire_tested(alpha, 8), 20, 16).alpha);
+    assert_eq!(shown, [0, 31]);
+}
+
+#[test]
+fn given_a_wire_frame_when_its_texel_has_alpha_0_then_its_lines_do_not_draw() {
+    let lines = wire_of_alpha(0, TEXTURES_ON);
+    assert_eq!(at(&lines, 20, 16).alpha, 0);
 }
 
 #[test]

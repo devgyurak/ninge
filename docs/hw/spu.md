@@ -85,7 +85,9 @@ are in words, SAD is the first byte):
 - **Loop** (repeat mode 1): the PNT part plays once, then the LEN part repeats for ever. The busy
   bit never clears.
 - A one-shot whose `PNT + LEN` is below 4 words never plays a sample: GBATEK says the busy bit
-  stays set and nothing is output.
+  stays set and nothing is output. GBATEK does not limit that rule to one-shots, but a **loop** that
+  short does play: on a DS Lite a looped sample of 3 words came out at its full level (cleancart.nds,
+  #321, `snd-short-silent`, three runs), so the measurement wins here.
 - **After the end of a one-shot** the channel outputs 0, or its last sample for ever if the Hold
   flag (bit 15) is set. Writing 0 to bit 31 stops the channel at once and its output is 0.
 - **PCM8** samples are signed bytes, `-80h`-`7Fh`; the output level equals `NN00h` as PCM16.
@@ -259,8 +261,7 @@ the first gate is `(bias - 200h) * 64`.
   can write at a time past the master clock).
 - **The manual (0) and prohibited (3) repeat modes play like a loop.** They never end, as the busy
   bit already models.
-- **An empty loop** (loop mode with LEN = 0 and a PNT part of at least 4 words) plays the PNT part
-  and then outputs 0 for ever.
+- **An empty loop** (loop mode with LEN = 0) plays the PNT part and then outputs 0 for ever.
 - **A started channel with its enable bit clear in SOUNDCNT** still plays; the master enable only
   decides what the output shows.
 - **The output is `i16`**, from the 10-bit level as in "Output samples".
@@ -303,11 +304,14 @@ oracle.
 - **Whether PSG and noise advance during the start delay.** The model says no. — `spu/`.
 - **The Hold flag during a restart** was measured for PCM16 only. The model keeps the old level for one
   sample in every format, and reads the flag at the start. — `spu/` (`latch`).
-- **The manual and prohibited repeat modes**, **format 3 on channels 0-7**, and **PNT + LEN
-  below 4 words in loop mode**. GBATEK says nothing on the output of these. The model plays the
-  first two like a loop, plays silence for format 3 on channels 0-7 (busy stays set), and plays
-  nothing for the third. — `spu/`.
-- **An empty loop** (LEN = 0 after a PNT part). — `spu/`.
+- **The manual and prohibited repeat modes** and **format 3 on channels 0-7**. GBATEK says nothing
+  on the output of these. The model plays the first like a loop and plays silence for the second
+  (busy stays set). — `spu/`.
+- **A short loop.** Only the peak level of one loop of 3 words was measured, so it shows that a short
+  loop sounds, not where it wraps, and nothing about 1 or 2 words. The model gives every length the
+  same rule. — `spu/` (`Channel::position`).
+- **An empty loop** (LEN = 0, with or without a PNT part, and an IMA-ADPCM loop that is only its
+  header word). — `spu/`.
 - **Whether the first noise output is the first step or the initial register.** GBATEK gives the
   start value `7FFFh` and the step; the model takes the first step at the first data sample (so
   the first output is LOW and the register `5FFFh`). — `spu/psg/`.

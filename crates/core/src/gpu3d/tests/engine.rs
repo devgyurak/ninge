@@ -89,8 +89,9 @@ fn cycle_failures(mode: u32, cases: &[(u8, u32, u64)]) -> Vec<(u8, Option<u64>)>
 }
 
 #[test]
-fn given_each_command_when_it_is_written_in_full_then_it_takes_the_cycles_gbatek_gives() {
-    // GBATEK's bus cycles, doubled.
+fn given_each_command_when_it_is_written_in_full_then_it_takes_the_cycles_of_the_notes_table() {
+    // The note's bus cycles, doubled: GBATEK's, but for MTX_TRANS (35) and BOX_TEST (126), which
+    // were measured.
     let cases = [
         (0x10, 1, 2),
         (0x11, 0, 34),
@@ -104,7 +105,7 @@ fn given_each_command_when_it_is_written_in_full_then_it_takes_the_cycles_gbatek
         (0x19, 12, 62),
         (0x1A, 9, 56),
         (0x1B, 3, 44),
-        (0x1C, 3, 44),
+        (0x1C, 3, 70),
         (0x20, 1, 2),
         (0x21, 1, 18),
         (0x22, 1, 2),
@@ -125,7 +126,7 @@ fn given_each_command_when_it_is_written_in_full_then_it_takes_the_cycles_gbatek
         (0x40, 1, 2),
         (0x41, 0, 2),
         (0x60, 1, 2),
-        (0x70, 3, 206),
+        (0x70, 3, 252),
         (0x71, 2, 18),
         (0x72, 1, 10),
     ];
@@ -139,7 +140,7 @@ fn given_matrix_mode_2_when_a_multiply_or_translate_is_written_then_it_takes_30_
         (0x19, 12, 122),
         (0x1A, 9, 116),
         (0x1B, 3, 44),
-        (0x1C, 3, 104),
+        (0x1C, 3, 130),
     ];
     assert_eq!(cycle_failures(2, &cases), vec![]);
 }

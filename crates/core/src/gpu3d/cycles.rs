@@ -36,7 +36,8 @@ pub(super) fn command_cycles(id: u8, matrix_mode: u8, lights: u32) -> u64 {
         0x19 => 31 + extra,
         0x1A => 28 + extra,
         0x1B => 22,
-        0x1C => 22 + extra,
+        // A DS Lite takes 35, where GBATEK says 22.
+        0x1C => 35 + extra,
         0x21 => 9 + NORMAL_LIGHT_CYCLES_CAP.min(lights as u64),
         0x23 => 9,
         0x24..=0x28 => 8,
@@ -44,7 +45,10 @@ pub(super) fn command_cycles(id: u8, matrix_mode: u8, lights: u32) -> u64 {
         0x32 => 6,
         0x34 => 32,
         0x50 => SWAP_BUFFERS_BUS_CYCLES,
-        0x70 => 103,
+        // A DS Lite takes about 126, where GBATEK says 103.
+        // TODO(hw-unverified): the exact count, and whether it depends on the box
+        // (`geometry-engine.md`, "Unverified").
+        0x70 => 126,
         0x71 => 9,
         0x72 => 5,
         _ => 0,

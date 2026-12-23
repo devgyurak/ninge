@@ -2,9 +2,9 @@
 @ Scheduler ROM, ARM9 side: counts forever, storing the counter at 0x02001000 after every
 @ increment. Loaded and entered at 0x02000000 (docs/hw/cart-header.md). No libnds.
 @
-@ Instruction budget per frame (docs/hw/scheduler.md, "Cost per instruction"): the ARM9 runs
-@ 1,120,380 instructions. The prologue is 3 instructions and the loop 3, so after N frames the
-@ counter is (N * 1,120,380 - 3) / 3 (expected values live in crates/runner/tests/scheduler.rs).
+@ Time per frame (docs/hw/memory-timing.md, "ARM9", in master cycles; code and counter are in main
+@ RAM and no cache is on): the prologue is 3 opcodes of 18. The loop is `add` 18, `str` 18 + 20 and
+@ `b` 18 + 2 * 18, so 110. The counters this gives are in crates/runner/tests/scheduler.rs.
     .section .text, "ax"
     .arm
     .global _start

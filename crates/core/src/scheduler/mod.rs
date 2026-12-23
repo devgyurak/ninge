@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
+use crate::bus::MAX_ARM9_STEP;
 use crate::cpu::ARM7_INSTRUCTION_COST;
 use crate::io::DeviceId;
 use crate::spu::OUTPUT_SAMPLE_CYCLES;
@@ -30,6 +31,9 @@ pub const FRAME_CYCLES: u64 = 263 * LINE_CYCLES;
 /// "Interleaving"). A model choice, not a hardware fact.
 // TODO(hw-unverified): see `scheduler.md`, "Unverified". Decided in #102.
 pub const SLICE: u64 = 64;
+/// The most one CPU's clock lags the other's inside a round, and so the most an event is late: a
+/// slice, and the ARM9 instruction that began just before its end (`scheduler.md`, "Interleaving").
+pub(crate) const MAX_LAG: u64 = SLICE + MAX_ARM9_STEP;
 /// Events the queue holds without growing: the line events and every event slot the
 /// devices register ([`crate::io::EVENT_SLOTS`]: the timers and the DMA starts of both CPUs).
 /// Reserved up front so scheduling on the hot path does not allocate.
@@ -337,7 +341,7 @@ impl Round {
             None => self.target <= MAX_TIME && self.target >= now,
             Some(stop) => stop == now,
         };
-        times && now.saturating_sub(arm7_clock) <= 2 * SLICE
+        times && now.saturating_sub(arm7_clock) <= MAX_LAG
     }
 }
 

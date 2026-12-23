@@ -15,51 +15,18 @@
     .equ REC, 0x02005000
     .equ MAIN, 0x02006000
     .equ VRAM, 0x06000000
-    .equ WRAM, 0x03800000
+    .equ COPY, 0x03800000       @ ARM7 WRAM: where the block of routines runs
     .equ WRAM_DATA, 0x03808000
     .equ TM1, 0x04000104
 
-    @ A routine that runs \count times \insn between a start of timer 1 and a read of it. In: r0 the
-    @ data address, r14 the return address. Out: r1 the count. It uses r1-r13 and no stack.
-    .macro TIMED name, count, insn:vararg
-\name:
-    ldr r13, =TM1
-    mov r12, #0
-    str r12, [r13]
-    mov r12, #0x00800000        @ start, F/1, reload 0
-    str r12, [r13]
-    .rept \count
-    \insn
-    .endr
-    ldrh r1, [r13]
-    bx r14
-    .ltorg
-    .endm
-
-    @ Runs the routine \name with r0 = \data and records its count. \moved is how far below its place in
-    @ main RAM the copy to run is: 0 for the routine itself.
-    .macro RUN slot, name, data, moved=0
-    ldr r0, =\data
-    ldr r2, =\name
-    ldr r3, =\moved
-    sub r2, r2, r3
-    mov r14, pc
-    bx r2
-    ldr r2, =(REC + 4 * \slot)
-    str r1, [r2]
-    .endm
-
-    @ The same with the copy in WRAM.
-    .macro RUNW slot, name, data
-    RUN \slot, \name, \data, (block - WRAM)
-    .endm
+    .include "memtime/timed.inc"
 
     .section .text, "ax"
     .arm
     .global _start
 _start:
     ldr r0, =block
-    ldr r1, =WRAM
+    ldr r1, =COPY
     ldr r2, =block_end
 copy:
     ldr r3, [r0], #4
@@ -74,12 +41,12 @@ wait:
     tst r1, #1
     beq wait
 
-    RUNW 0, ldm4, MAIN
-    RUNW 1, ldm12, MAIN
-    RUNW 2, ldm4, VRAM
-    RUNW 3, ldm12, VRAM
-    RUNW 4, ldr1, MAIN
-    RUNW 5, ldr1, WRAM_DATA
+    RUNC 0, ldm4, MAIN
+    RUNC 1, ldm12, MAIN
+    RUNC 2, ldm4, VRAM
+    RUNC 3, ldm12, VRAM
+    RUNC 4, ldr1, MAIN
+    RUNC 5, ldr1, WRAM_DATA
     RUN 6, nop64, 0
     RUN 7, nop128, 0
     ldr r0, =(REC + 4 * 8)

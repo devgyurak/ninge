@@ -891,6 +891,7 @@ const START_TIMER_THEN_WAIT: [u32; 9] = [
 fn given_the_arm9_starts_a_timer_and_halts_in_one_round_when_the_round_ends_then_the_clock_stops_at_the_overflow()
  {
     let mut m = arm9_running(&START_TIMER_THEN_WAIT);
+    m.cache_everything();
     run_round(&mut m);
     // The clock stops at the overflow, inside the slice, not at the slice's end.
     assert_eq!(

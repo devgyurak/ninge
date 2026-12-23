@@ -4,7 +4,7 @@
 //! the TCM configuration copied from CP15 before the step.
 
 use super::Memory;
-use super::access::Arm7Timing;
+use super::access::{Arm7Timing, Arm9Timing, CODE, CacheMap, PAGE_BITS, READ, WRITE};
 use crate::cpu::{Bus, Cp15, Tcm};
 use crate::io::device::{Width, Written};
 use crate::io::map::{Owner, decode};
@@ -231,7 +231,7 @@ impl<'a, const ARM9: bool> Access<'a, ARM9> {
 /// configuration copied from CP15. It is not state, so it may hold borrows (AGENTS.md §2 rule 5
 /// covers state only).
 ///
-/// One view may serve a whole batch of instructions (`begin_step`, `set_tcm`): it is the step
+/// One view may serve a whole batch of instructions (`begin_step`, `follow_cp15`): it is the step
 /// context of the run loop, by design, so the loop pays for the borrows and the TCM decode once.
 /// A separate context struct next to the view would add a borrow and a second thing to keep in
 /// sync with it.
@@ -253,7 +253,20 @@ pub struct Arm9View<'a> {
     /// it): the run loop skips to it, or to the next event, without running instructions
     /// (`geometry-engine.md`, "The FIFO IRQ, the DMA start and the stall").
     hold_until: u64,
+    /// What the caches and the write buffer serve; nothing until [`Arm9View::follow_cp15`].
+    cache: CacheMap,
+    /// What the accesses of the instruction in progress have cost.
+    timing: Arm9Timing,
+    /// The number of the last page an opcode came from without the bus, or [`NO_PAGE`]: code stays
+    /// in one page for long, so most fetches ask nothing else.
+    free_code_page: u32,
+    /// The number of the last page of data looked up outside the TCMs, or [`NO_PAGE`], and what of it
+    /// is served without the bus.
+    data_page: (u32, u8),
 }
+
+/// No page has this number.
+const NO_PAGE: u32 = u32::MAX;
 
 impl<'a> Arm9View<'a> {
     /// Builds the view at the master clock, which is the ARM9's. `floor` is `now` too: the
@@ -279,6 +292,61 @@ impl<'a> Arm9View<'a> {
             floor: now,
             stalled: 0,
             hold_until: 0,
+            cache: CacheMap::NONE,
+            timing: Arm9Timing::default(),
+            free_code_page: NO_PAGE,
+            data_page: (NO_PAGE, 0),
+        }
+    }
+
+    /// Master cycles the accesses of the instruction in progress took (`docs/hw/memory-timing.md`,
+    /// "ARM9"), without a wait for the geometry FIFO.
+    pub(crate) fn spent(&self) -> u64 {
+        self.timing.spent()
+    }
+
+    /// A CP15 write may have moved a TCM (`docs/hw/arm9-memory-map.md`) or a cached region: the next
+    /// instruction sees them where `cp15` has them.
+    pub(crate) fn follow_cp15(&mut self, cp15: &Cp15) {
+        self.tcm = TcmConfig::from_cp15(cp15);
+        self.cache = CacheMap::from_cp15(cp15);
+        self.free_code_page = NO_PAGE;
+        self.data_page = (NO_PAGE, 0);
+    }
+
+    /// Times an opcode fetch of `size` bytes.
+    fn time_fetch(&mut self, addr: u32, size: u32) {
+        let page = addr >> PAGE_BITS;
+        if page == self.free_code_page {
+            return;
+        }
+        let itcm = &self.tcm.itcm;
+        if itcm.serves_fetch(addr) {
+            // An ITCM smaller than a page does not hold all of it.
+            if itcm.size.is_multiple_of(1 << PAGE_BITS) {
+                self.free_code_page = page;
+            }
+        } else if self.cache.served(addr) & CODE != 0 {
+            self.free_code_page = page;
+        } else {
+            self.timing.fetch(addr, size);
+        }
+    }
+
+    /// Times a data access of `size` bytes, a write when `write`.
+    fn time_data(&mut self, addr: u32, size: u32, write: bool) {
+        if self.tcm.itcm.serves_data(addr, write) || self.tcm.dtcm.serves_data(addr, write) {
+            self.timing.free_data();
+            return;
+        }
+        let page = addr >> PAGE_BITS;
+        if page != self.data_page.0 {
+            self.data_page = (page, self.cache.served(addr));
+        }
+        if self.data_page.1 & (if write { WRITE } else { READ }) != 0 {
+            self.timing.free_data();
+        } else {
+            self.timing.data(addr, size);
         }
     }
 
@@ -317,12 +385,7 @@ impl<'a> Arm9View<'a> {
     pub(crate) fn begin_step(&mut self, now: u64, floor: u64) {
         self.now = now;
         self.floor = floor;
-    }
-
-    /// A CP15 write moved a TCM mapping: the next instruction sees `tcm`
-    /// (`docs/hw/arm9-memory-map.md`).
-    pub(crate) fn set_tcm(&mut self, tcm: TcmConfig) {
-        self.tcm = tcm;
+        self.timing = Arm9Timing::default();
     }
 
     /// The register devices, for the interrupt line and the wake test between instructions.
@@ -360,29 +423,37 @@ impl<'a> Arm9View<'a> {
 
 impl Bus for Arm9View<'_> {
     fn fetch32(&mut self, addr: u32) -> u32 {
+        self.time_fetch(addr, 4);
         u32::from_le_bytes(self.access().fetch(addr))
     }
     fn fetch16(&mut self, addr: u32) -> u16 {
+        self.time_fetch(addr, 2);
         u16::from_le_bytes(self.access().fetch(addr))
     }
     fn read8(&mut self, addr: u32) -> u8 {
+        self.time_data(addr, 1, false);
         u8::from_le_bytes(self.access().read(addr))
     }
     fn read16(&mut self, addr: u32) -> u16 {
+        self.time_data(addr, 2, false);
         u16::from_le_bytes(self.access().read(addr))
     }
     fn read32(&mut self, addr: u32) -> u32 {
+        self.time_data(addr, 4, false);
         u32::from_le_bytes(self.access().read(addr))
     }
     fn write8(&mut self, addr: u32, value: u8) {
+        self.time_data(addr, 1, true);
         let written = self.access().write(addr, value.to_le_bytes());
         self.stall(written.stall);
     }
     fn write16(&mut self, addr: u32, value: u16) {
+        self.time_data(addr, 2, true);
         let written = self.access().write(addr, value.to_le_bytes());
         self.stall(written.stall);
     }
     fn write32(&mut self, addr: u32, value: u32) {
+        self.time_data(addr, 4, true);
         let written = self.access().write(addr, value.to_le_bytes());
         self.stall(written.stall);
     }

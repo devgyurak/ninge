@@ -273,8 +273,15 @@ fn given_an_mcr_enabling_the_dtcm_when_a_batch_runs_then_the_next_str_in_the_sam
     let dtcm = 0x0210_0000;
     let mut machine = boot(
         &[MCR_DTCM_REGION, MCR_CONTROL_R1, STR_R3_R2],
-        &[(0, dtcm | 5 << 1), (1, 1 << 16), (2, dtcm), (3, X)],
+        &[
+            (0, dtcm | 5 << 1),
+            // The DTCM on, and the caches and the protection unit left on.
+            (1, 1 << 16 | 1 << 12 | 1 << 2 | 1),
+            (2, dtcm),
+            (3, X),
+        ],
     );
+    machine.cache_everything();
     // One call runs all three instructions through one bus view; the TCM the MCRs switched on
     // must reach the STR that follows them without a new view.
     machine.run_arm9_until(3 * ARM9_INSTRUCTION_COST);
@@ -290,6 +297,72 @@ fn given_a_budget_of_four_instructions_when_a_batch_runs_then_exactly_four_run_a
  {
     use crate::scheduler::Participants;
     let mut machine = boot(&[MOV_R6_55, MOV_R7_66, MOV_R6_55, MOV_R7_66, MOV_PC_0], &[]);
+    machine.cache_everything();
     machine.run_arm9_until(4 * ARM9_INSTRUCTION_COST);
     assert_eq!(machine.scheduler.now(), 4 * ARM9_INSTRUCTION_COST);
+}
+
+/// The master clock after each of the first instructions of `program`, run one by one.
+fn clock_after_each(machine: &mut Machine, count: usize) -> Vec<u64> {
+    (0..count)
+        .map(|_| {
+            machine.step_arm9();
+            machine.scheduler.now()
+        })
+        .collect()
+}
+
+#[test]
+fn given_code_in_main_ram_without_a_cache_when_it_runs_then_each_opcode_takes_18_master_cycles() {
+    // `memory-timing.md`, "ARM9": 9 bus cycles an opcode, never a following one, and 10 for a word
+    // stored to main RAM.
+    let mut machine = boot(&[MOV_R6_55, STR_R3_R2, MOV_R7_66], &[(2, ENTRY + 0x100)]);
+    assert_eq!(
+        clock_after_each(&mut machine, 3),
+        vec![18, 18 + 38, 56 + 18]
+    );
+}
+
+#[test]
+fn given_the_mcr_that_turns_the_instruction_cache_on_when_it_has_run_then_the_next_opcode_is_cached()
+ {
+    // Region 0 is cached by the setup, but the caches are off until the MCR: R1 holds the
+    // protection unit and the instruction cache enable.
+    let mut machine = boot(&[MCR_CONTROL_R1, MOV_R6_55], &[(1, 1 << 12 | 1)]);
+    machine.arm9.write_cp15(6, 0, 0, 0x3F);
+    machine.arm9.write_cp15(2, 0, 1, 1);
+    assert_eq!(clock_after_each(&mut machine, 2), vec![18, 18 + 1]);
+}
+
+#[test]
+fn given_a_machine_with_caches_on_when_it_is_saved_and_loaded_then_the_next_opcode_is_cached() {
+    let mut machine = boot(&[MOV_R6_55, MOV_R7_66, MOV_PC_0], &[]);
+    machine.cache_everything();
+    machine.step_arm9();
+    let mut loaded = boot(&[MOV_R6_55, MOV_R7_66, MOV_PC_0], &[]);
+    let result = loaded.load_state(&machine.save_state());
+    let before = loaded.scheduler.now();
+    loaded.step_arm9();
+    assert_eq!((result, loaded.scheduler.now() - before), (Ok(()), 1));
+}
+
+#[test]
+fn given_cached_code_when_an_mcr_turns_the_caches_off_in_a_batch_then_the_next_opcode_takes_18() {
+    use crate::scheduler::Participants;
+    // R1 holds 0: the protection unit and both caches off. The batch keeps one bus view.
+    let mut machine = boot(&[MOV_R6_55, MCR_CONTROL_R1, MOV_R7_66, MOV_PC_0], &[]);
+    machine.cache_everything();
+    machine.run_arm9_until(3);
+    assert_eq!(
+        (machine.scheduler.now(), reg(&machine, 7)),
+        (1 + 1 + 18, 0x66)
+    );
+}
+
+#[test]
+fn given_code_in_an_itcm_when_it_runs_then_each_opcode_takes_one_cycle() {
+    let mut machine = run_from_itcm();
+    let start = machine.scheduler.now();
+    machine.step_arm9();
+    assert_eq!(machine.scheduler.now() - start, 1);
 }

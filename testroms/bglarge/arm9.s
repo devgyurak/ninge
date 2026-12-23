@@ -17,6 +17,7 @@
 @ 1 + (((tx >> 2) + 2 ty) & 127): four neighbouring pixels share a value (a word at a time).
 @ BG2: BG2CNT = 0x4080 (priority 0, bit 7, size 1 = 1024x512, wrap off). PA 0x00A0, PB 0x0050,
 @ PC 0xFFB0, PD 0x00A0, X 0xFFFFD800 (-40.0), Y 0x00001E00 (30.0).
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ VRAMCNT_A, 0x04000240
@@ -43,6 +44,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     ldr r1, =0x8203

@@ -17,7 +17,7 @@ const CACHE_TYPE: u32 = 0x0F0D_2112;
 /// TCM physical size register: 32 KiB ITCM, 16 KiB DTCM (`docs/hw/cp15.md`, "C0,C0,0 / 1 / 2").
 const TCM_SIZE: u32 = 0x0014_0180;
 
-// TODO(hw-unverified): bits 2, 7, 12, 14 and 15 are only held; nothing consults them yet
+// TODO(hw-unverified): bits 7, 14 and 15 are only held; nothing consults them yet
 // (`docs/hw/cp15.md`, "Unverified").
 /// Control register bits that read and write; the rest are zero or fixed
 /// (`docs/hw/cp15.md`, "C1,C0,0 — control register"): 0 PU enable, 2 data cache, 7 big-endian,
@@ -74,6 +74,89 @@ pub struct Tcm {
     pub load_mode: bool,
 }
 
+impl Tcm {
+    fn holds(&self, addr: u32) -> bool {
+        self.enabled && u64::from(addr.wrapping_sub(self.base)) < self.size
+    }
+
+    /// Whether this ITCM answers an opcode fetch at `addr`; a load-mode TCM answers no read.
+    pub(crate) fn serves_fetch(&self, addr: u32) -> bool {
+        self.holds(addr) && !self.load_mode
+    }
+
+    /// Whether this TCM takes a data access at `addr`.
+    pub(crate) fn serves_data(&self, addr: u32, write: bool) -> bool {
+        self.holds(addr) && (write || !self.load_mode)
+    }
+}
+
+/// The control register's enable bits for the protection unit, the data cache and the
+/// instruction cache.
+const CONTROL_PU_ENABLE: u32 = 1 << 0;
+const CONTROL_DCACHE_ENABLE: u32 = 1 << 2;
+const CONTROL_ICACHE_ENABLE: u32 = 1 << 12;
+
+/// A count of writes that is bookkeeping and not state: any two are equal, so two CP15s compare by
+/// their registers.
+#[derive(Clone, Copy, Debug, Default)]
+struct Writes(u32);
+
+impl PartialEq for Writes {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Writes {}
+
+/// The registers that say which memory the caches and the write buffer serve
+/// (`docs/hw/memory-timing.md`, "ARM9").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CacheRegisters {
+    control: u32,
+    cachable: [u32; 2],
+    bufferable: u32,
+    regions: [u32; REGIONS],
+}
+
+/// The protection regions.
+pub(crate) const REGIONS: usize = 8;
+
+impl CacheRegisters {
+    /// The registers with the protection unit off.
+    pub(crate) const OFF: Self = Self {
+        control: 0,
+        cachable: [0; 2],
+        bufferable: 0,
+        regions: [0; REGIONS],
+    };
+
+    /// Whether the protection unit is on: without it nothing is cached.
+    pub(crate) fn enabled(&self) -> bool {
+        self.control & CONTROL_PU_ENABLE != 0
+    }
+
+    /// The base and the size, as a power of two, of region `index`, if it is enabled.
+    pub(crate) fn region(&self, index: usize) -> Option<(u32, u32)> {
+        let region = *self.regions.get(index)?;
+        (region & 1 != 0).then_some((region & TCM_BASE_MASK, ((region >> 1) & 0x1F) + 1))
+    }
+
+    /// Whether an opcode fetch, a data read and a data write in region `index` are served without
+    /// waiting for the bus.
+    // TODO(hw-unverified): the write buffer takes every write to a region with its C3 bit set
+    // (`docs/hw/memory-timing.md`, "Unverified").
+    pub(crate) fn served(&self, index: usize) -> (bool, bool, bool) {
+        let bit = |bits: u32| bits >> index & 1 != 0;
+        let dcache = self.control & CONTROL_DCACHE_ENABLE != 0;
+        (
+            self.control & CONTROL_ICACHE_ENABLE != 0 && bit(self.cachable[1]),
+            dcache && bit(self.cachable[0]),
+            bit(self.bufferable),
+        )
+    }
+}
+
 /// The CP15 state (`docs/hw/cp15.md`).
 // The debugger's CPU panel (#56) will show it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +175,7 @@ pub struct Cp15 {
     // (`docs/hw/cp15.md`, "Unverified").
     access: [u32; 4],
     /// C6,C0..C7: the protection regions, shared by the data and instruction views.
-    regions: [u32; 8],
+    regions: [u32; REGIONS],
     /// C9,C0,0 and C9,C0,1: cache lockdown, data then instruction.
     // TODO(hw-unverified): the full 32-bit value is held (`docs/hw/cp15.md`, "Unverified").
     lockdown: [u32; 2],
@@ -102,6 +185,11 @@ pub struct Cp15 {
     itcm: u32,
     /// C13,C0,1 and C13,C1,1: the trace process ID.
     trace_id: u32,
+    /// How many writes may have moved a TCM or changed [`CacheRegisters`] since the machine was made or
+    /// loaded: a bus view that keeps what it resolved from CP15 compares this to see whether to look
+    /// again. Not state.
+    #[serde(skip)]
+    mapping_writes: Writes,
 }
 
 impl Cp15 {
@@ -117,6 +205,22 @@ impl Cp15 {
             dtcm: 0,
             itcm: 0,
             trace_id: 0,
+            mapping_writes: Writes::default(),
+        }
+    }
+
+    /// See the field.
+    pub(crate) fn mapping_writes(&self) -> u32 {
+        self.mapping_writes.0
+    }
+
+    /// The registers a [`crate::bus::CacheMap`] is resolved from.
+    pub(crate) fn cache_registers(&self) -> CacheRegisters {
+        CacheRegisters {
+            control: self.control,
+            cachable: self.cachable,
+            bufferable: self.bufferable,
+            regions: self.regions,
         }
     }
 
@@ -131,7 +235,7 @@ impl Cp15 {
     }
 
     /// The data TCM as the registers resolve it.
-    // The ARM9 bus view reads it again whenever `tcm_key` changes (`docs/hw/arm9-memory-map.md`).
+    // The ARM9 bus view reads it again whenever `mapping_writes` changes (`docs/hw/arm9-memory-map.md`).
     // TODO(hw-unverified): a size field outside 3-23 and a base not aligned to the size are
     // reported as written (`docs/hw/cp15.md`, "Unverified").
     pub fn dtcm(&self) -> Tcm {
@@ -139,7 +243,7 @@ impl Cp15 {
     }
 
     /// The instruction TCM as the registers resolve it; its base is always 0.
-    // The ARM9 bus view reads it again whenever `tcm_key` changes (`docs/hw/arm9-memory-map.md`).
+    // The ARM9 bus view reads it again whenever `mapping_writes` changes (`docs/hw/arm9-memory-map.md`).
     // TODO(hw-unverified): see `Cp15::dtcm`; the base is dropped on a write from GBATEK's
     // "always 00000000h" (`docs/hw/cp15.md`, "Unverified").
     pub fn itcm(&self) -> Tcm {
@@ -154,14 +258,6 @@ impl Cp15 {
             enabled: self.control & enable != 0,
             load_mode: self.control & load != 0,
         }
-    }
-
-    /// The registers the two TCM regions are resolved from: the control register's raw bits and
-    /// the DTCM and ITCM region registers. A bus view that keeps a [`Tcm`] pair between
-    /// instructions compares this to see whether a CP15 write moved a mapping, which costs three
-    /// loads and no decoding.
-    pub(crate) fn tcm_key(&self) -> [u32; 3] {
-        [self.control, self.dtcm, self.itcm]
     }
 
     /// MRC: the value of the register CRn, CRm and opc2 select (opc1 = 0).
@@ -194,9 +290,12 @@ impl Cp15 {
     // TODO(phase8): the BIST registers at C15 ignore writes (`docs/hw/cp15.md`, "Not modeled").
     // C7,C0,4 and C7,C8,2 are wait-for-interrupt: `Cpu::cp15_transfer` halts the core, this
     // register file only accepts the write.
-    // TODO(phase8): the protection unit registers are held, but no access is checked against
-    // them and no cache is modeled.
+    // TODO(phase8): no access is checked against the protection unit's permissions, and the caches
+    // are modeled as time only (`docs/hw/memory-timing.md`, "ARM9").
     pub(super) fn write(&mut self, crn: u32, crm: u32, opc2: u32, value: u32) {
+        if matches!(crn, 1 | 2 | 3 | 6 | 9) {
+            self.mapping_writes.0 = self.mapping_writes.0.wrapping_add(1);
+        }
         match (crn, crm, opc2) {
             (1, 0, 0) => self.control = value & CONTROL_WRITABLE,
             (2, 0, 0 | 1) => self.cachable[opc2 as usize] = value & REGION_BITS_MASK,

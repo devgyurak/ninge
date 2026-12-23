@@ -2,19 +2,20 @@
 //! The scheduler running both CPUs through our own `sched` test ROM (`testroms/sched/`). The
 //! ARM9 and the ARM7 each count forever and store the counter in main RAM after every
 //! increment (ARM9 at 0x0200_1000, ARM7 at 0x0200_2000). The expected values come from the
-//! cost model in `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle per
-//! instruction; "Frame timing": 1,120,380 master cycles per frame) and `docs/hw/memory-timing.md`
-//! ("ARM7": code and data in main RAM), never from running the ROM:
+//! times in `docs/hw/memory-timing.md` (both CPUs run from main RAM, the ARM9 without a cache) and
+//! `docs/hw/scheduler.md` ("Frame timing": 1,120,380 master cycles per frame), never from running
+//! the ROM. In master cycles:
 //!
-//! - A frame is 1,120,380 ARM9 instructions.
-//! - ARM9: 3 prologue instructions, then a 3-instruction loop (`add`, `str`, `b`). After N
-//!   frames the loop has run (N * 1,120,380 - 3) / 3 times, exactly: 1 frame gives 373,459,
-//!   2 frames give 746,919.
-//! - ARM7, in master cycles: a prologue of 3 instructions, 18 + 4 + 4 = 26, then a loop of 66:
-//!   `add` 4, `str` 4 + 14, `mov` 18 (the store broke the fetches), `b` 4 + 18 + 4. After 1 frame,
-//!   1,120,380 = 26 + 66 * 16,975 + 4: the partial iteration has run its `add` only, so the stored
-//!   counter is 16,975. After 2 frames, 2,240,760 = 26 + 66 * 33,950 + 34: the partial iteration is
-//!   past its `str`, so memory holds 33,951.
+//! - ARM9: a prologue of 3 opcodes, 3 * 18 = 54, then a loop of 110: `add` 18, `str` 18 + 20, `b` 18
+//!   and 2 * 18 at its target. 1,120,380 = 54 + 110 * 10,184 + 86: the partial iteration is past its
+//!   `str`, so the counter is 10,185, and its `b` ends the frame at 1,120,404. 2,240,760 =
+//!   54 + 110 * 20,370 + 6: the partial iteration runs its `add` only, so memory holds 20,370, and
+//!   that ends the frame at 2,240,772.
+//! - ARM7: a prologue of 3 instructions, 18 + 4 + 4 = 26, then a loop of 66: `add` 4, `str` 4 + 14,
+//!   `mov` 18 (the store broke the fetches), `b` 4 + 18 + 4. It runs to where the ARM9 stopped:
+//!   1,120,404 = 26 + 66 * 16,975 + 28, so the partial iteration is past its `str`, the counter is
+//!   16,976, and its `mov` ends at 1,120,416. 2,240,772 = 26 + 66 * 33,950 + 46: past the `str`
+//!   again, so memory holds 33,951.
 //!
 //! The ROM draws nothing, so it has no golden frame hash.
 
@@ -46,11 +47,11 @@ fn run_frames(machine: &mut Machine, frames: u32) {
 
 /// Expected counters: (name, address, expected value after the given number of frames).
 const AFTER_ONE_FRAME: &[(&str, u32, u32)] = &[
-    ("ARM9 counter", ARM9_COUNTER, 373_459),
-    ("ARM7 counter", ARM7_COUNTER, 16_975),
+    ("ARM9 counter", ARM9_COUNTER, 10_185),
+    ("ARM7 counter", ARM7_COUNTER, 16_976),
 ];
 const AFTER_TWO_FRAMES: &[(&str, u32, u32)] = &[
-    ("ARM9 counter", ARM9_COUNTER, 746_919),
+    ("ARM9 counter", ARM9_COUNTER, 20_370),
     ("ARM7 counter", ARM7_COUNTER, 33_951),
 ];
 
@@ -84,15 +85,15 @@ fn given_sched_rom_when_run_two_frames_then_the_counters_show_the_model_instruct
 }
 
 #[test]
-fn given_sched_rom_when_run_one_frame_then_the_arm7_clock_is_half_the_arm9_clock_count() {
+fn given_sched_rom_when_run_one_frame_then_each_clock_ends_with_the_instruction_that_reached_it() {
     let mut machine = booted();
     machine.run_frame(ninge_core::Input::new());
     assert_eq!(
         (
             machine.inspect().scheduler().now(),
-            machine.inspect().arm7_clock() / 2
+            machine.inspect().arm7_clock()
         ),
-        (FRAME_CYCLES, FRAME_CYCLES / 2)
+        (FRAME_CYCLES + 24, FRAME_CYCLES + 36)
     );
 }
 
@@ -146,10 +147,10 @@ fn mid_frame_round_trip_differences(steps: u32, frames: u32) -> Vec<String> {
 }
 
 #[test]
-fn given_sched_rom_when_saved_500000_debug_steps_in_and_resumed_then_it_matches_the_continuing_run()
+fn given_sched_rom_when_saved_10000_debug_steps_in_and_resumed_then_it_matches_the_continuing_run()
 {
     assert_eq!(
-        mid_frame_round_trip_differences(500_000, 2),
+        mid_frame_round_trip_differences(10_000, 2),
         Vec::<String>::new()
     );
 }

@@ -365,6 +365,7 @@ fn str_cost_with(queued: u32) -> u64 {
     let mut m = Machine::new();
     m.load_rom(rom_with(&[STR_R1_R0, B_SELF], &SPIN))
         .expect("synthetic image");
+    m.cache_everything();
     hold_the_engine_with(&mut m, queued);
     m.arm9.regs_mut().set(0, GXFIFO);
     m.arm9.regs_mut().set(1, MTX_PUSH);

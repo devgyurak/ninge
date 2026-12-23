@@ -70,18 +70,19 @@ impl Machine {
         // it sees every earlier instruction and none after (`scheduler.md`, "Interleaving").
         // See #118. `next_event_time` is a heap peek: O(1), no allocation.
         //
-        // One view serves the whole batch; only a CP15 write that moves a TCM mapping
+        // One view serves the whole batch; only a CP15 write that moves a TCM or a cached region
         // refreshes it, and it takes effect from the next instruction
         // (`docs/hw/arm9-memory-map.md`).
-        let mut tcm_key = self.arm9.cp15().tcm_key();
+        let mut mapping_writes = self.arm9.cp15().mapping_writes();
         let mut view = Arm9View::new(
             &mut self.memory,
             &mut self.io,
             &mut self.scheduler,
             &self.rom,
-            TcmConfig::from_cp15(self.arm9.cp15()),
+            TcmConfig::NONE,
         )
         .with_hold(self.arm9_hold_until);
+        view.follow_cp15(self.arm9.cp15());
         let mut completed = true;
         while view.clock() < target
             && view
@@ -114,10 +115,10 @@ impl Machine {
                 break;
             }
             arm9_instruction(&mut self.arm9, &mut self.bios.arm9, &mut view);
-            let key = self.arm9.cp15().tcm_key();
-            if key != tcm_key {
-                tcm_key = key;
-                view.set_tcm(TcmConfig::from_cp15(self.arm9.cp15()));
+            let writes = self.arm9.cp15().mapping_writes();
+            if writes != mapping_writes {
+                mapping_writes = writes;
+                view.follow_cp15(self.arm9.cp15());
             }
         }
         self.arm9_hold_until = view.hold_until();

@@ -7,7 +7,7 @@
 //! scheduler event (`divsqrt.md`, "Modeling choice").
 
 use crate::io::device::{Checked, Cx, Device, Effect, StateTimes, Width, read_bytes};
-use crate::scheduler::SLICE;
+use crate::scheduler::MAX_LAG;
 use serde::{Deserialize, Serialize};
 
 /// DIVCNT, at `0400_0280h`; the device's register space starts here and runs to SQRT_PARAM's last
@@ -164,10 +164,10 @@ impl DivSqrt {
     }
 
     /// Whether the registers hold values the hardware can: an end time further ahead than the
-    /// longest operation (and one slice, the ARM9's lead over the clock) is corrupt
+    /// longest operation (and `MAX_LAG`, more than the ARM9's lead over the clock) is corrupt
     /// (`savestate`).
     pub(crate) fn is_well_formed(&self, now: u64) -> bool {
-        let limit = now.saturating_add(LONGEST + SLICE);
+        let limit = now.saturating_add(LONGEST + MAX_LAG);
         self.div_mode <= DIV_MODE_MASK
             && self.sqrt_mode <= SQRT_64_BIT
             && self.div_busy_until <= limit

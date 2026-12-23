@@ -105,7 +105,7 @@ pub(crate) const AUDIO_CAPACITY: usize =
 
 /// One ARM9 instruction through `view`, and its cost added to the master clock. If the
 /// controller's line was asserted before it and CPSR I is clear, the IRQ entry takes the
-/// instruction's place and costs the same (`docs/hw/interrupts.md`, "Behavior"). The DS has no FIQ
+/// instruction's place and costs what its fetches take (`docs/hw/interrupts.md`, "Behavior"). The DS has no FIQ
 /// source.
 ///
 /// A halted core runs nothing until `IE & IF` is not zero (`docs/hw/hle-swi.md`, "Halt, and what
@@ -130,11 +130,16 @@ fn arm9_instruction(arm9: &mut Cpu<true>, bios: &mut SwiRecord, view: &mut Arm9V
     // An interrupt comes first, even at a BIOS address: IntrWait waits with I clear, and the IRQ
     // must be taken before its loop looks again. At the vectors I is set, so the BIOS's work,
     // which takes the instruction's place there, is next (`docs/hw/hle-swi.md`).
+    // The cost is as for the ARM7 below.
+    let accesses = |cost: u64, view: &Arm9View<'_>| cost.max(view.spent());
     let cost = match arm9.take_interrupt(view, irq, false) {
-        Some(cost) => cost,
+        Some(cost) => accesses(cost, view),
         None => match crate::hle::enter(arm9, view, bios) {
             Some(cost) => cost,
-            None => arm9.step(view),
+            None => {
+                let cost = arm9.step(view);
+                accesses(cost, view)
+            }
         },
     };
     view.advance(cost);
@@ -232,13 +237,16 @@ impl Machine {
 
     /// The time the queue is rebuilt from: the line and sample grids count events strictly after
     /// it. It is `now`, except in a round a stop interrupted after the ARM9 ran (`stop` is set),
-    /// where the events due at `now` have not fired yet (the round fires them last) and are queued
-    /// at `now` too. While the ARM9 still runs, an event due at `now` has fired already. This is
+    /// where the events from the round's target to `now` have not fired yet (the round fires them last):
+    /// the ARM9 stops at the target or past it, by what its last instruction took. While the ARM9 still runs, an event due at `now` has fired already. This is
     /// the one place the rebuild looks at the round (`scheduler.md`, "Run control").
     pub(crate) fn events_from(&self) -> u64 {
         let now = self.scheduler.now();
         match self.round {
-            Some(Round { stop: Some(_), .. }) => now.saturating_sub(1),
+            Some(Round {
+                stop: Some(_),
+                target,
+            }) => now.min(target).saturating_sub(1),
             _ => now,
         }
     }
@@ -342,7 +350,7 @@ impl Machine {
     /// one, so every frame's input is explicit and one `Input` per frame is a complete input
     /// log, which replays to the same frames and savestate bytes (`docs/hw/keypad.md`, "Where
     /// the bits come from"). A host with no input passes `Input::default()`.
-    // TODO(hw-unverified): the per-frame instruction counts are a model (`docs/hw/scheduler.md`).
+    // TODO(hw-unverified): how many instructions a frame holds is a model (`docs/hw/memory-timing.md`).
     // TODO(hw-unverified): a button change reaches the registers at the frame boundary only
     // (`docs/hw/keypad.md`, "Unverified").
     pub fn run_frame(&mut self, input: Input) {
@@ -430,9 +438,10 @@ impl Machine {
             &mut self.io,
             &mut self.scheduler,
             &self.rom,
-            TcmConfig::from_cp15(self.arm9.cp15()),
+            TcmConfig::NONE,
         )
         .with_hold(self.arm9_hold_until);
+        view.follow_cp15(self.arm9.cp15());
         // A hold that is already on ends before the step: the ARM9 runs no instruction in it.
         let waiting = view.hold_until().saturating_sub(view.clock());
         view.advance(waiting);

@@ -18,6 +18,7 @@
 @ TODO(hw-unverified): the Y scroll width (7 bits), the modulo-256 wrap, and the depth bitmap applying
 @ under a transparent rear pixel follow the model of docs/hw/textures.md ("Unverified"); a pass says
 @ the emulator follows the note, not that hardware was measured.
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ DISP3DCNT, 0x04000060
@@ -48,6 +49,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     @ Engine A on the upper screen, the 3D engine on, the rear bitmap on.
     ldr r0, =POWCNT1

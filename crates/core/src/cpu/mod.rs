@@ -20,6 +20,7 @@ mod thumb;
 mod thumb_decode;
 
 pub use bus::Bus;
+pub(crate) use cp15::{CacheRegisters, REGIONS};
 pub use cp15::{Cp15, Tcm};
 pub use disasm::{ArmDisassembly, disassemble_arm};
 pub use disasm_thumb::{ThumbDisassembly, disassemble_thumb};
@@ -29,8 +30,10 @@ pub(crate) use psr::{FLAG_I, FLAG_T};
 pub(crate) use regs::{LR, PC, SP};
 use serde::{Deserialize, Serialize};
 
-/// Master cycles one ARM9 instruction costs (`scheduler.md`, "Cost per instruction").
-// TODO(hw-unverified): ignores waitstates and multi-cycle instructions (`scheduler.md`, "Unverified").
+/// The least master cycles one ARM9 instruction costs, from a TCM or a cache. The machine adds what
+/// its accesses take (`memory-timing.md`, "ARM9").
+// TODO(hw-unverified): ignores the cycles an instruction spends inside the CPU (`memory-timing.md`,
+// "Unverified").
 pub const ARM9_INSTRUCTION_COST: u64 = 1;
 /// The least master cycles one ARM7 instruction costs: one bus cycle, that of its opcode fetch. The
 /// machine adds what its accesses take (`memory-timing.md`, "ARM7").
@@ -160,8 +163,7 @@ impl<const ARM9: bool> Cpu<ARM9> {
         self.cp15.write(crn, crm, opc2, value);
     }
 
-    /// Master cycles one instruction costs this CPU, which is also what an interrupt entry costs; for
-    /// the ARM7 the least it costs.
+    /// The least master cycles one instruction, or an interrupt entry, costs this CPU.
     pub(crate) const INSTRUCTION_COST: u64 = match ARM9 {
         true => ARM9_INSTRUCTION_COST,
         false => ARM7_INSTRUCTION_COST,

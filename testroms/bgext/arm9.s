@@ -30,6 +30,7 @@
 @          Tiles 1-4: row r, column c of tile t holds 16 t + ((3 r + c) mod 16). Cell (cx, cy)
 @          holds tile 1 + ((cx + 2 cy) mod 4), flipped horizontally if cx is odd and vertically
 @          if cy is odd, palette number 0.
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ DISPCNT_B, 0x04001000
@@ -63,6 +64,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     ldr r1, =0x8203

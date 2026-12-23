@@ -41,6 +41,7 @@ pub(super) fn machine() -> Machine {
     image.arm7_code = words(&[0xEAFF_FFFE]);
     let mut machine = Machine::new();
     machine.load_rom(image.build()).expect("synthetic image");
+    machine.cache_everything();
     machine
 }
 
@@ -413,6 +414,7 @@ fn given_vcount_set_back_in_every_line_212_when_the_frame_runs_then_the_host_get
     image.arm7_code = words(&[0xEAFF_FFFE]);
     let mut m = Machine::new();
     m.load_rom(image.build()).expect("synthetic image");
+    m.cache_everything();
     m.run_frame(Input::default());
     let samples = m.audio().len() as u64 / 2;
     assert_eq!(

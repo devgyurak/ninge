@@ -7,6 +7,20 @@ use crate::cpu::ARM9_INSTRUCTION_COST;
 use crate::machine::Machine;
 
 impl Machine {
+    /// Turns the ARM9's caches on for every address, so that each of its instructions takes one
+    /// master cycle (`docs/hw/memory-timing.md`, "ARM9"): the tests about events and clocks count in
+    /// instructions.
+    pub(crate) fn cache_everything(&mut self) {
+        // Region 0 is all 4 GiB; its opcodes, data and writes are all served without the bus.
+        self.arm9.write_cp15(6, 0, 0, 0x3F);
+        self.arm9.write_cp15(2, 0, 0, 1);
+        self.arm9.write_cp15(2, 0, 1, 1);
+        self.arm9.write_cp15(3, 0, 0, 1);
+        let control = self.arm9.cp15().control();
+        self.arm9
+            .write_cp15(1, 0, 0, control | 1 << 12 | 1 << 2 | 1);
+    }
+
     /// The ARM9's bus at the master clock, with the TCM as CP15 has it.
     pub(crate) fn bus9(&mut self) -> Arm9View<'_> {
         let tcm = TcmConfig::from_cp15(self.arm9.cp15());

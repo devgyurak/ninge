@@ -16,7 +16,7 @@ use crate::io::device::{
     Checked, Cx, Device, Effect, Fired, SlotMask, StateTimes, Width, read_bytes, write_bytes,
 };
 use crate::io::irq::{Requests, TIMER0_IRQ, TIMER1_IRQ, TIMER2_IRQ, TIMER3_IRQ};
-use crate::scheduler::SLICE;
+use crate::scheduler::MAX_LAG;
 use serde::{Deserialize, Serialize};
 
 /// TM0CNT_L, at `0400_0100h` (`timers.md`, "Registers"). Timer *n* is `4n` bytes above it.
@@ -254,7 +254,7 @@ impl<const ARM9: bool> Timers<ARM9> {
     /// fires at the end of the round, `scheduler.md`, "Interleaving"). Each timer that overflowed
     /// is marked so its event is replaced.
     ///
-    /// The gap is under one slice, so a timer overflows at most `SLICE / 2` times in it; the bound
+    /// The gap is under `MAX_LAG`, so a timer overflows at most `MAX_LAG / 2` times in it; the bound
     /// also keeps a hand-made state with a far-off origin from looping for ages.
     fn settle(&mut self, now: u64) -> Effect {
         (0..TIMER_COUNT).fold(Effect::default(), |outcome, index| {
@@ -265,7 +265,7 @@ impl<const ARM9: bool> Timers<ARM9> {
     /// [`Timers::settle`] for timer `index` alone: what its event does when it fires.
     pub(crate) fn settle_timer(&mut self, index: usize, now: u64) -> Effect {
         let mut outcome = Effect::default();
-        for _ in 0..SLICE {
+        for _ in 0..MAX_LAG {
             let Some(due) = self.overflow_time(index).filter(|&due| due <= now) else {
                 break;
             };
@@ -316,8 +316,8 @@ impl<const ARM9: bool> Timers<ARM9> {
         (offset < BLOCK_BYTES).then_some(((offset / 4) as usize, offset % 4 >= 2, (offset % 2) * 8))
     }
 
-    /// Whether the decoded timers hold only bits that exist, and none overflowed more than one
-    /// slice before `now`: that cannot arise, and the run loop would take forever to catch up
+    /// Whether the decoded timers hold only bits that exist, and none overflowed more than
+    /// `MAX_LAG` before `now`: that cannot arise, and the run loop would take forever to catch up
     /// (`scheduler.md`, "Savestate checks"). A savestate that decodes to anything else is corrupt
     /// (`savestate`).
     pub(crate) fn is_well_formed(&self, now: u64) -> bool {
@@ -326,7 +326,7 @@ impl<const ARM9: bool> Timers<ARM9> {
             .all(|timer| timer.control & !CONTROL_MASK == 0)
             && (0..TIMER_COUNT).all(|index| {
                 self.overflow_time(index)
-                    .is_none_or(|due| now.saturating_sub(due) <= SLICE)
+                    .is_none_or(|due| now.saturating_sub(due) <= MAX_LAG)
             })
     }
 }

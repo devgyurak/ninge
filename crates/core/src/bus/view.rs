@@ -446,7 +446,7 @@ impl<'a> Arm7View<'a> {
         self
     }
 
-    /// The timing state to keep for the next instruction, and what this one's accesses took.
+    /// What the accesses of the instruction in progress took, and where its fetches go on.
     pub(crate) fn timing(&self) -> Arm7Timing {
         self.timing
     }

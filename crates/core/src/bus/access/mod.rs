@@ -63,7 +63,8 @@ const fn data_cycles(region: Region, word: bool, sequential: bool) -> u64 {
 /// What the ARM7's accesses have cost in the instruction it is running, and where its next opcode
 /// comes from if nothing breaks the sequence. Plain data; the machine keeps it between
 /// instructions, because an instruction's first fetch may continue the last one's. Only that part is
-/// saved: the rest starts anew with each instruction.
+/// saved, and only that part is kept ([`Arm7Timing::between_instructions`]): the rest starts anew
+/// with each instruction.
 // TODO(hw-unverified): the ARM7 never waits for an ARM9 that is on main RAM (`memory-timing.md`,
 // "Unverified").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +86,17 @@ impl Arm7Timing {
     pub(crate) fn begin(&mut self) {
         self.next_data = None;
         self.cycles = 0;
+    }
+
+    /// What lasts past the instruction: where the next opcode fetch goes on. The machine keeps this
+    /// and nothing of the instruction's own count, so a machine holds no unsaved value and one that
+    /// was saved and loaded equals the one that was saved.
+    pub(crate) const fn between_instructions(self) -> Self {
+        Self {
+            next_fetch: self.next_fetch,
+            next_data: None,
+            cycles: 0,
+        }
     }
 
     /// The PC was written: the next fetch is a first one, even at the address that would follow.

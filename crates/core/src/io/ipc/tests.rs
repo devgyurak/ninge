@@ -453,7 +453,25 @@ fn given_words_in_flight_when_the_receiver_clears_then_the_senders_fifo_is_untou
 }
 
 #[test]
-fn given_a_cleared_fifo_that_once_delivered_a_word_when_read_then_zero_comes_back_with_the_error() {
+fn given_a_cleared_fifo_when_read_then_the_last_entry_of_the_ring_comes_back_with_the_error() {
+    // The console's measurement (`ipc.md`, "Clear"): 16 words, B, then C cleared unread.
+    let mut ipc = enabled();
+    let burst: Vec<u32> = (0..16).map(|i| 0x7A00_0000 | i).collect();
+    send9(&mut ipc, &burst);
+    receive7(&mut ipc, 16);
+    send9(&mut ipc, &[0x7B00_0000]);
+    let b = receive7(&mut ipc, 2);
+    send9(&mut ipc, &[0x7C00_0000]);
+    write_cnt::<true>(&mut ipc, ENABLE | CLEAR);
+    let (word, _) = ipc.receive::<false>();
+    assert_eq!(
+        (b, word, ipc.control::<false>() & ERROR),
+        (vec![0x7B00_0000; 2], 0x7A00_000F, ERROR)
+    );
+}
+
+#[test]
+fn given_a_fifo_cleared_before_its_16th_entry_was_used_when_read_then_zero_comes_back() {
     let mut ipc = enabled();
     send9(&mut ipc, &[0x55]);
     receive7(&mut ipc, 1);

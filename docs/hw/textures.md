@@ -137,8 +137,10 @@ colour and alpha (*Rv, Gv, Bv, Av*). For a format with no alpha GBATEK says to t
 - **No texture** (format 0), or DISP3DCNT bit 0 clear: the vertex colour and the polygon alpha,
   untouched.
 
-GBATEK notes a wire frame always has *Av = 31*, and can still be made translucent by a texture
-with *At < 31*.
+GBATEK notes a wire frame always has *Av = 31*, and says a texture with *At < 31* can still make it
+translucent. A DS Lite does not do that: a white A5I3 texture of alpha 15 on a wire frame, with
+blending on, gave 170 white pixels and none blended (cleancart.nds, #321, `wire-texture-alpha`; the
+white pixels were counted in one run, and an earlier run also saw none blended). So the model draws a wire frame's lines at alpha 31 for every texel alpha but 0.
 
 ### Texture alpha, translucency and the buffers
 
@@ -214,6 +216,11 @@ Everything GBATEK does not state. Each item gets `TODO(hw-unverified)` at its co
   tests the 5-bit value). — `gpu3d/raster/` — verify by a test ROM with known colours.
 - Narrowing of the 6-bit result to 5 bits for colour and alpha (the model drops the low bit). —
   `gpu3d/raster/` — verify as `rasterizer.md` does.
+- What a wire frame draws where the texel's alpha is 0 (the model: nothing), whether the alpha test
+  sees the texel's alpha or the 31 the line is drawn at (the model: the texel's), and whether an A3I5
+  texture, a shadow polygon or a dot of polygon alpha 0 follows the measured A5I3 case (the model:
+  yes). Where such a wire frame comes in the draw order was not measured either; it stays with the
+  translucent polygons. — `gpu3d/raster/span.rs` (`plot`) — verify by a test ROM.
 - What a decal pixel with a transparent texel does (the model: alpha *Av*, vertex colour). —
   `gpu3d/raster/` — verify by a test ROM.
 - Whether the polygon is ordered with the translucent polygons when its texture is A3I5 or A5I3,

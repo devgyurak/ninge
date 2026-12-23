@@ -43,7 +43,7 @@ fn command(gpu: &mut Gpu3d, id: u32, params: &[u32]) {
 fn colors(enabled: u32, normal: u32, setup: impl FnOnce(&mut Gpu3d)) -> Vec<u16> {
     let mut gpu = Gpu3d::new();
     setup(&mut gpu);
-    command(&mut gpu, POLYGON_ATTR, &[enabled]);
+    command(&mut gpu, POLYGON_ATTR, &[enabled | BOTH_SIDES]);
     command(&mut gpu, BEGIN_VTXS, &[0]);
     command(&mut gpu, NORMAL, &[normal]);
     three_vertices(&mut gpu);
@@ -158,7 +158,7 @@ fn given_two_lights_when_both_are_enabled_then_their_ambient_terms_add() {
 
 #[test]
 fn given_dif_amb_with_bit_15_when_it_runs_then_the_diffuse_colour_becomes_the_vertex_colour() {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     command(&mut gpu, BEGIN_VTXS, &[0]);
     command(&mut gpu, DIF_AMB, &[1 << 15 | 0x001F]);
     three_vertices(&mut gpu);
@@ -221,7 +221,7 @@ const T: u32 = 0x20;
 /// The (S, T) of the first vertex of a triangle after TEXCOORD `(S, T)` in `mode`, with `setup` run
 /// first and `normal` sent before the vertices when given.
 fn st(mode: u32, normal: Option<u32>, setup: impl FnOnce(&mut Gpu3d)) -> (i16, i16) {
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     setup(&mut gpu);
     command(&mut gpu, TEXIMAGE_PARAM, &[mode << 30]);
     command(&mut gpu, BEGIN_VTXS, &[0]);
@@ -281,7 +281,7 @@ fn given_mode_3_when_a_vertex_runs_then_its_position_through_the_matrix_adds_to_
 
 #[test]
 fn given_lighting_state_when_saved_and_loaded_then_it_is_kept() {
-    let mut original = Gpu3d::new();
+    let mut original = both_sides();
     material(WHITE, WHITE, WHITE | 1 << 15)(&mut original);
     with_table(&mut original);
     let bytes = postcard::to_allocvec(&original).unwrap();
@@ -352,7 +352,7 @@ fn given_a_cut_triangle_with_texture_coordinates_when_clipped_then_the_new_corne
     // A (0, 0) and C (0, 0x800) are inside, B at x = 2.0 beyond the right plane, so the corners come
     // out as [I1 on B-C, C, A, I2 on A-B], each new one halfway along its edge:
     // I1: S = 100h + (40h - 100h) / 2 = A0h, T = 80h + (40h - 80h) / 2 = 60h; I2: S = 80h, T = 40h.
-    let mut gpu = Gpu3d::new();
+    let mut gpu = both_sides();
     command(&mut gpu, BEGIN_VTXS, &[0]);
     textured(&mut gpu, 0, 0, 0, 0);
     textured(&mut gpu, 0x100, 0x80, 0x2000, 0);

@@ -48,7 +48,7 @@ spin:
 
     .balign 4
 list:
-    .word 0x29, 1                  @ POLYGON_ATTR: light 0 enabled
+    .word 0x29, 0xC1               @ POLYGON_ATTR: light 0 enabled, both sides rendered
     .word 0x30, 0x00047FFF         @ DIF_AMB: diffuse white, ambient red 4
     .word 0x31, 0x08000000         @ SPE_EMI: no specular, emission blue 2
     .word 0x33, 0x00007FFF         @ LIGHT_COLOR: white, light 0

@@ -160,8 +160,9 @@ draws. The geometry engine stores the vertices in the order they arrived, anti-c
 face as GBATEK defines it, with strips alternating (`geometry-engine.md`, "Primitives and strips").
 A polygon is front facing when its vertices run anti-clockwise as seen on screen with y up. A
 front-facing polygon draws only if bit 7 is set, a back-facing one only if bit 6 is. A line segment
-ignores both bits. A polygon of zero area has no side; GBATEK does not say what it counts as (a
-model choice, see "Unverified").
+ignores both bits. The geometry engine applies the rule before it stores a polygon
+(`geometry-engine.md`, "Hidden sides"), so the rasterizer never sees a hidden one. A polygon of zero
+area has no side; GBATEK does not say what it counts as (a model choice, see "Unverified").
 
 ## Colour along a polygon
 

@@ -436,7 +436,7 @@ impl SaveChip {
     // TODO(hw-unverified): WEL and the write-protect bits change when the session ends, WRSR needs
     // WEL, a session cut short changes nothing and an unknown command ignores its session
     // (`auxspi-saves.md`, "Unverified").
-    fn deselect(&mut self) {
+    pub(crate) fn deselect(&mut self) {
         let Some(s) = self.session.take() else {
             return;
         };

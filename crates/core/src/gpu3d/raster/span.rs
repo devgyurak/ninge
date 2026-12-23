@@ -174,7 +174,14 @@ fn plot(
     let Some(depth) = depth_test(poly, attrs, iw, out[x].depth) else {
         return;
     };
-    let shaded = shade(poly, attrs, iw, env);
+    let mut shaded = shade(poly, attrs, iw, env);
+    // A wire frame's lines are opaque whatever the texel's alpha is, once that has passed the alpha
+    // test (`textures.md`, "Blending the texel with the vertex colour").
+    // TODO(hw-unverified): the alpha test (so the texel of alpha 0 too), the A3I5 format, shadow
+    // polygons, and the draw order of such a wire frame (`textures.md`, "Unverified").
+    if poly.wire_frame && shaded.alpha > poly.alpha_ref {
+        shaded.alpha = OPAQUE as u8;
+    }
     let Some(translucent) = test_buffers(x, &shaded, poly, state, out) else {
         return;
     };

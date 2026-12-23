@@ -31,7 +31,7 @@ use crate::gpu2d::Line3d;
 use resolve::Resolve;
 pub(super) use setup::FRAC;
 use setup::{Clear, PolyDraw, ScreenVertex, Toon};
-pub(super) use setup::{is_segment, is_shadow, is_translucent, is_wire, screen_xy};
+pub(super) use setup::{is_segment, is_shadow, is_translucent, is_wire, renders_side, screen_xy};
 use work::{WorkLine, WorkPixel};
 
 /// One frame's drawing snapshot (`docs/hw/rasterizer.md`, "The model").

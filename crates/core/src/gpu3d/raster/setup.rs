@@ -145,6 +145,9 @@ pub(super) struct PolyDraw {
     /// frames are affected by accident (`render-effects.md`, "Unverified"). Edge marking replaces
     /// what this does to a marked edge.
     pub(super) antialias: bool,
+    /// A polygon of alpha 0, whose lines are opaque whatever its texture's alpha is (`textures.md`,
+    /// "Blending the texel with the vertex colour"). A line segment of another alpha is not one.
+    pub(super) wire_frame: bool,
     /// Edge marking is on: an opaque pixel on this polygon's outline is flagged as a possible edge.
     pub(super) flag_edges: bool,
     /// Where the colour comes from.
@@ -247,15 +250,30 @@ fn to_screen(v: &Vertex, viewport: u32) -> ScreenVertex {
     }
 }
 
-/// Twice the signed area of the screen polygon, y down: negative for an anti-clockwise polygon as
-/// the viewer sees it (a front face).
-fn area2(vs: &[ScreenVertex]) -> i64 {
+/// Twice the signed area of the polygon of `vs` on the screen, y down: negative for an
+/// anti-clockwise polygon as the viewer sees it (a front face).
+fn area2(vs: &[Vertex], viewport: u32) -> i64 {
     (0..vs.len())
         .map(|i| {
-            let (a, b) = (&vs[i], &vs[(i + 1) % vs.len()]);
-            (a.x * b.y - b.x * a.y) / ONE
+            let (ax, ay) = screen_xy(&vs[i], viewport);
+            let (bx, by) = screen_xy(&vs[(i + 1) % vs.len()], viewport);
+            // Both coordinates are within `COORD_LIMIT` (1 << 24), so no product overflows.
+            ax * by - bx * ay
         })
         .sum()
+}
+
+/// Whether POLYGON_ATTR `attr` renders the side of the polygon of `source` that the viewer sees
+/// through `viewport`: bit 7 for the front, bit 6 for the back. A line segment has no sides and
+/// always renders (`rasterizer.md`, "Facing").
+pub(crate) fn renders_side(source: &[Vertex], attr: u32, viewport: u32) -> bool {
+    // TODO(hw-unverified): a polygon of zero area counts as front facing.
+    let side = if area2(source, viewport) <= 0 {
+        ATTR_FRONT
+    } else {
+        ATTR_BACK
+    };
+    attr & side != 0 || is_segment(source)
 }
 
 /// The snapshot of a scene (`Frame::new`).
@@ -293,8 +311,8 @@ struct Placed {
     screen: [ScreenVertex; MAX_POLYGON_VERTICES],
 }
 
-/// The polygon `p` of `ram` as it draws, or `None` when it does not: a face that is not shown, a
-/// vertex that is not there, or a dot behind DISP_1DOT_DEPTH.
+/// The polygon `p` of `ram` as it draws, or `None` when it does not: a vertex that is not
+/// there, or a dot behind DISP_1DOT_DEPTH.
 fn poly_draw(
     p: &Polygon,
     ram: &Ram,
@@ -319,15 +337,9 @@ fn poly_draw(
     // A line segment is a triangle with a repeated vertex (`rasterizer.md`); a quad with one
     // repeated vertex is an ordinary polygon.
     let segment = is_segment(source);
-    // TODO(hw-unverified): a polygon of zero area counts as front facing.
-    let front = area2(shown) <= 0;
-    let face = segment
-        || if front {
-            p.attr & ATTR_FRONT
-        } else {
-            p.attr & ATTR_BACK
-        } != 0;
-    if !face || shown.is_empty() {
+    // The geometry engine keeps no polygon whose visible side is not rendered, so every one here
+    // draws.
+    if shown.is_empty() {
         return None;
     }
     let round = |v: i64| (v + ONE / 2) >> FRAC;
@@ -381,6 +393,7 @@ fn poly_draw(
         color_mode,
         shape: shape_of(dot, wire, flat),
         pass,
+        wire_frame: alpha == 0,
         flag_edges: disp3dcnt & disp3dcnt::EDGE_MARKING != 0,
         antialias: disp3dcnt & disp3dcnt::ANTIALIAS != 0
             && !translucent

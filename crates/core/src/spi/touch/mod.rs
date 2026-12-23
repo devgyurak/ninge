@@ -164,10 +164,15 @@ impl Tsc {
             self.left = 2;
         }
         if !hold {
-            self.reply = 0;
-            self.left = 0;
+            self.deselect();
         }
         out
+    }
+
+    /// The chip select is released: a reply still on the wire is dropped.
+    pub fn deselect(&mut self) {
+        self.reply = 0;
+        self.left = 0;
     }
 
     /// Whether the state is one the chip can be in: a mode that is the last command's, and a reply that holds only

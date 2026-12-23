@@ -228,14 +228,19 @@ impl Cart {
         self.save.set_generation(generation);
     }
 
+    /// Whether the slot is enabled in SPI mode, so that the save chip can be selected.
+    fn spi_on(&self) -> bool {
+        let want = AUXSPICNT_SPI_MODE | AUXSPICNT_ENABLE;
+        self.auxspicnt & want == want
+    }
+
     /// An SPI byte written at `now`: the chip answers at once, and the byte takes its time on the
     /// wire. Nothing happens unless the slot is enabled in SPI mode, and a byte written while one is
     /// still on the wire is dropped.
     // TODO(hw-unverified): AUXSPIDATA written with the mode or the enable off, or while busy
     // (`auxspi-saves.md`, "Unverified").
     fn spi_write(&mut self, byte: u8, now: u64) {
-        let want = AUXSPICNT_SPI_MODE | AUXSPICNT_ENABLE;
-        if self.auxspicnt & want != want || self.spi_busy(now) {
+        if !self.spi_on() || self.spi_busy(now) {
             return;
         }
         let hold = self.auxspicnt & AUXSPICNT_HOLD != 0;
@@ -478,6 +483,13 @@ impl Cart {
             1 => {
                 self.auxspicnt =
                     (self.auxspicnt & 0x00FF) | (u16::from(byte) << 8 & AUXSPICNT_MASK);
+                // Turning the SPI side off releases the chip, which ends a session the hold bit
+                // kept open (`auxspi-saves.md`, "Chip select and hold").
+                // TODO(hw-unverified): the mode or the enable bit does it, not the hold bit
+                // (`auxspi-saves.md`, "Unverified").
+                if !self.spi_on() {
+                    self.save.deselect();
+                }
                 Effect::default()
             }
             AUXSPIDATA_OFFSET => {

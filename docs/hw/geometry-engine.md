@@ -119,7 +119,8 @@ GXSTAT reports the FIFO count only. Bit 27 says that something is executing or q
 ### Executing a command
 
 The engine runs one command at a time. The table gives the execution time of each command in bus
-cycles (GBATEK's own table, restated). A time marked `*` is the base; see below it.
+cycles (GBATEK's own table, restated, but for MTX_TRANS and BOX_TEST). A time marked `*` is the base;
+see below it.
 
 | Command | Cycles | Command | Cycles |
 |---|---|---|---|
@@ -135,10 +136,10 @@ cycles (GBATEK's own table, restated). A time marked `*` is the base; see below 
 | MTX_MULT_4x3 | 31 * | SPE_EMI | 4 |
 | MTX_MULT_3x3 | 28 * | LIGHT_VECTOR | 6 |
 | MTX_SCALE | 22 | LIGHT_COLOR | 1 |
-| MTX_TRANS | 22 * | SHININESS | 32 |
+| MTX_TRANS | 35 * | SHININESS | 32 |
 | BEGIN_VTXS | 1 | END_VTXS | 1 |
 | SWAP_BUFFERS | see below | VIEWPORT | 1 |
-| BOX_TEST | 103 | POS_TEST | 9 |
+| BOX_TEST | 126 | POS_TEST | 9 |
 | VEC_TEST | 5 | NOP | 0 |
 
 - MTX_MULT_4x4, MTX_MULT_4x3, MTX_MULT_3x3 and MTX_TRANS take 30 more cycles in matrix mode 2,
@@ -146,6 +147,10 @@ cycles (GBATEK's own table, restated). A time marked `*` is the base; see below 
   TRANS with `*` and states the +30 for mode 2 without saying which of the starred commands it
   covers; MTX_SCALE is not starred and does not touch the vector matrix, so it takes no extra.) See
   "Unverified".
+- GBATEK gives MTX_TRANS 22 cycles and BOX_TEST 103. On a DS Lite cleancart.nds (#321) measured the
+  slope between two list lengths as 35.0 (`gx-trans-cycles`) and about 126.25 (`gx-box-cycles`), with
+  the same method that gave GBATEK's own values for MTX_IDENTITY (19), MTX_PUSH + MTX_POP (53) and
+  the mode-2 extra of MTX_TRANS (30), in one run on one console. The model uses the measured ones.
 - NORMAL takes 9 cycles plus one per enabled light, capped by GBATEK's own range 9 to 12; see
   "Unverified" for the count-versus-range puzzle.
 - SWAP_BUFFERS is not executed until the next VBlank (line 192 begins) and the engine is held until
@@ -288,8 +293,24 @@ inside when *-w <= x <= w*, *-w <= y <= w*, *-w <= z <= w* (the model's reading;
 - A polygon from a strip that gets clipped becomes a separate polygon, which costs more Vertex RAM.
 - POLYGON_ATTR bit 12 selects what happens to a polygon that crosses the **far** plane: 1 renders
   it clipped; 0 hides it entirely.
+- A polygon whose visible side is not rendered is not stored either; see "Hidden sides".
 - POLYGON_ATTR bit 13 and DISP_1DOT_DEPTH decide what happens to polygons the size of one dot; that
   is a rendering decision (#49) and the geometry engine only stores the bit.
+
+### Hidden sides
+
+POLYGON_ATTR bits 6 and 7 say whether the back and the front of a polygon are rendered. A polygon
+that shows the viewer a side that is not rendered does not stay in Polygon RAM: RAM_COUNT does not
+count it. GBATEK gives the two bits but not where they act. The evidence is a DS Lite: for a convex
+cube of six quads with its back faces hidden, cleancart.nds (#321, `corvane` item
+`sys-dma-gfx-polys-any`) accepts one to three polygons in RAM_COUNT, the most that can face the
+viewer, and the console passed (one run). The model keeps such a polygon out of Vertex RAM too. A
+line segment has no sides and is kept whatever the bits say, unless clipping has given it more than
+three corners: it then counts as an ordinary polygon of zero area.
+
+Which side shows is decided from the polygon's corners on the screen (`rasterizer.md`, "Facing"),
+after clipping. In a strip a hidden polygon does not store its vertices, but the next polygon stores
+those that it shares.
 
 ### Polygon RAM, Vertex RAM and the double buffer
 
@@ -454,7 +475,7 @@ bit, 1/16 four fraction bits, S/T 1.11.4. The product is shifted right to leave 
 - **BOX_TEST** takes a corner (x, y, z) and three offsets, 1.3.12 each, so the sums must not exceed
   the 16-bit range. It tests the six faces of the box against the view volume and sets GXSTAT bit
   1 when any face is wholly or partly inside; it is 0 when all are outside. A box that surrounds
-  the whole view volume gives 0 (only the faces are tested). It takes 103 cycles. GBATEK asks for
+  the whole view volume gives 0 (only the faces are tested). It takes 126 cycles. GBATEK asks for
   the far-plane and one-dot polygon bits in POLYGON_ATTR to be set first and a dummy BEGIN/END to
   apply them; the model ignores that precondition (see "Unverified").
 
@@ -596,7 +617,12 @@ oracle.
   interpolation of colour and texture coordinates for a new vertex, the rounding of the new
   position, and the handling of *w <= 0* are not stated. The model interpolates every attribute
   linearly in clip space along the edge, `a + (b - a) x da / (da - db)` in 128-bit integers, and
-  the division truncates toward zero. The "one pixel below
+  the division truncates toward zero. The coordinate that meets the plane is then set to *w* or
+  *-w* itself: truncated apart, the two can differ by one unit, and a polygon cut at the top of the
+  screen would leave line 0 uncovered. On a DS Lite it is covered: cleancart.nds (#321) draws a
+  scene whose walls run past the top of the view, and finds no uncovered pixel in the lines it
+  samples, every fourth one from line 0 (`elevane-l3-acc-split-hdma`). Nothing was measured for the
+  near and far planes, which the model treats alike. The "one pixel below
   or right of the edge" exception is not modelled. — `gpu3d/`.
 - **Strip clipping**: a clipped polygon in a strip becomes separate polygons and the strip
   continues from the unclipped vertices. The model stores the clipped polygon's corners afresh and
@@ -614,6 +640,11 @@ oracle.
 - **RAM_COUNT and the swap's instant.** GBATEK clears the counters 10 cycles after VBlank; the model
   swaps the sets and clears them when SWAP_BUFFERS' own execution ends, 784 master cycles after
   VBlank. Where a swap and a VBlank clear coincide is not modelled. — `gpu3d/polygon.rs` (`swap`).
+- **Where a hidden side is decided.** The console's polygon count shows only that hidden polygons do
+  not stay in Polygon RAM. That their vertices take no Vertex RAM, whether the test comes before or after clipping, whether it uses the
+  viewport, and what a hidden polygon of a strip does to its shared vertices are the model's
+  choices. — `gpu3d/polygon.rs` (`hidden`) — verify by reading RAM_COUNT after strips and cut
+  polygons with one side rendered.
 - **RAM overflow behavior**: what is dropped (the polygon, the vertex, or both), and when bit 13 is
   set. The model drops the whole polygon that does not fit and sets the flag. — `gpu3d/`.
 - **The precision of the lighting products.** GBATEK gives the equation (see "Lighting") but not
@@ -634,6 +665,10 @@ oracle.
   clamped to 31; every division truncates. LIGHT_VECTOR and NORMAL are multiplied by the vector
   matrix at the time they run (a light is not turned again when the matrix later changes). Lights
   are taken from POLYGON_ATTR as latched at BEGIN_VTXS. — `gpu3d/lighting.rs` (`vertex_color`).
+- **BOX_TEST's cycles.** 126 is the measured 126.25 rounded down, from one box under matrices that
+  the measurement did not record; whether the time depends on where the box lies, and where the
+  quarter comes from, is not known. — `gpu3d/cycles.rs` — verify by timing boxes inside, across and
+  outside the view.
 - **NORMAL's cycles** are 9 bus cycles plus one for each enabled light up to 12, a reading of
   GBATEK's "9..12 for 0..4 lights" that has four settings for five light counts. —
   `gpu3d/cycles.rs`.

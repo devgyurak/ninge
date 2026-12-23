@@ -883,6 +883,32 @@ fn given_hold_set_when_a_byte_is_written_then_the_chip_stays_selected_and_otherw
     );
 }
 
+/// WREN and then RDSR with hold set for every byte, the slot written with `between` after each
+/// command, as libnds ends one (`0x0040`: hold alone). Returns RDSR's reply.
+fn status_after_held_wren(between: u32) -> u32 {
+    let mut cart = spi_cart(0x40);
+    spi_write_at::<true>(&mut cart, 0, SPI_DATA, Width::Byte, 0x06);
+    spi_write_at::<true>(&mut cart, 1000, 0, Width::Half, between);
+    spi_write_at::<true>(&mut cart, 1000, 0, Width::Half, spi_cnt(0x40));
+    spi_write_at::<true>(&mut cart, 1000, SPI_DATA, Width::Byte, 0x05);
+    spi_write_at::<true>(&mut cart, 2000, SPI_DATA, Width::Byte, 0x00);
+    spi_peek_at::<true>(&cart, 3000, SPI_DATA, Width::Byte)
+}
+
+#[test]
+fn given_a_held_wren_when_the_slot_is_turned_off_then_it_took_effect_and_the_next_byte_is_a_command()
+ {
+    // The enable and the mode off (libnds), the enable alone off, the mode alone off: WEL is set.
+    let replies = [0x0040, 0x2040, 0x8040].map(status_after_held_wren);
+    assert_eq!(replies, [0x02; 3]);
+}
+
+#[test]
+fn given_a_held_wren_when_the_slot_stays_on_then_the_next_byte_belongs_to_the_same_session() {
+    // WREN ignores further bytes, so RDSR is never decoded and the line floats high.
+    assert_eq!(status_after_held_wren(spi_cnt(0x40)), 0xFF);
+}
+
 #[test]
 fn given_the_slot_not_in_spi_mode_when_a_byte_is_written_then_nothing_happens() {
     let mut cart = spi_cart(0);

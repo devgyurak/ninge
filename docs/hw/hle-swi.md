@@ -10,6 +10,7 @@ the range returns garbage), read; GBATEK "BIOS Function Summary" (the rows of th
 numbers `1Ah`-`1Ch` and the CPUs that have them), read. Two more are recalled from memory of
 GBATEK, not read, so each is under "Unverified": the SWI comment field ("ARM Opcodes ... SWI",
 "THUMB Opcodes ... SWI") and the other DS function numbers ("BIOS Function Summary"). Also
+GBATEK "BIOS Decompression Functions" (BitUnPack and the run-length form), read, and
 `arm-exceptions-modes.md` for the exception entry.
 Used by: `crates/core/src/hle/`, `crates/core/src/bus/memory/mod.rs`,
 `crates/core/src/machine/mod.rs`   Phase: 3 (#27, parts 1 to 3 of 3); SoundBias: 5 (#42); the
@@ -221,8 +222,11 @@ would, and costs one instruction (see "Cost").
 | `0Dh` | Sqrt | `R0` unsigned | `R0` integer square root |
 | `0Eh` | GetCRC16 | `R0` initial value, `R1` address, `R2` length in bytes | `R0` the CRC |
 | `0Fh` | IsDebugger | none | `R0 = 0` |
+| `10h` | BitUnPack | `R0` source, `R1` destination, `R2` unpack information | memory |
 | `11h` | LZ77 to 8-bit writes | `R0` source, `R1` destination | memory |
 | `12h` | LZ77 to 16-bit writes | same | memory |
+| `14h` | Run-length to 8-bit writes | same | memory |
+| `15h` | Run-length to 16-bit writes | same | memory |
 
 **Div.** The quotient is the numerator divided by the denominator, truncated toward zero; the
 remainder has the sign of the numerator; `R3` is the absolute value of the quotient as an
@@ -236,8 +240,16 @@ to the destination, in increasing order. Fill reads one unit at the source and w
 times. The addresses are used with their low bits dropped to the unit size (the bus ignores them,
 `arm9-memory-map.md`, "Alignment"). A count of 0 does nothing. The registers are left as they were.
 
-**CpuFastSet.** The same, but always 32-bit units, and the count is rounded up to a multiple of 8
-words: a count of 9 moves 16 words, a count of 1 fills 8.
+**CpuFastSet.** The same, but always 32-bit units. The count is any number of words: the DS moves
+what is left after the last block of 8 words one word at a time (the GBA rounded the count up to a
+multiple of 8). A count of 5 moves 5 words.
+
+**The ARM7's source check.** On the ARM7 both routines do nothing at all when the source starts or
+ends in the BIOS area (`0000_0000h`-`0000_3FFFh`), so that a program cannot copy the BIOS out. The
+ARM9 has no such check. This and the exact count are GBATEK's ("BIOS Memory Copy"). On a DS Lite
+cleancart.nds (#321) measured CpuFastSet copies of 5 and 13 words on the ARM9 (`ledgerine` item
+`bios-fastset-any-count`) and an ARM7 CpuSet from `1000h` (`bios-arm7-guard`); CpuFastSet's check and
+a source that only ends in the area were not measured.
 
 **GetCRC16.** CRC-16/MODBUS (`cart-header.md`, "The header CRC16") continued from `R0`, over `R2`
 bytes read as halfwords from `R1`: for each halfword the low byte, then the high byte. `R2` is
@@ -267,6 +279,23 @@ reads the memory there, as the BIOS would.
 - `12h` collects output bytes in pairs and writes each pair with one halfword write (the "VRAM"
   form), low byte first. A block copy reads bytes already collected in the pair or already
   written. A size that is odd leaves the last byte unwritten.
+
+**Run-length.** The header is the same, with type 3. The data is a sequence of items, each led by a
+flag byte. Bit 7 set: the next byte is repeated `(flag & 7Fh) + 3` times. Bit 7 clear:
+`(flag & 7Fh) + 1` literal bytes follow. An item that would pass the size is cut at it. `14h` and
+`15h` write as `11h` and `12h` do.
+
+**BitUnPack.** Widens packed units, a 1-bit font to 8-bit tiles for example. `R2` points at the
+source length in bytes (16 bits), the width of a source unit (8 bits: 1, 2, 4 or 8), the width of a
+destination unit (8 bits: 1, 2, 4, 8, 16 or 32) and a word with the offset in bits 0-30 and the zero
+flag in bit 31. The offset is added to every unit that is not zero, and to zero units too if the
+zero flag is set. GBATEK does not give the order: the model takes the units of a source byte from
+bit 0 up and fills the words from bit 0 up, and writes each full word with one word write.
+
+On a DS Lite cleancart.nds (#321) ran two of these on the ARM9 and they passed: `10h` with one byte
+of 1-bit units widened to 8 bits, with and without the zero flag (`ledgerine` item
+`bios-bitunpack-zero`), which confirms the order for these widths; and `14h` with a run of 130 and
+128 literals (`bios-rl-max`). `15h` and the other widths were not run there.
 
 ## The sound table SWIs
 
@@ -476,12 +505,12 @@ checks").
   `R3 = 1`, and for the overflow case the wrapped result (`R0 = 80000000h`, `R1 = 0`,
   `R3 = 80000000h`); both are choices, not findings. — `hle::swi::math::divide` — verify by a
   test ROM on hardware.
-- **CpuSet and CpuFastSet details.** That a count of 0 does nothing, that `R2` bits other than 0-20,
-  24 and 26 are ignored, and that CpuFastSet rounds its count up to a multiple of 8 words are the
-  model's (GBATEK may state the multiple of 8 as a requirement on the caller instead of a
-  round-up). Misaligned addresses are aligned down by the bus; the registers after the call are
-  left unchanged although the BIOS leaves them undefined; the source of a fill at an unaligned
-  address is aligned down. — `hle::swi::copy` — verify likewise.
+- **CpuSet and CpuFastSet details.** That a count of 0 does nothing and that `R2` bits other than
+  0-20, 24 and 26 are ignored are the model's. So is the exact extent of the ARM7's source check:
+  the model takes the end as the address after the last unit, and checks a fill over its whole
+  count although it reads one unit. Misaligned addresses are aligned down by the bus; the registers
+  after the call are left unchanged although the BIOS leaves them undefined; the source of a fill at
+  an unaligned address is aligned down. — `hle::swi::copy` — verify likewise.
 - **GetCRC16.** `R2` bytes are taken as `R2 / 2` halfwords, so an odd length leaves its last byte
   out; only `R0` is set and `R1`-`R3` are left as they were. — `hle::swi::misc` — verify
   likewise.
@@ -494,9 +523,16 @@ checks").
   values are valid, and what the BIOS does on a target equal to the current level, are not
   described by GBATEK. — `hle::swi` — `TODO(hw-unverified)`; verify by a test ROM reading
   SOUNDBIAS from a timer interrupt during the call.
-- **Not implemented.** Sleep (`07h`, `TODO(phase5)`), BitUnPack,
-  Huffman and run-length decompression (`10h`, `13h`-`15h`), the DSi-only numbers, and the other
-  GBA-compatible numbers take the "Unimplemented number" path.
+- **Run-length.** As for LZ77: an item that would pass the size is cut at it, a type other than 3 is
+  decoded anyway, an odd size of the 16-bit form leaves its last byte unwritten, and `15h` reads memory directly and ignores the callbacks in `R3`.
+  — `hle::swi::rle` — verify likewise.
+- **BitUnPack.** A width GBATEK does not list does nothing, a result wider than its destination unit
+  is cut to it, a last word that is not full is not written, and the destination is aligned down.
+  Units are taken and placed from bit 0 up at every width, where only 1 to 8 bits was measured. —
+  `hle::swi::unpack` — verify likewise.
+- **Not implemented.** Sleep (`07h`, `TODO(phase5)`), Huffman decompression (`13h`), the difference
+  filters (`16h`, `18h`, ARM9), the DSi-only numbers, and the other GBA-compatible numbers take the
+  "Unimplemented number" path.
 - **The hardware divider and square root** (`DIVCNT`, `SQRTCNT` at `04000280h`/`040002B0h`, ARM9)
   are not modeled; nothing in the console survey reads them.
 - **Cost.** One instruction per BIOS entry is a model; the real BIOS runs tens of instructions per

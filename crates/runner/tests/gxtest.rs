@@ -11,7 +11,7 @@
 //!   word at `0400_0630h` is `F800_0800h` and the halfword at `0400_0634h` is 0.
 //! - Slot 6: a box of size `0x200` at the corner `-0x100` is, translated, wholly inside the view
 //!   volume: GXSTAT bit 1 is 2. Slot 7: a box at x = `0x3000` is beyond the right plane: 0.
-//! - Slot 8: GXSTAT bit 0 read right after the last BOX_TEST word is 1: the test takes 103 bus
+//! - Slot 8: GXSTAT bit 0 read right after the last BOX_TEST word is 1: the test takes 126 bus
 //!   cycles and is still busy.
 
 use ninge_core::Machine;

@@ -37,18 +37,6 @@ fn given_a_flat_red_quad_when_drawn_then_its_pixels_are_opaque_red() {
 }
 
 #[test]
-fn given_a_back_facing_quad_when_only_the_front_bit_is_set_then_nothing_draws() {
-    let clockwise = vec![
-        vertex(10, 10, 0, RED),
-        vertex(20, 10, 0, RED),
-        vertex(20, 20, 0, RED),
-        vertex(10, 20, 0, RED),
-    ];
-    let ram = scene(&[(OPAQUE | 0x80, clockwise)]);
-    assert_eq!(covered(&draw(&ram, NONE, &regs())), vec![]);
-}
-
-#[test]
 fn given_a_back_facing_quad_when_the_back_bit_is_set_then_it_draws() {
     let clockwise = vec![
         vertex(10, 10, 0, RED),
@@ -258,19 +246,6 @@ fn given_a_scene_when_drawn_through_the_executor_then_it_equals_a_plain_line_loo
     ]);
     let plain = draw_plain(&ram, NONE, &regs());
     assert_eq!(draw(&ram, NONE, &regs()), plain);
-}
-
-#[test]
-fn given_a_quad_with_one_repeated_vertex_when_the_face_bits_are_clear_then_it_is_not_a_line_segment()
- {
-    let repeated = vec![
-        vertex(10, 10, 0, RED),
-        vertex(10, 30, 0, RED),
-        vertex(30, 30, 0, RED),
-        vertex(10, 10, 0, RED),
-    ];
-    let ram = scene(&[(OPAQUE, repeated)]);
-    assert_eq!(covered(&draw(&ram, NONE, &regs())), vec![]);
 }
 
 #[test]

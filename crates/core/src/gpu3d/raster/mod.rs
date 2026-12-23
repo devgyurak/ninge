@@ -31,7 +31,7 @@ use crate::gpu2d::Line3d;
 use resolve::Resolve;
 pub(super) use setup::FRAC;
 use setup::{Clear, PolyDraw, ScreenVertex, Toon};
-pub(super) use setup::{is_segment, is_shadow, is_translucent, is_wire, screen_xy};
+pub(super) use setup::{is_segment, is_shadow, is_translucent, is_wire, renders_side, screen_xy};
 use work::{WorkLine, WorkPixel};
 
 /// One frame's drawing snapshot (`docs/hw/rasterizer.md`, "The model").
@@ -56,7 +56,13 @@ struct LineState {
     translucent: [bool; SCREEN_WIDTH],
     /// The stencil flag shadow polygons set and clear (`rasterizer.md`, "Shadow polygons").
     stencil: [bool; SCREEN_WIDTH],
+    /// The polygon whose opaque pixel was written last, as [`PolyDraw::first`], or [`NO_WRITER`]:
+    /// one that writes a pixel twice does not cover itself (`WorkPixel::under_color6`).
+    writer: [usize; SCREEN_WIDTH],
 }
+
+/// No polygon has written an opaque pixel here yet.
+const NO_WRITER: usize = usize::MAX;
 
 impl Frame {
     /// The snapshot of `scene` under the rendering registers `regs` and DISP3DCNT `disp3dcnt`.
@@ -73,11 +79,14 @@ impl Frame {
             depth: self.clear.depth,
             id: self.clear.id,
             edge: false,
+            under_color6: self.clear.color6,
+            under_alpha: self.clear.alpha,
             fog: self.clear.fog,
         });
         let mut state = LineState {
             translucent: [false; SCREEN_WIDTH],
             stencil: [false; SCREEN_WIDTH],
+            writer: [NO_WRITER; SCREEN_WIDTH],
         };
         if let Some(bitmap) = &self.clear.bitmap {
             rear::fill(y, bitmap, textures, out);
@@ -94,7 +103,7 @@ impl Frame {
     /// Draws every line of `lines` (one per screen line) in two passes through `executor`: the draw
     /// pass fills a work buffer line by line, and once all of it is done the resolve pass makes each
     /// output line from the buffer, which it may read in full. Within a pass the lines are
-    /// independent. The work buffer is made here and dropped here (about 12 bytes a pixel), once
+    /// independent. The work buffer is made here and dropped here (16 bytes a pixel), once
     /// per call and never in the pixel loops.
     pub(crate) fn draw<E: ScanlineExecutor>(
         &self,

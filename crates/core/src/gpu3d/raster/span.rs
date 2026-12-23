@@ -16,7 +16,7 @@ use super::setup::{
     ScreenVertex, Shape, T, Toon,
 };
 use super::texture;
-use super::work::{WorkLine, WorkPixel};
+use super::work::{WorkLine, WorkPixel, blend};
 use crate::bus::Textures;
 use crate::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -174,7 +174,14 @@ fn plot(
     let Some(depth) = depth_test(poly, attrs, iw, out[x].depth) else {
         return;
     };
-    let shaded = shade(poly, attrs, iw, env);
+    let mut shaded = shade(poly, attrs, iw, env);
+    // A wire frame's lines are opaque whatever the texel's alpha is, once that has passed the alpha
+    // test (`textures.md`, "Blending the texel with the vertex colour").
+    // TODO(hw-unverified): the alpha test (so the texel of alpha 0 too), the A3I5 format, shadow
+    // polygons, and the draw order of such a wire frame (`textures.md`, "Unverified").
+    if poly.wire_frame && shaded.alpha > poly.alpha_ref {
+        shaded.alpha = OPAQUE as u8;
+    }
     let Some(translucent) = test_buffers(x, &shaded, poly, state, out) else {
         return;
     };
@@ -327,19 +334,25 @@ fn write(pixel: Passed, site: Site, poly: &PolyDraw, state: &mut LineState, out:
     // two; it is skipped for an opaque pixel, with blending off and over alpha 0 (`rasterizer.md`,
     // "Translucency, draw order and the rear plane").
     let color6 = if blended {
-        let a = u16::from(alpha);
-        // TODO(hw-unverified): the 5-bit formula is applied to 6-bit channels and narrowed after
-        // (`rasterizer.md`, "Unverified").
-        let mix =
-            |new: u8, old: u8| ((u16::from(new) * (a + 1) + u16::from(old) * (31 - a)) / 32) as u8;
-        [0, 1, 2].map(|k| mix(own[k], out[x].color6[k]))
+        blend(own, out[x].color6, alpha)
     } else {
         own
     };
     // A shadow polygon writes no depth in either pass (`rasterizer.md`, "Shadow polygons"). The
     // 6-bit colour narrows to the 15-bit output in the resolve pass (`rasterizer.md`, "The output").
     let write_depth = !poly.pass.shadow() && (!translucent || poly.pass.updates_depth());
+    // What a marked edge blends with (`render-effects.md`, "Anti-aliasing"). TODO(hw-unverified):
+    // that it is what the last opaque pixel covered (`render-effects.md`, "Unverified").
+    // A line segment goes over its pixels twice, so its second write keeps what the first covered.
+    let (under_color6, under_alpha) = if translucent || state.writer[x] == poly.first {
+        (out[x].under_color6, out[x].under_alpha)
+    } else {
+        state.writer[x] = poly.first;
+        (out[x].color6, below)
+    };
     out[x] = WorkPixel {
+        under_color6,
+        under_alpha,
         color6,
         alpha: if blended { alpha.max(below) } else { alpha },
         depth: if write_depth { depth } else { out[x].depth },
@@ -391,7 +404,7 @@ pub(super) fn draw_polygon(
     // colour (`rasterizer.md`), whatever its type.
     match poly.shape {
         Shape::Dot { x, y: dot_y } => {
-            if dot_y == y as i64 {
+            if dot_y == y as i64 && dot_shows(poly, x, out) {
                 // TODO(hw-unverified): a one-dot polygon is all edge (`render-effects.md`,
                 // "Unverified").
                 plot(x, &vs[0].attrs, Site::whole(true), poly, env, state, out);
@@ -400,6 +413,20 @@ pub(super) fn draw_polygon(
         Shape::Wire => wire(poly, vs, row, env, state, out),
         Shape::Fill | Shape::FlatRow => fill(poly, vs, row, env, state, out),
     }
+}
+
+/// Whether a one-dot polygon at column `x` draws. Anti-aliasing hides an opaque one, unless edge
+/// marking is on and the dot's ID differs from the one the buffer holds there
+/// (`render-effects.md`, "Anti-aliasing").
+// TODO(hw-unverified): the exception for edge marking (`render-effects.md`, "Unverified").
+fn dot_shows(poly: &PolyDraw, x: i64, out: &WorkLine) -> bool {
+    let marked = || {
+        usize::try_from(x)
+            .ok()
+            .and_then(|x| out.get(x))
+            .is_some_and(|below| below.id != poly.id)
+    };
+    !poly.antialias || (poly.flag_edges && marked())
 }
 
 /// The interior of an opaque polygon on row `row`.

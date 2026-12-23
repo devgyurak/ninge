@@ -91,7 +91,8 @@ is. So a filled polygon that reaches or passes a border of the screen has an out
 border, on all four sides alike, and the border rule above decides whether it is marked. The
 marking runs over the whole frame after all polygons, the translucent ones included, from the
 frame's ID and depth, so it reads the line above and the line below (the frame's second pass,
-`rasterizer.md`, "Edge marking and fog read neighbours"). A marked pixel takes the edge colour's colour and keeps its alpha.
+`rasterizer.md`, "Edge marking and fog read neighbours"). A marked pixel takes the edge colour's
+colour and keeps its alpha; with anti-aliasing on it is translucent instead (see "Anti-aliasing").
 
 ## Fog (DISP3DCNT bit 7)
 
@@ -160,7 +161,7 @@ neighbours.
 All of the following is a choice of the model (see "Unverified"):
 
 - Anti-aliasing is applied where the pixel is drawn, not in the second pass, and reads no
-  neighbours.
+  neighbours. What it does to a marked edge is the exception: that is part of the edge marking.
 - Only the two pixels at the ends of an opaque, non-wire, non-shadow polygon's span on a line can
   be partial: the pixel that holds the left crossing of the polygon's edge with the line's sample
   height (when the crossing is not on a pixel boundary; this pixel is one the polygon would not
@@ -180,19 +181,25 @@ All of the following is a choice of the model (see "Unverified"):
   pixel boundary (coverage 0), which a polygon without anti-aliasing would have drawn. A vertical
   right edge is not smoothed even when the left one is. The partial pixel at either end carries
   the edge flag of the outline, in place of the whole pixel next to it.
-- The 1-dot polygons, line segments and wire frames are unaffected, so the accident GBATEK
-  describes does not occur. (The model does not reproduce that glitch.)
-- The edge marking colours a pixel and keeps the alpha the buffer holds for it. For a partial edge
-  pixel that is its coverage with blending off, and with blending on the larger of its coverage and
-  the alpha that was there. So a marked edge over nothing, or over something more transparent than
-  its coverage, is translucent, in line with the "accident" GBATEK describes; over an opaque pixel
-  or rear plane with blending on it is opaque (alpha 31) and has the full edge colour, so the
-  accident does not show there.
+- An opaque 1-dot polygon does not draw at all, as GBATEK says and a DS Lite confirmed
+  (cleancart.nds, #321, `aa-opaque-dot-hidden`; the same dot shows with alpha 30, and with
+  anti-aliasing off). It does draw when edge marking is on and its polygon ID differs from the one
+  the buffer holds, the exception GBATEK gives for line segments and wire frames.
+- Line segments and wire frames are unaffected unless edge marking marks them (see below), so the dirty lines GBATEK describes do not occur. The
+  console does drop pixels: it showed 190 of the 192 of an opaque line segment, and all 192 of a
+  translucent one (the same ROM, two runs). Which two is not known.
+- A **marked edge** (see "Edge marking") has an alpha of 16 whatever its coverage is, the accident
+  GBATEK describes. With blending on, the edge colour is blended at that alpha with what the pixel
+  held before its polygon drew it, and keeps the larger alpha; the polygon's own colour is not in the
+  result. With blending off, or over an alpha of 0, it is the edge colour at alpha 16. On a DS Lite
+  the top edge of a grey polygon with a red edge colour over a dark blue rear plane was a mix with
+  some red, not full, and no green, so not the grey (cleancart.nds, #321, `edge-aa-translucent`).
 
 ## The order of the effects
 
 GBATEK gives no order. The model's: the polygons draw into the frame's buffers (colour, alpha,
-depth, ID, edge flag, fog flag; the anti-aliasing is part of this), the edge marking runs, then the fog,
+depth, ID, edge flag, fog flag; the anti-aliasing is part of this, except for marked edges), the edge
+marking runs, then the fog,
 and the result is the 3D layer's colour and alpha. The order is observable: fog after edge marking
 fogs the edge colour too.
 
@@ -242,8 +249,8 @@ fogs the edge colour too.
   pixel's polygon ID in the model, so it changes the neighbours edge marking compares; GBATEK says
   only that such polygons spoil the depth comparison when they do write it. — `gpu3d/raster/span.rs`
   — verify by a test ROM.
-- Whether edge marking keeps a translucent pixel's alpha (the model: yes) and overwrites its
-  colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.
+- Whether edge marking without anti-aliasing keeps a translucent pixel's alpha (the model: yes) and
+  overwrites its colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.
 - How the 24-bit depth meets the 15-bit boundaries (the model: its low 9 bits are dropped, which
   GBATEK does not state; it reads from the sizes of FOG_OFFSET and the step), the interpolation's
   rounding (the
@@ -258,7 +265,9 @@ fogs the edge colour too.
   `gpu3d/raster/fog.rs`, `setup.rs` and `rear.rs` — verify by a test ROM.
 - Everything of the anti-aliasing in "The model": the coverage's definition, its 1/32
   quantization, that only the ends of a span are partial, that horizontal edges stay sharp, that
-  it reads no neighbours, how it blends, and what it does to wire frames and 1-dot polygons. —
+  it reads no neighbours, how it blends, what it does to line segments and wire frames, and that
+  edge marking brings back a 1-dot polygon. A dot that only its texture makes translucent stays
+  visible here; that was not measured. —
   `gpu3d/raster/span.rs` — verify by a test ROM drawing slanted opaque edges over a known
   background, read back through capture.
 - Two opaque polygons that share a sloped edge both draw a partial pixel along it, each blending
@@ -267,10 +276,13 @@ fogs the edge colour too.
   edges that a hardware anti-aliaser may close. — `gpu3d/raster/span.rs` — verify by a test ROM
   with a strip of triangles over a contrasting rear plane.
 - The sliver, alpha test, right-pixel-drop, vertical-right-edge and edge-flag rules listed under
-  "The model" of anti-aliasing, and that GBATEK's "correctly not applied to edge-marked edges" is
-  not modelled (the model smooths every opaque polygon alike). — `gpu3d/raster/span.rs` and
+  "The model" of anti-aliasing, and that a pixel of partial coverage which edge marking does not mark
+  stays smoothed while edge marking is on. — `gpu3d/raster/span.rs` and
   `setup.rs` — verify by a test ROM.
-- How anti-aliasing and edge marking combine (the model: the marked pixel takes the edge colour and
-  keeps the buffer's alpha, which after a blend is the larger of the partial one and the one behind
-  it; no double blending). GBATEK's "alpha = 16 or so?" does not say what the edge lies over. —
-  `gpu3d/raster/` — verify by a test ROM.
+- How anti-aliasing and edge marking combine. The console showed one marked edge with less red than the
+  edge colour and no green. That it is mixed with what is behind the polygon is the model's reading of
+  that; the value 16 is GBATEK's guess (the page of the console runs does not list the colour). That
+  "behind" is what the last opaque polygon drew over, that with blending off the edge has its whole
+  colour at alpha 16, that a translucent pixel drawn later over the edge is
+  lost, and that two overlapping edges do not blend twice (GBATEK says they do) are the model's. —
+  `gpu3d/raster/resolve.rs` (`mark`) — verify by a test ROM that reads such an edge back.

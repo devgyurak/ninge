@@ -25,7 +25,7 @@
 @            (slot 36 + i)
 @   45       all banks off: LDR at the first word of bank A
 @   46       bank A on again: the same LDR (the contents survived)
-@   47       LDR of 0x04000240 with bank A on (VRAMCNT_A..D are write-only)
+@   47       LDR of 0x04000240 with only bank A on (VRAMCNT_A..D read back)
 @   48       progress: the number of the last finished group (1 markers, 2 neighbours,
 @            3 byte stores, 4 disable and re-enable, 5 windows, 6 overlap, 7 invisible,
 @            8 byte stores in windows, 9 moves, 10 the ARM7's steps)

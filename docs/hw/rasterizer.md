@@ -120,7 +120,8 @@ convex polygon, one scanline at a time, between its left and right edge on that 
 GBATEK states these rules and no more:
 
 - The hardware rounds the width and height of every polygon up to at least 1, so a polygon of
-  0x0, 1x0, 0x1 and 1x1 dots all draw as one dot. Only the 0x0 case is subject to the 1-dot depth
+  0x0, 1x0, 0x1 and 1x1 dots all draw as one dot (with anti-aliasing on an opaque one is hidden,
+  `render-effects.md`). Only the 0x0 case is subject to the 1-dot depth
   check (POLYGON_ATTR bit 13 and DISP_1DOT_DEPTH, a W comparison on the vertices; the dot takes
   the colour, depth and texture of the first vertex). That check is the 0x0 case's alone and is
   decided by POLYGON_ATTR bit 13 (set: draw) or, with it clear, by DISP_1DOT_DEPTH (`0400_0610h`,
@@ -159,8 +160,9 @@ draws. The geometry engine stores the vertices in the order they arrived, anti-c
 face as GBATEK defines it, with strips alternating (`geometry-engine.md`, "Primitives and strips").
 A polygon is front facing when its vertices run anti-clockwise as seen on screen with y up. A
 front-facing polygon draws only if bit 7 is set, a back-facing one only if bit 6 is. A line segment
-ignores both bits. A polygon of zero area has no side; GBATEK does not say what it counts as (a
-model choice, see "Unverified").
+ignores both bits. The geometry engine applies the rule before it stores a polygon
+(`geometry-engine.md`, "Hidden sides"), so the rasterizer never sees a hidden one. A polygon of zero
+area has no side; GBATEK does not say what it counts as (a model choice, see "Unverified").
 
 ## Colour along a polygon
 

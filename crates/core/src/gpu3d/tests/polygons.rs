@@ -6,6 +6,7 @@
 //! inside while `-1000h <= x, y, z <= 1000h`.
 
 use super::*;
+use crate::gpu3d::polygon::{Clipped, clip_polygon};
 
 const VTX_16: u32 = 0x23;
 const VTX_10: u32 = 0x24;
@@ -349,6 +350,48 @@ fn given_a_polygon_wholly_outside_when_sent_then_nothing_is_stored() {
         &[(0x3000, 0, 0), (0x4000, 0, 0), (0x3000, 0x100, 0)],
     );
     assert_eq!(read(&gpu, RAM_COUNT, Width::Word), 0);
+}
+
+/// The corners a triangle keeps when its second corner is far beyond one plane, for each plane in
+/// `axes`: an `(axis, sign)` with x, y, z as 0, 1, 2. Returns every new corner on that plane whose
+/// coordinate is not exactly `sign x w`, as `(axis, sign, coordinate, w)`.
+///
+/// The coordinate rises toward the outer corner while its W falls, so the two truncated divisions
+/// round the same value apart: from the inner corner, `1801h x 1000h / 2001h` = 3072.1 becomes 3072
+/// and `1000h - 800h x 1000h / 2001h` becomes 3073.
+fn corners_off_the_plane(axes: &[(usize, i32)]) -> Vec<(usize, i32, i32, i32)> {
+    let at = |v: &Vertex, axis: usize| [v.x, v.y, v.z][axis];
+    axes.iter()
+        .flat_map(|&(axis, sign)| {
+            let mut outer = [0; 3];
+            outer[axis] = 0x1801 * sign;
+            let mut side = [0; 3];
+            side[(axis + 1) % 3] = 0x800;
+            let corners = [
+                clip(0, 0, 0),
+                Vertex {
+                    w: 0x800,
+                    ..clip(outer[0], outer[1], outer[2])
+                },
+                clip(side[0], side[1], side[2]),
+            ];
+            let mut cut = [Vertex::default(); MAX_POLYGON_VERTICES];
+            assert_eq!(clip_polygon(&corners, true, &mut cut), Clipped::Cut(4));
+            cut.into_iter()
+                .take(4)
+                .filter(|v| v.w != W)
+                .map(|v| (axis, sign, at(&v, axis), v.w))
+                .filter(|&(_, sign, coordinate, w)| coordinate != sign * w)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn given_a_corner_of_another_w_beyond_each_plane_when_clipped_then_the_new_corners_lie_on_the_plane()
+ {
+    let off = corners_off_the_plane(&[(0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)]);
+    assert_eq!(off, Vec::new());
 }
 
 #[test]

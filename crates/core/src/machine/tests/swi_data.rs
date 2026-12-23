@@ -126,11 +126,11 @@ fn given_swi_cpuset_when_a_word_is_filled_then_count_words_hold_it() {
 }
 
 #[test]
-fn given_swi_cpufastset_when_nine_words_are_copied_then_sixteen_move() {
+fn given_swi_cpufastset_when_nine_words_are_copied_then_exactly_nine_move() {
     let source: Vec<u32> = (1..=20).collect();
     let m = arm9_with_source(&source, 0x0C, [SRC, DST, 9, 0]);
-    let words = [60, 64].map(|o| m.inspect().arm9_peek32(DST + o));
-    assert_eq!(words, [16, 0]);
+    let words = [32, 36].map(|o| m.inspect().arm9_peek32(DST + o));
+    assert_eq!(words, [9, 0]);
 }
 
 /// An ARM7 that has run `swi number` with `r0`, `r1` and `r2` set, after `word` was written at

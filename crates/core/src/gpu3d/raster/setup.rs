@@ -142,9 +142,8 @@ pub(super) struct PolyDraw {
     /// Anti-aliasing is on and the polygon is one it applies to: opaque, not a wire frame or a line
     /// segment (unless that is one dot), not a shadow polygon (`render-effects.md`,
     /// "Anti-aliasing"). TODO(hw-unverified): these exclusions are the model's; GBATEK says wire
-    /// frames are affected by accident, and that edge-marked edges are not smoothed (the model
-    /// smooths them like any other and lets edge marking keep the partial alpha;
-    /// `render-effects.md`, "Unverified").
+    /// frames are affected by accident (`render-effects.md`, "Unverified"). Edge marking replaces
+    /// what this does to a marked edge.
     pub(super) antialias: bool,
     /// A polygon of alpha 0, whose lines are opaque whatever its texture's alpha is (`textures.md`,
     /// "Blending the texel with the vertex colour"). A line segment of another alpha is not one.
@@ -569,6 +568,8 @@ fn mark_new_volumes(polygons: &mut [PolyDraw]) {
 fn resolve_from(regs: &RenderRegs, disp3dcnt: u16) -> Resolve {
     Resolve {
         edge_marking: disp3dcnt & disp3dcnt::EDGE_MARKING != 0,
+        antialias: disp3dcnt & disp3dcnt::ANTIALIAS != 0,
+        blend: disp3dcnt & disp3dcnt::BLEND != 0,
         // TODO(hw-unverified): the edge colours widen to 6 bits as a vertex colour does
         // (`render-effects.md`, "Unverified").
         edge_color: regs.edge_color.map(rgb6),

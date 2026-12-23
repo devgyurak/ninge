@@ -7,7 +7,7 @@
 //! of how a `ScanlineExecutor` schedules them.
 
 use super::fog::Fog;
-use super::work::{WorkLine, WorkPixel};
+use super::work::{WorkLine, WorkPixel, blend};
 use crate::SCREEN_WIDTH;
 use crate::gpu2d::{Line3d, Pixel3d};
 
@@ -16,6 +16,9 @@ use crate::gpu2d::{Line3d, Pixel3d};
 pub(super) struct Resolve {
     /// DISP3DCNT bit 5.
     pub(super) edge_marking: bool,
+    /// DISP3DCNT bit 4 and bit 3: with the first a marked edge is translucent, with both it blends.
+    pub(super) antialias: bool,
+    pub(super) blend: bool,
     /// EDGE_COLOR 0-7 as 6-bit channels.
     pub(super) edge_color: [[u8; 3]; 8],
     /// The polygon ID and depth of the rear plane, which a neighbour beyond the screen border has.
@@ -53,10 +56,29 @@ fn is_edge(work: &[WorkLine], cfg: &Resolve, pixel: &WorkPixel, x: usize, y: usi
     })
 }
 
-/// Makes output line `y` from `work`: an edge pixel takes the colour of its polygon ID and keeps
-/// its alpha, then each 6-bit channel narrows to the 15-bit colour of [`Pixel3d`] by dropping the
+/// The alpha of a marked edge with anti-aliasing on, GBATEK's "alpha = 16 or so"
+/// (`render-effects.md`, "Anti-aliasing").
+// TODO(hw-unverified): the exact value (`render-effects.md`, "Unverified").
+const EDGE_ALPHA: u8 = 16;
+
+/// Paints the marked edge pixel `shown` with the colour of its polygon ID. It keeps its alpha, but
+/// with anti-aliasing on it is translucent: it lies over what the pixel held before its polygon.
+// TODO(hw-unverified): an edge pixel keeps its alpha without anti-aliasing (`render-effects.md`,
+// "Unverified").
+fn mark(shown: &mut WorkPixel, cfg: &Resolve) {
+    let edge = cfg.edge_color[usize::from(shown.id >> 3)];
+    (shown.color6, shown.alpha) = match (cfg.antialias, cfg.blend && shown.under_alpha != 0) {
+        (false, _) => (edge, shown.alpha),
+        (true, false) => (edge, EDGE_ALPHA),
+        (true, true) => (
+            blend(edge, shown.under_color6, EDGE_ALPHA),
+            EDGE_ALPHA.max(shown.under_alpha),
+        ),
+    };
+}
+
+/// Makes output line `y` from `work`: an edge pixel is painted ([`mark`]), then each 6-bit channel narrows to the 15-bit colour of [`Pixel3d`] by dropping the
 /// low bit (`rasterizer.md`, "The output"). A line `work` does not have is left as it is.
-// TODO(hw-unverified): an edge pixel keeps its alpha (`render-effects.md`, "Unverified").
 pub(super) fn resolve_line(y: usize, work: &[WorkLine], cfg: &Resolve, out: &mut Line3d) {
     let Some(line) = work.get(y) else { return };
     let narrow = |c: u8| u16::from(c >> 1);
@@ -65,7 +87,7 @@ pub(super) fn resolve_line(y: usize, work: &[WorkLine], cfg: &Resolve, out: &mut
         let marked = cfg.edge_marking && pixel.edge && is_edge(work, cfg, pixel, x, y);
         let mut shown = *pixel;
         if marked {
-            shown.color6 = cfg.edge_color[usize::from(pixel.id >> 3)];
+            mark(&mut shown, cfg);
         }
         // Fog follows the edge marking, so it fogs the edge colour too (`render-effects.md`, "The
         // order of the effects"). TODO(hw-unverified): that order.

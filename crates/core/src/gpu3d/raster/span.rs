@@ -16,7 +16,7 @@ use super::setup::{
     ScreenVertex, Shape, T, Toon,
 };
 use super::texture;
-use super::work::{WorkLine, WorkPixel};
+use super::work::{WorkLine, WorkPixel, blend};
 use crate::bus::Textures;
 use crate::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -334,19 +334,25 @@ fn write(pixel: Passed, site: Site, poly: &PolyDraw, state: &mut LineState, out:
     // two; it is skipped for an opaque pixel, with blending off and over alpha 0 (`rasterizer.md`,
     // "Translucency, draw order and the rear plane").
     let color6 = if blended {
-        let a = u16::from(alpha);
-        // TODO(hw-unverified): the 5-bit formula is applied to 6-bit channels and narrowed after
-        // (`rasterizer.md`, "Unverified").
-        let mix =
-            |new: u8, old: u8| ((u16::from(new) * (a + 1) + u16::from(old) * (31 - a)) / 32) as u8;
-        [0, 1, 2].map(|k| mix(own[k], out[x].color6[k]))
+        blend(own, out[x].color6, alpha)
     } else {
         own
     };
     // A shadow polygon writes no depth in either pass (`rasterizer.md`, "Shadow polygons"). The
     // 6-bit colour narrows to the 15-bit output in the resolve pass (`rasterizer.md`, "The output").
     let write_depth = !poly.pass.shadow() && (!translucent || poly.pass.updates_depth());
+    // What a marked edge blends with (`render-effects.md`, "Anti-aliasing"). TODO(hw-unverified):
+    // that it is what the last opaque pixel covered (`render-effects.md`, "Unverified").
+    // A line segment goes over its pixels twice, so its second write keeps what the first covered.
+    let (under_color6, under_alpha) = if translucent || state.writer[x] == poly.first {
+        (out[x].under_color6, out[x].under_alpha)
+    } else {
+        state.writer[x] = poly.first;
+        (out[x].color6, below)
+    };
     out[x] = WorkPixel {
+        under_color6,
+        under_alpha,
         color6,
         alpha: if blended { alpha.max(below) } else { alpha },
         depth: if write_depth { depth } else { out[x].depth },

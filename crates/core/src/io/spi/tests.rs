@@ -439,6 +439,7 @@ const PANEL: Option<Touch> = Some(Touch { x: 100, y: 50 });
 fn write_with(spi: &mut Spi, now: u64, offset: u32, value: u32, input: &Input) {
     let cx = Cx {
         now,
+        floor: now,
         host: input,
         rom: &[],
         lines: Lines {

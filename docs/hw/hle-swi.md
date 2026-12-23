@@ -134,7 +134,7 @@ target and the next queued event, so an event its last instruction queued (a tim
 before the wait) still fires on time.
 
 A DMA unit can write HALTCNT as well (it is an ordinary ARM7-side write). The ARM7 halts when the
-transfer ends, not after its next instruction, because a DMA unit runs in the gap between two
+unit is written, not after its next instruction, because a DMA unit runs in the gap between two
 instructions; this is the model's order, as GBATEK does not describe it (see "Unverified").
 
 ## The wait SWIs
@@ -470,7 +470,7 @@ on (`scheduler.md`, "Savestate checks").
 - **The SWI number is read with a normal load.** If `LR - 2` points at an I/O register the read has
   its side effect, as the BIOS's own load would; the model does not use a side-effect-free peek.
   — `hle::bios::software_interrupt` — verify likewise.
-- **A DMA write to HALTCNT.** That the ARM7 halts once the transfer ends is the model's order, not
+- **A DMA write to HALTCNT.** That the ARM7 halts once the unit is written is the model's order, not
   from GBATEK. — `Machine::run_dma` in `crates/core/src/machine/events.rs`
   (`Machine::with_arm7_bus`) — verify by a test ROM on hardware that DMAs a halt byte.
 - **Interrupt before BIOS trap.** A pending, unmasked IRQ is taken before the BIOS trap at a

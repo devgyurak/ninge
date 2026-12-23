@@ -7,7 +7,7 @@ mod direct_boot;
 mod swi;
 
 pub use bios::SwiRecord;
-pub(crate) use bios::{BiosState, enter};
+pub(crate) use bios::{BiosState, enter, is_next};
 pub(crate) use direct_boot::boot;
 
 #[cfg(test)]

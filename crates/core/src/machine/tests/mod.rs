@@ -9,6 +9,7 @@ mod bios;
 mod boot;
 mod cart;
 mod dma;
+mod dma_time;
 mod gx;
 mod halt;
 mod input;

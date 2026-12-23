@@ -176,6 +176,7 @@ impl Io {
     ) -> u32 {
         let cx = Cx {
             now,
+            floor: now,
             host: &self.input,
             rom,
             lines: self.lines(),
@@ -195,6 +196,7 @@ impl Io {
     ) -> u32 {
         let cx = Cx {
             now: at.now,
+            floor: at.floor,
             host: &self.input,
             rom: at.rom,
             lines: self.lines(),
@@ -225,6 +227,7 @@ impl Io {
     ) -> Written {
         let cx = Cx {
             now: at.now,
+            floor: at.floor,
             host: &self.input,
             rom: at.rom,
             lines: self.lines(),
@@ -296,9 +299,8 @@ impl Io {
     /// Replaces the event of each slot of `port`'s device in `mask` (bit n = slot n) with one at
     /// the time the slot is next due, if it has one. The event never lies before `floor`: a
     /// timer an ARM7 write started while it lagged the master clock can compute a time already
-    /// past, and the queue's invariant (`scheduler.md`, "Savestate checks") holds events at `now`
-    /// or later. The timer keeps its own tick grid, so only the IRQ is late (`timers.md`,
-    /// "Model").
+    /// past. The timer keeps its own tick grid, so only the IRQ is late (`timers.md`, "Model").
+    /// A DMA channel's events are the exception: the channel keeps their time.
     fn schedule_slots<const ARM9: bool>(
         &self,
         scheduler: &mut Scheduler,
@@ -317,6 +319,12 @@ impl Io {
                 };
                 scheduler.cancel(kind);
                 let due = device_call!(self, ARM9, port, ref, slot_due(slot), None);
+                // A DMA channel keeps the time of its own event, floored where the time was set:
+                // the end of its transfer, or the time its start was queued for. Both can lie
+                // before `now` in a round a stop interrupted, and a load must queue them where
+                // they were, or they change places with the line events between (`scheduler.md`,
+                // "Savestate checks").
+                let floor = if matches!(port, Port::Dma) { 0 } else { floor };
                 if let Some(time) = due {
                     scheduler.schedule(time.max(floor), kind);
                 }
@@ -386,10 +394,11 @@ impl Io {
     }
 
     /// `trigger` happened at master time `time`: every channel of both CPUs that waits for it is
-    /// queued to start, the ARM9's first, each in channel order. The event is never before the
-    /// master clock (`scheduler.md`, "Savestate checks"). The line events (VBlank, HBlank, the
-    /// start of a frame, the main-memory display) call this directly: they come from the
-    /// scheduler's own line events, not from a device, so they are not a [`Signal`].
+    /// queued to start, the ARM9's first, each in channel order. The event is queued no earlier
+    /// than the master clock, and the channel keeps its time (`dma.md`, "Model"). The line events
+    /// (VBlank, HBlank, the start of a frame, the main-memory display) call this directly: they
+    /// come from the scheduler's own line events, not from a device, so they are not a
+    /// [`Signal`].
     pub(crate) fn trigger_dma(&mut self, scheduler: &mut Scheduler, trigger: Trigger, time: u64) {
         self.start_dma(scheduler, Some(trigger), Some(trigger), time);
     }
@@ -403,44 +412,34 @@ impl Io {
         arm7: Option<Trigger>,
         time: u64,
     ) {
+        // The channels keep the time their start is queued for, so a load queues it there again.
         let floor = time.max(scheduler.now());
-        let queued9 = arm9.map_or(0, |trigger| self.dma9.trigger(trigger, time));
-        let queued7 = arm7.map_or(0, |trigger| self.dma7.trigger(trigger, time));
+        let queued9 = arm9.map_or(0, |trigger| self.dma9.trigger(trigger, floor));
+        let queued7 = arm7.map_or(0, |trigger| self.dma7.trigger(trigger, floor));
         self.schedule_slots::<true>(scheduler, Port::Dma, queued9, floor);
         self.schedule_slots::<false>(scheduler, Port::Dma, queued7, floor);
     }
 
-    /// The transfer of a CPU's channel ended at `end`: the channel repeats or is disabled, and
-    /// its IRQ is raised (`dma.md`, "The end of a transfer").
-    pub(crate) fn dma_finished(
+    /// The units of a CPU's transfer have moved, which left its addresses at `end`; `stall` is how long
+    /// a full geometry FIFO held them up. The channel's end event is queued for when the transfer has had
+    /// its time on the bus (`dma.md`, "How long a transfer takes").
+    // TODO(hw-unverified): a burst into a full FIFO lasts until the engine took its last word, and the
+    // next one starts at its end (`geometry-engine.md`, "Unverified").
+    pub(crate) fn dma_moved(
         &mut self,
         scheduler: &mut Scheduler,
         transfer: &Transfer,
         end: End,
-        arm9_held_until: u64,
+        stall: u64,
     ) {
-        let effect = if transfer.arm9 {
-            self.dma9.finish(transfer, end)
+        let now = scheduler.now();
+        let cycles = transfer.duration().max(stall);
+        if transfer.arm9 {
+            let moved = self.dma9.moved(transfer, end, now, cycles);
+            self.schedule_slots::<true>(scheduler, Port::Dma, moved, now);
         } else {
-            self.dma7.finish(transfer, end)
-        };
-        self.request_irq(effect.requests);
-        // A burst into the geometry FIFO ended with the FIFO still less than half full: the channel
-        // goes on, once the burst's words have gone by at a bus cycle each. The pause keeps a channel
-        // that never fills the FIFO from restarting at the very same time for ever.
-        // TODO(hw-unverified): one word a bus cycle (`geometry-engine.md`, "Unverified").
-        if transfer.is_geometry_burst()
-            && self
-                .held_signals::<true>()
-                .contains(Signal::GeometryFifoHalf)
-        {
-            // The next burst waits for its words to have gone by and for the ARM9 hold the burst
-            // may have caused (a DMA that stalled paused the ARM9 with it).
-            let time = scheduler
-                .now()
-                .saturating_add(transfer.duration())
-                .max(arm9_held_until);
-            self.route(scheduler, Signals::of(Signal::GeometryFifoHalf), time);
+            let moved = self.dma7.moved(transfer, end, now, cycles);
+            self.schedule_slots::<false>(scheduler, Port::Dma, moved, now);
         }
     }
 

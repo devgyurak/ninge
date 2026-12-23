@@ -80,8 +80,8 @@ a register it counts 47. Other costs could give 47 too.
 - A misaligned word or halfword is timed at the aligned address the bus sees.
 - The routines of the BIOS that are done in one step (`hle-swi.md`) have their own cost, whatever
   memory they touch.
-- A DMA unit and a sound capture take no time yet and do not disturb the CPU's run of fetches
-  (`dma.md`).
+- A DMA has the bus for its own time (`dma.md`, "How long a transfer takes"); the CPU's run of fetches goes
+  on after it as if it had not been there. A sound capture takes no time.
 
 ## Unverified
 

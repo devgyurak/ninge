@@ -325,3 +325,37 @@ fn given_an_itcm_smaller_than_a_page_when_code_leaves_it_then_the_opcode_goes_to
     let cycles = arm9_cycles(&with_tcms(0), &[Fetch(0x1FC, 4), Fetch(0x200, 4)]);
     assert_eq!(cycles, 8);
 }
+
+// -------------------------------------------------------------------------------- DMA
+
+/// Every ARM9 word (`true`) or halfword transfer whose bus cycles differ from the expected number.
+fn wrong_dma_cycles(cases: &[(bool, u32, u32, u32, u64)]) -> Vec<(u32, u32, u32, u64, u64)> {
+    cases
+        .iter()
+        .map(|&(word, from, to, count, want)| {
+            let got = dma_cycles(true, from, to, count, word) / 2;
+            (from, to, count, got, want)
+        })
+        .filter(|(.., got, want)| got != want)
+        .collect()
+}
+
+#[test]
+fn given_each_pair_of_memories_when_an_arm9_dma_moves_units_then_the_cycles_are_the_notes() {
+    // `dma.md`, "How long a transfer takes": 2 cycles, and the reads and the writes.
+    let wrong = wrong_dma_cycles(&[
+        (true, MAIN, MAIN, 32_768, 2 + 32_768 * 18),
+        (false, MAIN, MAIN, 4, 2 + 4 * 16),
+        (true, MAIN, WRAM, 4, 2 + (9 + 3 * 2) + (4 + 3)),
+        (true, MAIN, VRAM, 4, 2 + (9 + 3 * 2) + (5 + 3 * 2)),
+        (false, IO, 0x0500_0000, 4, 2 + (4 + 3) + (4 + 3)),
+        (true, WRAM, 0x0500_0000, 1, 2 + 4 + 5),
+    ]);
+    assert_eq!(wrong, vec![]);
+}
+
+#[test]
+fn given_an_arm7_dma_when_it_moves_words_then_no_first_access_waits_3_cycles_more() {
+    let cycles = dma_cycles(false, WRAM, VRAM, 4, true) / 2;
+    assert_eq!(cycles, 2 + 4 + 4 * 2);
+}

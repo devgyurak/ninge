@@ -21,6 +21,13 @@ impl Machine {
             .write_cp15(1, 0, 0, control | 1 << 12 | 1 << 2 | 1);
     }
 
+    /// As [`Machine::cache_everything`], but the registers are reached over the bus, as in a program: a
+    /// region over the I/O area, 16 MiB at 04000000h, is not cached.
+    pub(crate) fn cache_everything_but_io(&mut self) {
+        self.arm9.write_cp15(6, 1, 0, 0x0400_0000 | 23 << 1 | 1);
+        self.cache_everything();
+    }
+
     /// The ARM9's bus at the master clock, with the TCM as CP15 has it.
     pub(crate) fn bus9(&mut self) -> Arm9View<'_> {
         let tcm = TcmConfig::from_cp15(self.arm9.cp15());

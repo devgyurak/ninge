@@ -51,6 +51,14 @@ const fn fill(n: u32) -> u32 {
     0x30 + 4 * n
 }
 
+/// Runs what follows the units of `t`, which left the addresses in `end`: they take the bus for their
+/// time, and then the transfer ends.
+fn complete<const ARM9: bool>(dma: &mut Dma<ARM9>, t: &Transfer, end: End) -> Effect {
+    dma.moved(t, end, 0, t.duration());
+    let end = dma.ends(usize::from(t.channel));
+    dma.finish(usize::from(t.channel), end)
+}
+
 const MAIN: u32 = 0x0200_0000;
 const OTHER: u32 = 0x0300_0000;
 
@@ -490,7 +498,7 @@ fn given_a_geometry_fifo_channel_when_a_burst_ends_with_words_left_then_it_waits
         ENABLE | IRQ | WORD | timing9(7) | 300,
         Trigger::GeometryFifo,
     );
-    let effect = dma.finish(&t, t.run(&mut MockBus::default()));
+    let effect = complete(&mut dma, &t, t.run(&mut MockBus::default()));
     let next = dma.trigger(Trigger::GeometryFifo, 0);
     let again = dma.begin(0).map(|t| t.count);
     assert_eq!(
@@ -510,7 +518,7 @@ fn three_bursts(dma: &mut Arm9Dma) -> Vec<u32> {
         .map(|_| {
             dma.trigger(Trigger::GeometryFifo, 0);
             let t = dma.begin(0).expect("a burst");
-            dma.finish(&t, t.run(&mut MockBus::default()));
+            complete(dma, &t, t.run(&mut MockBus::default()));
             t.count
         })
         .collect()
@@ -556,7 +564,7 @@ fn given_a_geometry_fifo_channel_without_repeat_when_it_finishes_then_enable_cle
     let mut dma = Arm9Dma::new();
     let control = ENABLE | IRQ | WORD | timing9(7) | 4;
     let t = started_by(&mut dma, 1, MAIN, OTHER, control, Trigger::GeometryFifo);
-    let effect = dma.finish(&t, END);
+    let effect = complete(&mut dma, &t, END);
     assert_eq!(
         (read32(&dma, cnt(1)) >> 31, effect.requests.arm9),
         (0, 1 << 9)
@@ -569,7 +577,7 @@ fn given_a_geometry_fifo_channel_with_repeat_when_it_finishes_then_it_stays_enab
     let mut dma = Arm9Dma::new();
     let control = ENABLE | REPEAT | WORD | timing9(7) | 4;
     let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::GeometryFifo);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     let restarted = dma.trigger(Trigger::GeometryFifo, 0);
     assert_eq!(
         (read32(&dma, cnt(0)) >> 31, restarted, dma.pending(0)),
@@ -1211,13 +1219,13 @@ fn finish_failures<const A: bool>(control: u32, want: fn(u32) -> u32) -> Vec<(u3
         .filter_map(|ch| {
             let mut dma = Dma::<A>::new();
             let t = started(&mut dma, ch, MAIN, OTHER, control);
-            let effect = dma.finish(&t, END);
+            let effect = complete(&mut dma, &t, END);
             let got = (ch, effect.requests.arm9, effect.requests.arm7);
             let (want9, want7) = match A {
                 true => (want(ch), 0),
                 false => (0, want(ch)),
             };
-            (got != (ch, want9, want7) || effect.reschedule != 0).then_some(got)
+            (got != (ch, want9, want7) || effect.reschedule != 1 << ch).then_some(got)
         })
         .collect()
 }
@@ -1256,7 +1264,7 @@ fn given_a_one_shot_channel_when_it_finishes_then_enable_clears_and_the_other_bi
     let mut dma = Arm9Dma::new();
     let control = ENABLE | IRQ | WORD | dest(1) | source(2) | timing9(1) | 6;
     let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::VBlank);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     assert_eq!(
         (
             dma.control(0),
@@ -1273,7 +1281,7 @@ fn given_a_repeating_vblank_channel_when_it_finishes_then_enable_stays_and_the_n
     let mut dma = Arm9Dma::new();
     let control = ENABLE | REPEAT | timing9(1) | 5;
     let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::VBlank);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     assert_eq!(
         (
             read32(&dma, cnt(0)) >> 31,
@@ -1292,7 +1300,7 @@ fn given_a_repeating_channel_when_it_finishes_then_the_count_reloads_and_the_sou
     let control = ENABLE | REPEAT | timing9(1) | 5;
     let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::VBlank);
     write32(&mut dma, cnt(0), ENABLE | REPEAT | timing9(1) | 9);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     dma.trigger(Trigger::VBlank, 0);
     let next = dma.begin(0).expect("restarted by the trigger");
     assert_eq!(
@@ -1307,7 +1315,7 @@ fn given_a_repeating_channel_with_destination_control_3_when_it_finishes_then_th
     let mut dma = Arm9Dma::new();
     let control = ENABLE | REPEAT | dest(3) | timing9(1) | 5;
     let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::VBlank);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     dma.trigger(Trigger::VBlank, 0);
     let next = dma.begin(0).expect("restarted by the trigger");
     assert_eq!((next.source, next.destination), (END.source, OTHER));
@@ -1319,7 +1327,7 @@ fn given_a_repeating_arm7_channel_with_count_zero_when_it_finishes_then_the_coun
     let mut dma = Arm7Dma::new();
     let control = ENABLE | REPEAT | timing7(1);
     let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::VBlank);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     dma.trigger(Trigger::VBlank, 0);
     assert_eq!(dma.begin(0).expect("restarted").count, 0x4000);
 }
@@ -1329,7 +1337,7 @@ fn given_an_immediate_channel_with_repeat_when_it_finishes_then_enable_clears_un
     // TODO(hw-unverified): `dma.md` "Unverified": repeat is ignored for Immediate.
     let mut dma = Arm9Dma::new();
     let t = started(&mut dma, 0, MAIN, OTHER, ENABLE | REPEAT | 5);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     assert_eq!(
         (read32(&dma, cnt(0)) >> 31, dma.trigger(Trigger::VBlank, 0)),
         (0, 0)
@@ -1343,7 +1351,7 @@ fn given_a_repeating_channel_disabled_during_its_transfer_when_it_finishes_then_
     let control = ENABLE | REPEAT | timing9(1) | 5;
     let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::VBlank);
     write32(&mut dma, cnt(0), REPEAT | timing9(1) | 5);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     assert_eq!(
         (read32(&dma, cnt(0)) >> 31, dma.trigger(Trigger::VBlank, 0)),
         (0, 0)
@@ -1357,7 +1365,7 @@ fn given_a_channel_disabled_during_its_transfer_when_it_finishes_then_the_irq_is
     let mut dma = Arm9Dma::new();
     let t = started(&mut dma, 0, MAIN, OTHER, ENABLE | IRQ | 5);
     write32(&mut dma, cnt(0), IRQ | 5);
-    let effect = dma.finish(&t, END);
+    let effect = complete(&mut dma, &t, END);
     assert_eq!(effect.requests, Requests::for_cpu::<true>(IF_DMA0));
 }
 
@@ -1367,7 +1375,7 @@ fn given_a_transfer_for_a_channel_past_the_last_when_it_finishes_then_nothing_ha
     let mut t = started(&mut dma, 0, MAIN, OTHER, ENABLE | IRQ | 1);
     t.channel = 4;
     let before = dma.clone();
-    let effect = dma.finish(&t, END);
+    let effect = complete(&mut dma, &t, END);
     assert_eq!((effect, dma), (Effect::default(), before));
 }
 
@@ -1591,15 +1599,15 @@ fn given_a_transfer_that_clears_and_sets_its_own_enable_when_it_finishes_then_th
     let t = started(&mut dma, 0, MAIN, OTHER, ENABLE | 4);
     write32(&mut dma, cnt(0), 0);
     write32(&mut dma, cnt(0), ENABLE | 4);
-    let effect = dma.finish(&t, END);
+    let effect = complete(&mut dma, &t, END);
     assert_eq!(
         (
-            effect,
+            effect.requests,
             dma.pending(0),
             dma.control(0) >> 31,
             dma.is_well_formed()
         ),
-        (Effect::default(), true, 1, true)
+        (Requests::default(), true, 1, true)
     );
 }
 
@@ -1612,7 +1620,7 @@ fn given_a_vblank_transfer_that_re_arms_its_own_channel_when_it_finishes_then_th
     write32(&mut dma, sad(0), MAIN + 0x40);
     write32(&mut dma, cnt(0), 0);
     write32(&mut dma, cnt(0), control);
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     let relatched = dma.begin(0);
     let next = dma.trigger(Trigger::VBlank, 0);
     let t2 = dma.begin(0).map(|t| t.source);
@@ -1629,7 +1637,7 @@ fn given_a_transfer_that_re_arms_its_own_channel_with_the_irq_bit_when_it_finish
     let t = started(&mut dma, 1, MAIN, OTHER, ENABLE | IRQ | 4);
     write32(&mut dma, cnt(1), 0);
     write32(&mut dma, cnt(1), ENABLE | IRQ | 4);
-    let effect = dma.finish(&t, END);
+    let effect = complete(&mut dma, &t, END);
     assert_eq!(effect.requests.arm9, DMA0_IRQ << 1);
 }
 
@@ -1800,7 +1808,8 @@ fn requests_to_finish(count: u32, extra: u32) -> (u32, u32, u32) {
             break;
         }
         let t = dma.begin(0).expect("the trigger queued a start");
-        let effect = dma.finish(
+        let effect = complete(
+            &mut dma,
             &t,
             End {
                 source: t.source,
@@ -1837,7 +1846,8 @@ fn given_a_card_channel_with_units_left_when_a_unit_finishes_then_it_stays_enabl
         ENABLE | WORD | CARD9 | 3,
         Trigger::CardWord { arm9: true },
     );
-    dma.finish(
+    complete(
+        &mut dma,
         &t,
         End {
             source: MAIN + 4,
@@ -1863,7 +1873,7 @@ fn given_a_repeating_card_channel_when_its_last_unit_finishes_then_it_waits_for_
         ENABLE | WORD | REPEAT | CARD9 | 1,
         Trigger::CardWord { arm9: true },
     );
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     assert_eq!(dma.trigger(Trigger::CardWord { arm9: true }, 0), 0b1);
 }
 
@@ -1878,7 +1888,7 @@ fn given_a_card_channel_without_repeat_when_its_last_unit_finishes_then_it_is_di
         ENABLE | WORD | CARD9 | 1,
         Trigger::CardWord { arm9: true },
     );
-    dma.finish(&t, END);
+    complete(&mut dma, &t, END);
     assert_eq!(dma.control(0) >> 31, 0);
 }
 
@@ -1905,4 +1915,138 @@ fn given_a_write_to_a_fill_register_when_it_returns_then_it_does_not_ask_for_a_r
 fn given_a_write_to_a_channel_register_when_it_returns_then_it_does_not_ask_for_the_requests() {
     let mut dma = Dma::<true>::new();
     assert!(!write32(&mut dma, cnt(1), 1).recheck_held_requests);
+}
+
+// ----------------------------------------------- the time a transfer takes (`dma.md`, "Model")
+
+/// Channel `ch` armed for an Immediate word copy whose units have moved at `now` and take `cycles`.
+fn under_way(dma: &mut Arm9Dma, ch: u32, now: u64, cycles: u64) {
+    let t = started(dma, ch, MAIN, OTHER, ENABLE | IRQ | 4);
+    dma.moved(&t, END, now, cycles);
+}
+
+#[test]
+fn given_a_transfer_whose_units_moved_when_its_slot_is_read_then_it_is_due_at_the_end_and_busy() {
+    let mut dma = Arm9Dma::new();
+    under_way(&mut dma, 0, 100, 50);
+    assert_eq!(
+        (dma.slot_due(0), dma.control(0) >> 31, dma.bus_taken_until()),
+        (Some(150), 1, 150)
+    );
+}
+
+#[test]
+fn given_a_transfer_under_way_when_its_slot_fires_then_it_ends_with_its_irq_and_frees_the_bus() {
+    let mut dma = Arm9Dma::new();
+    under_way(&mut dma, 0, 100, 50);
+    let fired = dma.slot_fire(0, 150);
+    assert_eq!(
+        (
+            fired.effect.requests,
+            fired.transfer,
+            dma.control(0) >> 31,
+            dma.bus_taken_until()
+        ),
+        (Requests::for_cpu::<true>(IF_DMA0), None, 0, 0)
+    );
+}
+
+#[test]
+fn given_channel_1_under_way_when_channel_0_moves_its_units_then_channel_1_ends_that_much_later() {
+    let mut dma = Arm9Dma::new();
+    under_way(&mut dma, 1, 100, 50);
+    let t = started(&mut dma, 0, MAIN, OTHER, ENABLE | 4);
+    let moved = dma.moved(&t, END, 120, 30);
+    assert_eq!((moved, dma.ends(0), dma.ends(1)), (0b11, 150, 180));
+}
+
+#[test]
+fn given_channel_0_under_way_when_the_start_of_channel_1_fires_then_it_waits_for_channel_0s_end() {
+    let mut dma = Arm9Dma::new();
+    under_way(&mut dma, 0, 100, 50);
+    arm(&mut dma, 1, MAIN, OTHER, ENABLE | 4);
+    let fired = dma.slot_fire(1, 120);
+    assert_eq!(
+        (fired.transfer, fired.effect.reschedule, dma.slot_due(1)),
+        (None, 0b10, Some(150))
+    );
+}
+
+#[test]
+fn given_channel_0s_end_still_to_fire_when_the_start_of_channel_1_fires_after_it_then_it_is_due_when_it_fired()
+ {
+    // Channel 0's end event is due and fires after this one: the start waits for the next round,
+    // and its event is never before the time this one fired at (`dma.md`, "Model").
+    let mut dma = Arm9Dma::new();
+    under_way(&mut dma, 0, 100, 50);
+    arm(&mut dma, 1, MAIN, OTHER, ENABLE | 4);
+    let fired = dma.slot_fire(1, 170);
+    assert_eq!(
+        (fired.transfer, fired.effect.reschedule, dma.slot_due(1)),
+        (None, 0b10, Some(170))
+    );
+}
+
+#[test]
+fn given_an_immediate_channel_when_a_write_enables_it_then_its_start_is_due_at_the_writes_floor_and_survives_a_save()
+ {
+    // The channel keeps the time its start is queued for, the floor of the write, so a load queues
+    // it there again (`dma.md`, "Model").
+    let mut dma = Arm9Dma::new();
+    let cx = Cx {
+        floor: 108,
+        ..cx_at(100)
+    };
+    dma.write(cnt(0), Width::Word, ENABLE | 4, cx);
+    let bytes = postcard::to_allocvec(&dma).unwrap();
+    let restored: Arm9Dma = postcard::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        (dma.pending(0), dma.slot_due(0), restored.slot_due(0)),
+        (true, Some(108), Some(108))
+    );
+}
+
+#[test]
+fn given_a_transfer_that_re_arms_its_own_channel_when_its_end_fires_then_the_new_start_is_due_at_the_end()
+ {
+    // The re-arming write was a unit's, at the time the units moved (100). The start it queued
+    // could not fire while the transfer had the bus: it is due when the end fires, not in the past
+    // (`dma.md`, "Model").
+    let mut dma = Arm9Dma::new();
+    let t = started(&mut dma, 0, MAIN, OTHER, ENABLE | 4);
+    let unit = Cx {
+        floor: 100,
+        ..cx_at(100)
+    };
+    dma.write(cnt(0), Width::Word, 0, unit);
+    dma.write(cnt(0), Width::Word, ENABLE | 4, unit);
+    dma.moved(&t, END, 100, 50);
+    let fired = dma.slot_fire(0, 150);
+    assert_eq!(
+        (fired.effect.reschedule, dma.pending(0), dma.slot_due(0)),
+        (0b1, true, Some(150))
+    );
+}
+
+#[test]
+fn given_a_vblank_transfer_under_way_when_the_trigger_comes_again_then_it_is_lost_unverified() {
+    let mut dma = Arm9Dma::new();
+    let control = ENABLE | REPEAT | timing9(1) | 4;
+    let t = started_by(&mut dma, 0, MAIN, OTHER, control, Trigger::VBlank);
+    dma.moved(&t, END, 0, 50);
+    assert_eq!(
+        (dma.trigger(Trigger::VBlank, 10), dma.pending(0)),
+        (0, false)
+    );
+}
+
+#[test]
+fn given_a_transfer_under_way_when_enable_is_cleared_then_it_stops_without_an_irq_unverified() {
+    let mut dma = Arm9Dma::new();
+    under_way(&mut dma, 0, 100, 50);
+    write32(&mut dma, cnt(0), 0);
+    assert_eq!(
+        (dma.slot_due(0), dma.bus_taken_until(), dma.is_well_formed()),
+        (None, 0, true)
+    );
 }

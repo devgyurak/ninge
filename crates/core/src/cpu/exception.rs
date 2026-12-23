@@ -187,6 +187,11 @@ impl<const ARM9: bool> Cpu<ARM9> {
         }
     }
 
+    /// Whether an asserted IRQ line (`irq`) would be taken before the next instruction.
+    pub(crate) fn takes_irq(&self, irq: bool) -> bool {
+        irq && self.regs.cpsr() & FLAG_I == 0
+    }
+
     /// Offers pending interrupt lines between two instructions: a FIQ is taken if F is clear, an
     /// IRQ if I is clear, and FIQ has the higher priority. Returns the entry's cost in master cycles if
     /// one was taken, which is an instruction's (`docs/hw/interrupts.md`, "Behavior"), else `None`.

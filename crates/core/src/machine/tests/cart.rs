@@ -233,6 +233,8 @@ fn given_an_arm9_channel_of_128_units_when_a_block_is_read_then_one_unit_moves_f
     arm9_card_channel(&mut machine, 0, 128);
     start9(&mut machine, 0xA000);
     run_while(&mut machine, 20_000, |m| romctrl(m, true) & START == 0);
+    // The last unit's time on the bus.
+    run_while(&mut machine, 100, |_| false);
     let first = u32::from_le_bytes([
         pattern(0xA000),
         pattern(0xA001),

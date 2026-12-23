@@ -182,6 +182,13 @@ impl Effect {
 pub(crate) struct Cx<'a> {
     /// Master time of the access, as the CPU's own clock has it.
     pub(crate) now: u64,
+    /// The earliest master time an event the access queues may fire ([`At::floor`]): the least an
+    /// instruction costs after an ARM9 instruction began, the master clock for the ARM7, and `now`
+    /// for an access that is not an instruction's. A device that keeps the time of its own event (a
+    /// DMA start) keeps this one.
+    ///
+    /// [`At::floor`]: crate::io::At::floor
+    pub(crate) floor: u64,
     /// The host's data, as latched when the frame began.
     pub(crate) host: &'a Input,
     /// The cartridge image, empty before a ROM is loaded.
@@ -231,6 +238,7 @@ pub(crate) fn cx_with_rom(now: u64, rom: &[u8]) -> Cx<'_> {
     const NOTHING_HELD: Input = Input::new();
     Cx {
         now,
+        floor: now,
         host: &NOTHING_HELD,
         rom,
         lines: Lines::default(),

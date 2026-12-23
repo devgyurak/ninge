@@ -74,6 +74,12 @@ the device stays selected; with hold = 0 it is deselected when this transfer com
 advice follows: clear hold before the last unit of a command, and wait a few cycles after it before
 the next command.
 
+A session also ends when the program turns the bus off (bit 15 = 0), whatever the hold bit was. The
+firmware read of libnds works this way: it keeps hold set for every byte and then writes 0 to SPICNT.
+On a DS Lite two such reads in a row both return the right bytes: Tonewick, a game of
+cleancart.nds (#321), reads the console type, the settings offset and both settings areas like that,
+and its items `fw-user-valid-copy` and `fw-user-newest` passed there.
+
 ### Baud rate and the busy time
 
 GBATEK gives the rates as 4 MHz, 2 MHz, 1 MHz and 512 kHz. They are the bus clock (33.51 MHz,
@@ -91,7 +97,8 @@ is a guess here.
 ### Bus disabled
 
 With bit 15 clear a write to SPIDATA does nothing: no unit, no busy, no IRQ, and SPIDATA keeps its
-value. SPICNT's other bits are stored and read back.
+value. SPICNT's other bits are stored and read back. The write that clears the bit also releases the
+chip select ("Chip select and hold").
 
 ## Model (not hardware)
 
@@ -116,7 +123,7 @@ These are choices of the emulator. They do not describe a part.
 - A byte write to the low byte of SPIDATA starts a transfer; a byte write to the high byte
   (`0400_01C3h`) does nothing. A halfword or word write that covers SPIDATA uses its low 8 bits.
 - A write to SPICNT changes the bits that are stored and never bit 7. A transfer already on the
-  wire keeps the device, hold and IRQ values it started with.
+  wire keeps the device, hold and IRQ values it started with, but clearing bit 15 ends its session.
 - Select 3 (reserved) answers `FFh` (the output line floats high, as on the cartridge bus) and keeps
   no state.
 
@@ -138,8 +145,11 @@ hardware, or a trace against the reference emulator used as an oracle.
   write, not at the unit's end; real hardware raises it at the end. `io/spi/`.
 - **When the IRQ fires** if SPICNT bit 14 changes during a transfer: the bit as it was at the
   start decides. `io/spi/`.
-- **The bus enable bit:** a write with bit 15 clear is dropped. GBATEK does not say what the
-  hardware does. `io/spi/`.
+- **The bus enable bit:** a write to SPIDATA with bit 15 clear is dropped. GBATEK does not say what
+  the hardware does. `io/spi/`.
+- **What releases the chip select in a write of 0 to SPICNT.** Bits 11 and 15 clear together in the
+  case that is known to work; the model takes the enable bit, so clearing hold alone keeps the
+  session until the next unit. `io/spi/` (`release`).
 - **Changing the device select during a held session:** the model leaves the first device's
   session as it was and sends the byte to the new one. `io/spi/`.
 - **Bits 2-6 and 12-13 read zero** even though the BIOS writes bits 12-13 (GBATEK notes it). `io/spi/`.

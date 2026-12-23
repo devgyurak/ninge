@@ -891,17 +891,38 @@ fn given_the_manual_and_prohibited_repeat_modes_when_played_then_they_loop() {
 }
 
 #[test]
-fn given_a_sound_shorter_than_the_minimum_when_played_then_it_is_silent_and_stays_busy() {
+fn given_a_one_shot_shorter_than_the_minimum_when_played_then_it_is_silent_and_stays_busy() {
     let spu = started(0, start(ONE_SHOT, PCM8), 1, 2, STARTED_AT);
-    let looped = started(0, start(LOOP, PCM8), 0, 3, STARTED_AT);
     assert_eq!(
         (
             spu.channel(0).sample(at_sample(0), memory),
-            looped.channel(0).sample(at_sample(0), memory),
             busy(&spu, 0, at_sample(10_000))
         ),
-        (0, 0, true)
+        (0, true)
     );
+}
+
+#[test]
+fn given_a_loop_of_three_words_when_played_then_it_repeats_after_twelve_samples() {
+    let spu = started(0, start(LOOP, PCM8), 0, 3, STARTED_AT);
+    let expected = [
+        (at_sample(0), 0x1000),
+        (at_sample(1), 0x2000),
+        (at_sample(12), 0x1000),
+        (at_sample(13), 0x2000),
+    ];
+    assert_eq!(sample_failures(&spu, 0, &expected), Vec::new());
+}
+
+#[test]
+fn given_a_loop_with_no_data_word_when_played_in_any_format_then_it_is_silent() {
+    // LEN 0 in each format, and IMA-ADPCM with the header word alone.
+    let levels = [(PCM8, 0), (PCM16, 0), (ADPCM, 0), (ADPCM, 1)].map(|(format, len)| {
+        let mut spu = started(0, start(LOOP, format), 0, len, STARTED_AT);
+        spu.set_decoders(spu.tick(at_sample(20), true, memory).decoders);
+        spu.channel(0).sample(at_sample(20), memory)
+    });
+    assert_eq!(levels, [0; 4]);
 }
 
 #[test]

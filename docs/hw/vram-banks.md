@@ -37,15 +37,15 @@ is the first address past bank I.
 
 | Address | Name | Width | Access | Reset |
 |---|---|---|---|---|
-| `0400_0240h` | VRAMCNT_A (ARM9) | 8 | W | 0 (see "Unverified") |
-| `0400_0241h` | VRAMCNT_B (ARM9) | 8 | W | 0 |
-| `0400_0242h` | VRAMCNT_C (ARM9) | 8 | W | 0 |
-| `0400_0243h` | VRAMCNT_D (ARM9) | 8 | W | 0 |
-| `0400_0244h` | VRAMCNT_E (ARM9) | 8 | W | 0 |
-| `0400_0245h` | VRAMCNT_F (ARM9) | 8 | W | 0 |
-| `0400_0246h` | VRAMCNT_G (ARM9) | 8 | W | 0 |
-| `0400_0248h` | VRAMCNT_H (ARM9) | 8 | W | 0 |
-| `0400_0249h` | VRAMCNT_I (ARM9) | 8 | W | 0 |
+| `0400_0240h` | VRAMCNT_A (ARM9) | 8 | R/W | 0 (see "Unverified") |
+| `0400_0241h` | VRAMCNT_B (ARM9) | 8 | R/W | 0 |
+| `0400_0242h` | VRAMCNT_C (ARM9) | 8 | R/W | 0 |
+| `0400_0243h` | VRAMCNT_D (ARM9) | 8 | R/W | 0 |
+| `0400_0244h` | VRAMCNT_E (ARM9) | 8 | R/W | 0 |
+| `0400_0245h` | VRAMCNT_F (ARM9) | 8 | R/W | 0 |
+| `0400_0246h` | VRAMCNT_G (ARM9) | 8 | R/W | 0 |
+| `0400_0248h` | VRAMCNT_H (ARM9) | 8 | R/W | 0 |
+| `0400_0249h` | VRAMCNT_I (ARM9) | 8 | R/W | 0 |
 
 `0400_0247h` is WRAMCNT (`wramcnt.md`), not a VRAM register.
 
@@ -60,6 +60,17 @@ is the first address past bank I.
 
 A bit a bank does not use is dropped on a write, so the register keeps only the bits in this
 table: A and B keep `9Bh`, C, D, F and G keep `9Fh`, E keeps `87h`, H and I keep `83h`.
+
+### Reading VRAMCNT
+
+GBATEK marks the nine registers write-only. On a DS Lite VRAMCNT_A-D read back what was written.
+The evidence is cleancart.nds (#321), whose games upload textures through libnds: it reads
+VRAMCNT_A-D to learn which banks hold textures, gives those to the CPU for the copy, and restores
+what it read. With a read of 0 it finds no texture bank and every upload fails. The texture items
+of its game Paneveil (`tex-repeat`, `tex-flip`, `tex-clamp`, `tex-colour0-hidden`,
+`tex-colour0-shown`, `tex-pltt-base`, `tex-coord-mode1`) passed on the console on 2026-11-17
+(`games/paneveil/docs/HW-QA.md` there, run 1), so the uploads worked. The model reads back all nine
+registers; E-I are inferred from A-D (see "Unverified").
 
 ### VRAMSTAT (ARM7)
 
@@ -220,8 +231,11 @@ switches bank C to LCDC and reads the words the ARM7 stored: the same bytes.
 - **Reset value of the VRAMCNT registers.** GBATEK gives none; each starts at 0, so every bank is
   disabled and unmapped until software enables it. — `Memory::new` in
   `crates/core/src/bus/memory/mod.rs` — verify by a test ROM on real hardware.
-- **Reads of the VRAMCNT registers** return 0: they are write-only and GBATEK does not say what
-  a read gives. — `Memory::read_control` — verify likewise.
+- **Reading VRAMCNT_E-I, and the bits a bank does not use.** Only A-D are known to read back (see
+  "Reading VRAMCNT"); the model treats all nine alike. libnds also reads E-G when it uploads a
+  palette, but no console result goes through that path. A bit the bank does not use is dropped on
+  the write, so it reads 0. — `Memory::read_control` — verify by a test ROM that writes `FFh` to
+  each register and reads it back.
 - **A disabled bank, or one with an MST that is not 0 here,** is unmapped at the LCDC address
   (reads 0, writes ignored). GBATEK describes the mapping only for the enabled case. —
   `Memory::build_vram_pages` — verify likewise. The `memmap` ROM records the disabled-bank read

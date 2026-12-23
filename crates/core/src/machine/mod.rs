@@ -604,7 +604,7 @@ impl Machine {
         let result = work(&mut self.arm7, &mut self.bios.arm7, &mut view);
         halt_if_asked(&mut self.arm7, &mut view);
         self.arm7_clock = view.clock();
-        self.arm7_timing = view.timing();
+        self.arm7_timing = view.timing().between_instructions();
         result
     }
 

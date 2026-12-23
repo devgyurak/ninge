@@ -635,6 +635,18 @@ fn given_a_machine_without_a_rom_when_saved_and_loaded_then_it_equals_the_origin
     assert_eq!((result, target == original), (Ok(()), true));
 }
 
+#[test]
+fn given_a_booted_machine_whose_arm7_has_run_when_saved_and_loaded_then_its_access_timing_equals_the_originals()
+ {
+    // The machine keeps only what lasts past an ARM7 instruction, which is what is saved: nothing
+    // unsaved is left in it to differ after a load (`memory-timing.md`, "ARM7").
+    let rom = counter_rom();
+    let original = booted(&rom, 2);
+    let mut target = booted(&rom, 0);
+    let result = target.load_state(&original.save_state());
+    assert_eq!((result, target.arm7_timing), (Ok(()), original.arm7_timing));
+}
+
 // ------------------------------------------------------------------- derived state is rebuilt
 
 #[test]

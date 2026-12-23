@@ -146,6 +146,9 @@ pub(super) struct PolyDraw {
     /// smooths them like any other and lets edge marking keep the partial alpha;
     /// `render-effects.md`, "Unverified").
     pub(super) antialias: bool,
+    /// A polygon of alpha 0, whose lines are opaque whatever its texture's alpha is (`textures.md`,
+    /// "Blending the texel with the vertex colour"). A line segment of another alpha is not one.
+    pub(super) wire_frame: bool,
     /// Edge marking is on: an opaque pixel on this polygon's outline is flagged as a possible edge.
     pub(super) flag_edges: bool,
     /// Where the colour comes from.
@@ -391,6 +394,7 @@ fn poly_draw(
         color_mode,
         shape: shape_of(dot, wire, flat),
         pass,
+        wire_frame: alpha == 0,
         flag_edges: disp3dcnt & disp3dcnt::EDGE_MARKING != 0,
         antialias: disp3dcnt & disp3dcnt::ANTIALIAS != 0
             && !translucent

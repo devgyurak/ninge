@@ -174,7 +174,14 @@ fn plot(
     let Some(depth) = depth_test(poly, attrs, iw, out[x].depth) else {
         return;
     };
-    let shaded = shade(poly, attrs, iw, env);
+    let mut shaded = shade(poly, attrs, iw, env);
+    // A wire frame's lines are opaque whatever the texel's alpha is, once that has passed the alpha
+    // test (`textures.md`, "Blending the texel with the vertex colour").
+    // TODO(hw-unverified): the alpha test (so the texel of alpha 0 too), the A3I5 format, shadow
+    // polygons, and the draw order of such a wire frame (`textures.md`, "Unverified").
+    if poly.wire_frame && shaded.alpha > poly.alpha_ref {
+        shaded.alpha = OPAQUE as u8;
+    }
     let Some(translucent) = test_buffers(x, &shaded, poly, state, out) else {
         return;
     };
@@ -391,7 +398,7 @@ pub(super) fn draw_polygon(
     // colour (`rasterizer.md`), whatever its type.
     match poly.shape {
         Shape::Dot { x, y: dot_y } => {
-            if dot_y == y as i64 {
+            if dot_y == y as i64 && dot_shows(poly, x, out) {
                 // TODO(hw-unverified): a one-dot polygon is all edge (`render-effects.md`,
                 // "Unverified").
                 plot(x, &vs[0].attrs, Site::whole(true), poly, env, state, out);
@@ -400,6 +407,20 @@ pub(super) fn draw_polygon(
         Shape::Wire => wire(poly, vs, row, env, state, out),
         Shape::Fill | Shape::FlatRow => fill(poly, vs, row, env, state, out),
     }
+}
+
+/// Whether a one-dot polygon at column `x` draws. Anti-aliasing hides an opaque one, unless edge
+/// marking is on and the dot's ID differs from the one the buffer holds there
+/// (`render-effects.md`, "Anti-aliasing").
+// TODO(hw-unverified): the exception for edge marking (`render-effects.md`, "Unverified").
+fn dot_shows(poly: &PolyDraw, x: i64, out: &WorkLine) -> bool {
+    let marked = || {
+        usize::try_from(x)
+            .ok()
+            .and_then(|x| out.get(x))
+            .is_some_and(|below| below.id != poly.id)
+    };
+    !poly.antialias || (poly.flag_edges && marked())
 }
 
 /// The interior of an opaque polygon on row `row`.

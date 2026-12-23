@@ -148,9 +148,14 @@ impl PowerManagement {
             }
         };
         if !hold {
-            self.index = None;
+            self.deselect();
         }
         out
+    }
+
+    /// The chip select is released: the next byte is an index again.
+    pub fn deselect(&mut self) {
+        self.index = None;
     }
 
     /// A write of `value` to the register `index` selects. The battery register is read-only.

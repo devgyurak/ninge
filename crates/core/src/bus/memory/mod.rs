@@ -779,17 +779,22 @@ impl Memory {
     }
 
     /// What CPU `ARM9` reads from the memory-control block at `offset` bytes past VRAMCNT_A:
-    /// WRAMCNT for the ARM9, WRAMSTAT and VRAMSTAT for the ARM7. The VRAMCNT registers are
-    /// write-only and read 0. This is
-    /// the memory-control block of the I/O map (`Owner::Memory`), kept here because the page tables derive from
-    /// these registers (#109); it has no side effect, so a peek and a read are the same.
+    /// WRAMCNT and the VRAMCNT registers for the ARM9, WRAMSTAT and VRAMSTAT for the ARM7. GBATEK
+    /// marks VRAMCNT write-only, but it reads back (`vram-banks.md`, "Reading VRAMCNT").
+    /// This is the memory-control block of the I/O map (`Owner::Memory`), kept here because the page
+    /// tables derive from these registers (#109); it has no side effect, so a peek and a read are the
+    /// same.
     // WRAMCNT is documented R/W in one place and write-only in another; it reads back.
     // TODO(hw-unverified): WRAMSTAT is the stored 2-bit mode (`wramcnt.md`, "Unverified").
-    // TODO(hw-unverified): the VRAMCNT registers read 0 (`arm9-memory-map.md`, "Unverified").
+    // TODO(hw-unverified): VRAMCNT_E-I read back as A-D do, and a bit the bank does not use reads 0
+    // (`vram-banks.md`, "Unverified").
     pub(crate) fn read_control<const ARM9: bool>(&self, offset: u32, width: Width) -> u32 {
         read_bytes(offset, width, |at| {
             match (ARM9, VRAMCNT_A_ADDR.wrapping_add(at)) {
                 (true, WRAMCNT_ADDR) | (false, WRAMSTAT_ADDR) => self.wramcnt,
+                (true, addr) => vramcnt_index(addr)
+                    .and_then(|bank| self.vramcnt.get(bank).copied())
+                    .unwrap_or(0),
                 (false, VRAMCNT_A_ADDR) => self.vramstat(),
                 _ => 0,
             }

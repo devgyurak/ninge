@@ -465,12 +465,13 @@ fn given_power_on_memory_when_vram_a_is_decoded_then_it_is_disabled() {
 }
 
 #[test]
-fn given_vramcnt_a_written_when_read_at_each_width_then_it_reads_zero() {
+fn given_vramcnt_a_written_when_read_at_each_width_then_it_reads_back() {
     let mut m = with_vram();
     let mut v = m.arm9(plain());
+    v.write8(VRAMCNT_A, 0x8B);
     assert_eq!(
         (v.read8(VRAMCNT_A), v.read16(VRAMCNT_A), v.read32(VRAMCNT_A)),
-        (0, 0, 0)
+        (0x8B, 0x008B, 0x0000_008B)
     );
 }
 
@@ -2365,19 +2366,53 @@ fn given_a_halfword_written_at_0400_0246_when_decoded_then_bank_g_and_wramcnt_ta
 }
 
 #[test]
-fn given_vramcnt_registers_written_when_read_at_each_width_then_they_read_zero() {
+fn given_every_vramcnt_written_when_read_at_each_width_then_each_reads_back_its_own_byte() {
     let mut m = Bench::new();
     let mut v = m.arm9(plain());
-    v.write32(0x0400_0240, 0x8080_8080);
-    v.write16(0x0400_0248, 0x8080);
+    v.write32(0x0400_0240, 0x8A84_8B83);
+    v.write32(0x0400_0244, 0x0393_8B83);
+    v.write16(0x0400_0248, 0x8281);
     assert_eq!(
         (
             v.read32(0x0400_0240),
+            v.read32(0x0400_0244),
             v.read16(0x0400_0248),
             v.read8(0x0400_0249)
         ),
-        (0, 0, 0)
+        (0x8A84_8B83, 0x0393_8B83, 0x8281, 0x82)
     );
+}
+
+#[test]
+fn given_a_vramcnt_written_with_every_bit_when_read_then_the_unused_bits_are_clear() {
+    let mut m = Bench::new();
+    let mut v = m.arm9(plain());
+    v.write32(0x0400_0240, 0xFFFF_FFFF);
+    v.write32(0x0400_0244, 0x00FF_FFFF);
+    v.write16(0x0400_0248, 0xFFFF);
+    assert_eq!(
+        (
+            v.read32(0x0400_0240),
+            v.read32(0x0400_0244),
+            v.read16(0x0400_0248)
+        ),
+        (0x9F9F_9B9B, 0x009F_9F87, 0x8383)
+    );
+}
+
+#[test]
+fn given_a_saved_bank_setup_when_the_banks_are_moved_and_the_word_is_written_back_then_the_mapping_returns()
+ {
+    // What a program does to upload a texture: save the four controls, map the banks to the CPU,
+    // write, and restore what it read.
+    let mut m = Bench::new();
+    m.arm9(plain()).write32(0x0400_0240, 0x0000_8B83);
+    let before = m.vram_banks();
+    let mut v = m.arm9(plain());
+    let saved = v.read32(0x0400_0240);
+    v.write32(0x0400_0240, 0x8080_8080);
+    v.write32(0x0400_0240, saved);
+    assert_eq!(m.vram_banks(), before);
 }
 
 #[test]

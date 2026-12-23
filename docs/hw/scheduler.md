@@ -131,7 +131,8 @@ a kind can be cancelled, which a timer write uses to replace its overflow: the b
 scheduler, so the write schedules at once, never before the end of the writing instruction
 (`timers.md`, "Model"). Each line start of a visible line draws that line (`bg-text.md`, "Lines"); the one that begins
 line 192 presents the finished frame, and the one that begins line 0 counts the frame, which ends
-`run_frame`: frames stay 1,120,380 master cycles apart. Each reschedules from its own time, so nothing drifts.
+`run_frame`: frames stay 1,120,380 master cycles apart, unless a program writes VCOUNT
+(`display-timing.md`, "Writing VCOUNT"). Each reschedules from its own time, so nothing drifts.
 
 ### Interleaving
 
@@ -226,7 +227,8 @@ A saved machine is refused on load when:
   its ARM7 clock may lag, and so does the ARM7 in a round a stop interrupted.)
 - a round is in progress and no program is booted, or its times are above `MAX_TIME`;
 - a program is booted and VCOUNT or the HBlank flag is not what the line events up to the time
-  make them: the line is `(t / LINE_CYCLES) % 263` and the flag is set from
+  make them: the line is `(t / LINE_CYCLES - shift) % 263`, where `shift` is what VCOUNT writes have
+  added (`display-timing.md`, "Writing VCOUNT"), and the flag is set from
   `HBLANK_START_CYCLES` into the line, for `t` = `now`, or `now - 1` in a round a stop interrupted
   after the ARM9 ran (the events due at `now` have not fired there). A step settles by firing every
   due event (see "Debugger single-step"), so a state a run reaches always has this.

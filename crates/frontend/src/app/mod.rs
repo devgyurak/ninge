@@ -168,6 +168,8 @@ pub struct App {
     size: TermSize,
     areas: Option<Areas>,
     frame_no: u64,
+    /// See [`App::frame_cycles`].
+    frame_cycles: Option<u64>,
     source: Source,
     save: Option<SaveFile>,
     /// The input log being written (`--record`).
@@ -208,6 +210,7 @@ impl App {
             size,
             areas: compute(size),
             frame_no: 0,
+            frame_cycles: None,
             source: Source::Pattern,
             save: None,
             recorder: None,
@@ -433,6 +436,7 @@ impl App {
     /// Runs one frame: with a machine, one of its frames, even when the terminal is too small to
     /// show it; then the held keys age by a frame and the frame counter advances.
     pub fn step(&mut self) {
+        self.frame_cycles = None;
         if let Source::Machine(machine) = &mut self.source {
             // The keys held make the buttons, the microphone and the lid; the host's local time
             // feeds the clock chip (`rtc.md`).
@@ -443,7 +447,11 @@ impl App {
                 // The mouse's pen wins while its button is down; else the cursor's.
                 .with_touch(self.pen.touch().or(self.cursor.touch()))
                 .with_wall_time((self.clock)());
+            let began = machine.inspect().scheduler().now();
             machine.run_frame_with(input, &self.executor);
+            // A machine that is shut down, or has no program, lets no time pass.
+            let took = machine.inspect().scheduler().now().saturating_sub(began);
+            self.frame_cycles = (took > 0).then_some(took);
             // The very input the frame ran with, so a replay of the log is this run.
             if let Some(recorder) = &mut self.recorder {
                 recorder.record(&input);
@@ -459,6 +467,12 @@ impl App {
         self.keys.end_frame();
         self.cursor.end_frame();
         self.frame_no += 1;
+    }
+
+    /// The master cycles the frame [`App::step`] just ran took, or `None` when no machine time
+    /// passed.
+    pub fn frame_cycles(&self) -> Option<u64> {
+        self.frame_cycles
     }
 
     /// The audio of the frame [`App::step`] just ran: interleaved stereo `i16` at the machine's

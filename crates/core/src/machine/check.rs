@@ -33,6 +33,8 @@ impl Machine {
                 now,
                 lines: self.header.is_some().then(|| self.events_from()),
             })
+            // The geometry engine works with the display's own frame position.
+            && self.io.gpu3d().frame_shift() == self.io.timing().shift()
             && self.arm9.is_well_formed()
             && self.arm7.is_well_formed()
             // A latched touch is on the screen: the latch clamps it (`Touch::MAX_Y`).

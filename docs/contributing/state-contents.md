@@ -42,7 +42,8 @@ A value computed from other saved fields is one of:
   `load_state`.
 
 VCOUNT and the HBlank flag are derived from the master time too: the line is
-`(t / LINE_CYCLES) % 263` and the flag is set from `HBLANK_START_CYCLES` into the line, where `t` is
+`(t / LINE_CYCLES - shift) % 263`, `shift` being the lines VCOUNT writes have added (`Timing::shift`,
+which `Gpu3d` keeps a copy of, and a load checks that the two agree), and the flag is set from `HBLANK_START_CYCLES` into the line, where `t` is
 the time the line events have reached (`now`, or `now - 1` in a round a stop interrupted after the
 ARM9 ran, because the events due at `now` have not fired there). A load checks them against that
 time in `Timing`'s own `well_formed`, which every device's check is handed with the master time

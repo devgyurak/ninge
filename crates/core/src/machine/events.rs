@@ -252,7 +252,7 @@ impl Machine {
     /// The first blank line also starts the VBlank-start DMA channels (`docs/hw/dma.md`,
     /// "Starting").
     fn line_started<E: ScanlineExecutor>(&mut self, time: u64, executor: &E) {
-        let requests = self.io.timing_mut().line_started();
+        let requests = self.io.line_started(&mut self.scheduler, time);
         self.io.request_irq(requests);
         if self.io.timing().vcount() == FIRST_VBLANK_LINE {
             self.io
@@ -274,8 +274,9 @@ impl Machine {
         if line == usize::from(RENDER_START_LINE) {
             self.render_3d(executor);
         }
-        // The start of line 0 ends the frame; its own line 0 belongs to the next one.
-        if line == 0 {
+        // The start of line 0 ends the frame; its own line 0 belongs to the next one. A frame that
+        // VCOUNT writes keep from ending is cut (`display-timing.md`, "Writing VCOUNT").
+        if self.io.timing().frame_ended() {
             self.frame_count = self.frame_count.wrapping_add(1);
         }
         // From the event's own time, not `now`, so a line's length never drifts.

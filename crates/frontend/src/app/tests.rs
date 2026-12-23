@@ -710,6 +710,20 @@ fn given_a_held_pad_button_when_focus_is_lost_then_the_machine_gets_no_button() 
 }
 
 #[test]
+fn given_a_rom_when_a_frame_runs_then_the_frame_took_263_lines_of_machine_time() {
+    let mut app = smoke_app(true);
+    app.step();
+    assert_eq!(app.frame_cycles().map(|cycles| cycles / 4_260), Some(263));
+}
+
+#[test]
+fn given_no_rom_when_a_frame_runs_then_no_machine_time_passed() {
+    let mut app = App::new(size());
+    app.step();
+    assert_eq!(app.frame_cycles(), None);
+}
+
+#[test]
 fn given_no_rom_when_a_frame_runs_then_there_is_no_audio() {
     let mut app = App::new(size());
     app.step();

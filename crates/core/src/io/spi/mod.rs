@@ -241,6 +241,15 @@ impl Spi {
         }
     }
 
+    /// Turning the bus off releases the chip select, which ends a session the hold bit kept open
+    /// (`spi.md`, "Chip select and hold").
+    // TODO(hw-unverified): the enable bit does it, not the hold bit (`spi.md`, "Unverified").
+    fn release(&mut self) {
+        self.power.deselect();
+        self.firmware.deselect();
+        self.touch.deselect();
+    }
+
     /// The byte of the register space at `offset`.
     fn byte(&self, offset: u32, now: u64) -> u8 {
         match offset {
@@ -259,6 +268,9 @@ impl Spi {
             }
             1 => {
                 self.spicnt = (self.spicnt & 0x00FF) | (u16::from(byte) << 8 & SPICNT_MASK);
+                if self.spicnt & ENABLE == 0 {
+                    self.release();
+                }
                 Effect::default()
             }
             SPIDATA_OFFSET => self.start(byte, now, host),

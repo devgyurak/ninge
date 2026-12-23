@@ -173,6 +173,54 @@ fn given_a_held_session_when_the_next_byte_is_sent_then_it_belongs_to_the_same_c
     assert_eq!((replies.len(), &status[1..]), (1, &[0x02, 0x02][..]));
 }
 
+/// Sends `bytes` to device `select` with hold on for every one of them, then turns the bus off with
+/// a write of 0 to SPICNT, and returns the replies. This is how libnds ends a firmware read.
+fn held_session(spi: &mut Spi, select: u16, bytes: &[u8]) -> Vec<u8> {
+    let cnt = ENABLE | HOLD | select << 8;
+    let replies = bytes
+        .iter()
+        .map(|&byte| {
+            let now = spi.done_at() + GAP;
+            write(spi, now, SPICNT, Width::Half, u32::from(cnt));
+            write(spi, now, SPIDATA, Width::Byte, u32::from(byte));
+            peek(spi, now + GAP - 1, SPIDATA, Width::Byte) as u8
+        })
+        .collect();
+    let now = spi.done_at() + GAP;
+    write(spi, now, SPICNT, Width::Half, 0);
+    replies
+}
+
+#[test]
+fn given_a_held_firmware_read_ended_by_turning_the_bus_off_when_read_again_then_it_is_a_new_command()
+ {
+    let mut spi = Spi::new();
+    held_session(&mut spi, 1, &[READ, 0, 0, 0x20, 0, 0]);
+    let again = held_session(&mut spi, 1, &[READ, 0, 0, 0x20, 0, 0]);
+    // The header's user-settings offset, 7FC0h (`firmware.md`).
+    assert_eq!(
+        (&again[4..], spi.firmware().selected()),
+        (&[0xC0, 0x7F][..], false)
+    );
+}
+
+#[test]
+fn given_a_held_power_session_ended_by_turning_the_bus_off_when_a_byte_is_sent_then_it_is_an_index()
+{
+    let mut spi = Spi::new();
+    // Select 0: write 1 to register 2 (the amplifier), then read register 2.
+    held_session(&mut spi, 0, &[0x02, 0x01]);
+    assert_eq!(held_session(&mut spi, 0, &[0x82, 0x00]), [0, 1]);
+}
+
+#[test]
+fn given_a_touch_reply_on_the_wire_when_the_bus_is_turned_off_then_the_rest_is_dropped() {
+    let mut spi = Spi::new();
+    // Select 2: a conversion of Y (untouched: FFFh) whose reply is not read.
+    held_session(&mut spi, 2, &[0x90]);
+    assert_eq!(held_session(&mut spi, 2, &[0x00, 0x00]), [0, 0]);
+}
+
 #[test]
 fn given_the_bus_disabled_when_a_byte_is_written_then_nothing_happens() {
     let mut spi = Spi::new();

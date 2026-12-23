@@ -55,7 +55,8 @@ const fn fill(n: u32) -> u32 {
 /// time, and then the transfer ends.
 fn complete<const ARM9: bool>(dma: &mut Dma<ARM9>, t: &Transfer, end: End) -> Effect {
     dma.moved(t, end, 0, t.duration());
-    dma.finish(usize::from(t.channel))
+    let end = dma.ends(usize::from(t.channel));
+    dma.finish(usize::from(t.channel), end)
 }
 
 const MAIN: u32 = 0x0200_0000;
@@ -1968,6 +1969,62 @@ fn given_channel_0_under_way_when_the_start_of_channel_1_fires_then_it_waits_for
     assert_eq!(
         (fired.transfer, fired.effect.reschedule, dma.slot_due(1)),
         (None, 0b10, Some(150))
+    );
+}
+
+#[test]
+fn given_channel_0s_end_still_to_fire_when_the_start_of_channel_1_fires_after_it_then_it_is_due_when_it_fired()
+ {
+    // Channel 0's end event is due and fires after this one: the start waits for the next round,
+    // and its event is never before the time this one fired at (`dma.md`, "Model").
+    let mut dma = Arm9Dma::new();
+    under_way(&mut dma, 0, 100, 50);
+    arm(&mut dma, 1, MAIN, OTHER, ENABLE | 4);
+    let fired = dma.slot_fire(1, 170);
+    assert_eq!(
+        (fired.transfer, fired.effect.reschedule, dma.slot_due(1)),
+        (None, 0b10, Some(170))
+    );
+}
+
+#[test]
+fn given_an_immediate_channel_when_a_write_enables_it_then_its_start_is_due_at_the_writes_floor_and_survives_a_save()
+ {
+    // The channel keeps the time its start is queued for, the floor of the write, so a load queues
+    // it there again (`dma.md`, "Model").
+    let mut dma = Arm9Dma::new();
+    let cx = Cx {
+        floor: 108,
+        ..cx_at(100)
+    };
+    dma.write(cnt(0), Width::Word, ENABLE | 4, cx);
+    let bytes = postcard::to_allocvec(&dma).unwrap();
+    let restored: Arm9Dma = postcard::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        (dma.pending(0), dma.slot_due(0), restored.slot_due(0)),
+        (true, Some(108), Some(108))
+    );
+}
+
+#[test]
+fn given_a_transfer_that_re_arms_its_own_channel_when_its_end_fires_then_the_new_start_is_due_at_the_end()
+ {
+    // The re-arming write was a unit's, at the time the units moved (100). The start it queued
+    // could not fire while the transfer had the bus: it is due when the end fires, not in the past
+    // (`dma.md`, "Model").
+    let mut dma = Arm9Dma::new();
+    let t = started(&mut dma, 0, MAIN, OTHER, ENABLE | 4);
+    let unit = Cx {
+        floor: 100,
+        ..cx_at(100)
+    };
+    dma.write(cnt(0), Width::Word, 0, unit);
+    dma.write(cnt(0), Width::Word, ENABLE | 4, unit);
+    dma.moved(&t, END, 100, 50);
+    let fired = dma.slot_fire(0, 150);
+    assert_eq!(
+        (fired.effect.reschedule, dma.pending(0), dma.slot_due(0)),
+        (0b1, true, Some(150))
     );
 }
 

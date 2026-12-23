@@ -28,6 +28,7 @@ fn write(rtc: &mut Rtc, host_time: u32, offset: u32, width: Width, value: u32) {
     let input = Input::new().with_wall_time(host_time);
     let cx = Cx {
         now: 0,
+        floor: 0,
         host: &input,
         rom: &[],
         lines: Lines {

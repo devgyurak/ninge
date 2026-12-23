@@ -176,6 +176,7 @@ impl Io {
     ) -> u32 {
         let cx = Cx {
             now,
+            floor: now,
             host: &self.input,
             rom,
             lines: self.lines(),
@@ -195,6 +196,7 @@ impl Io {
     ) -> u32 {
         let cx = Cx {
             now: at.now,
+            floor: at.floor,
             host: &self.input,
             rom: at.rom,
             lines: self.lines(),
@@ -225,6 +227,7 @@ impl Io {
     ) -> Written {
         let cx = Cx {
             now: at.now,
+            floor: at.floor,
             host: &self.input,
             rom: at.rom,
             lines: self.lines(),
@@ -296,9 +299,8 @@ impl Io {
     /// Replaces the event of each slot of `port`'s device in `mask` (bit n = slot n) with one at
     /// the time the slot is next due, if it has one. The event never lies before `floor`: a
     /// timer an ARM7 write started while it lagged the master clock can compute a time already
-    /// past, and the queue's invariant (`scheduler.md`, "Savestate checks") holds events at `now`
-    /// or later. The timer keeps its own tick grid, so only the IRQ is late (`timers.md`,
-    /// "Model").
+    /// past. The timer keeps its own tick grid, so only the IRQ is late (`timers.md`, "Model").
+    /// A DMA channel's events are the exception: the channel keeps their time.
     fn schedule_slots<const ARM9: bool>(
         &self,
         scheduler: &mut Scheduler,
@@ -317,9 +319,12 @@ impl Io {
                 };
                 scheduler.cancel(kind);
                 let due = device_call!(self, ARM9, port, ref, slot_due(slot), None);
-                // A transfer's end is exact. It can lie before `now` in a round a stop interrupted.
-                let ends = matches!(port, Port::Dma) && self.dma_under_way::<ARM9>(slot);
-                let floor = if ends { 0 } else { floor };
+                // A DMA channel keeps the time of its own event, floored where the time was set:
+                // the end of its transfer, or the time its start was queued for. Both can lie
+                // before `now` in a round a stop interrupted, and a load must queue them where
+                // they were, or they change places with the line events between (`scheduler.md`,
+                // "Savestate checks").
+                let floor = if matches!(port, Port::Dma) { 0 } else { floor };
                 if let Some(time) = due {
                     scheduler.schedule(time.max(floor), kind);
                 }
@@ -389,10 +394,11 @@ impl Io {
     }
 
     /// `trigger` happened at master time `time`: every channel of both CPUs that waits for it is
-    /// queued to start, the ARM9's first, each in channel order. The event is never before the
-    /// master clock (`scheduler.md`, "Savestate checks"). The line events (VBlank, HBlank, the
-    /// start of a frame, the main-memory display) call this directly: they come from the
-    /// scheduler's own line events, not from a device, so they are not a [`Signal`].
+    /// queued to start, the ARM9's first, each in channel order. The event is queued no earlier
+    /// than the master clock, and the channel keeps its time (`dma.md`, "Model"). The line events
+    /// (VBlank, HBlank, the start of a frame, the main-memory display) call this directly: they
+    /// come from the scheduler's own line events, not from a device, so they are not a
+    /// [`Signal`].
     pub(crate) fn trigger_dma(&mut self, scheduler: &mut Scheduler, trigger: Trigger, time: u64) {
         self.start_dma(scheduler, Some(trigger), Some(trigger), time);
     }
@@ -406,22 +412,12 @@ impl Io {
         arm7: Option<Trigger>,
         time: u64,
     ) {
+        // The channels keep the time their start is queued for, so a load queues it there again.
         let floor = time.max(scheduler.now());
-        let queued9 = arm9.map_or(0, |trigger| self.dma9.trigger(trigger, time));
-        let queued7 = arm7.map_or(0, |trigger| self.dma7.trigger(trigger, time));
+        let queued9 = arm9.map_or(0, |trigger| self.dma9.trigger(trigger, floor));
+        let queued7 = arm7.map_or(0, |trigger| self.dma7.trigger(trigger, floor));
         self.schedule_slots::<true>(scheduler, Port::Dma, queued9, floor);
         self.schedule_slots::<false>(scheduler, Port::Dma, queued7, floor);
-    }
-
-    /// Whether the transfer of a CPU's channel `slot` is under way.
-    fn dma_under_way<const ARM9: bool>(&self, slot: u8) -> bool {
-        let index = usize::from(slot);
-        let ends = if ARM9 {
-            self.dma9.ends(index)
-        } else {
-            self.dma7.ends(index)
-        };
-        ends != 0
     }
 
     /// The units of a CPU's transfer have moved, which left its addresses at `end`; `stall` is how long

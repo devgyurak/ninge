@@ -207,8 +207,11 @@ and a load rebuilds it, so no check has to prove that the queue and the devices 
 - Every started, clock-driven timer gets a timer overflow event at the later of the overflow time
   its own counter gives and `now` (`timers.md`, "Model").
 - Every channel whose transfer is under way gets an event at the transfer's end, which the channel keeps.
-  Every other channel with a start waiting gets a DMA start event at the later of its due time and `now`:
-  the queue never holds an event before the master clock (`dma.md`, "Model").
+  Every other channel with a start waiting gets a DMA start event at the time the channel keeps
+  for it: the time the event was queued for when the start was raised, already floored then
+  (`dma.md`, "Model"). Neither is raised to `now`. In a round a stop interrupted after the ARM9
+  ran, the ARM9's last instruction may have queued a start and ended past a line event: the start
+  is then before `now`, and it must stay before that line event, as in the run that was not saved.
 - The geometry engine gets an event at the end of the command it is executing, if it is executing
   one (`geometry-engine.md`, "Executing a command").
 
@@ -265,7 +268,8 @@ a stop therefore holds the round and nothing of the debugger.
 A load rebuilds the event queue from the saved state. The rebuild looks at the round in one place
 (`Machine::events_from`): in a round a stop interrupted after the ARM9 ran, the events from the
 round's target to `now` have not fired (the round fires them last), so the line, HBlank and sample events
-are queued at their own times, not after `now`. A device's event is queued at `now` at the earliest.
+are queued at their own times, not after `now`. A device's event is queued at `now` at the earliest,
+except a DMA channel's start and end, which the channel keeps the times of ("Savestate checks").
 
 `step_arm9` and the public `step_arm7` first finish the round a stop interrupted (with no stop
 conditions), so the step lands on the state the uninterrupted run has at the end of that round; the
@@ -298,6 +302,12 @@ the same calls.
   them, and a load rebuilds the queue from `now`, so those past events are gone. Such a machine
   never fires its events anyway (there is no program to run), so the only difference a caller
   can see is `pending()`.
+- A timer overflow or the end of a geometry command is rebuilt at `now` when its own time is
+  earlier. Between rounds no such event is left, but in a round a stop interrupted after the ARM9
+  ran, one that was due between the round's target and `now` then fires after a line event or a DMA
+  start it came before in the run that was not saved. Its handler does the same work either way; a
+  DMA transfer between the two would see the difference. Only a DMA channel keeps the time of its
+  events (`dma.md`, "Model"). A known gap.
 - A sequence counter is a `u64` and cannot realistically wrap; it uses wrapping arithmetic so
   that a hand-made state cannot panic.
 

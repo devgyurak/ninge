@@ -164,9 +164,10 @@ struct Channel {
     // A DMA-start event is queued for this channel. Enable stays set while it is true and
     // while the transfer runs, so a polling CPU waits (`dma.md`, "Enabling").
     pending: bool,
-    // The master time the waiting start is due: 0 for "at once" (the caller raises it to the time
-    // the start was raised), the trigger's time, or the end of the transfer it waits for. Kept in the
-    // channel so a load rebuilds the start event at the same time (`dma.md`, "Model").
+    // The master time the waiting start's event is queued for: the floor of the write that started
+    // the channel (`Cx::floor`), the time its trigger was handled, or the end of the transfer it
+    // waits for. It is the event's own time, which `Io` does not raise, so a load queues the event
+    // where it was, before or after the line events around it (`dma.md`, "Model").
     due: u64,
     // The units of the transfer are being moved (between `begin` and `moved`). It does not outlive the
     // event that moves them, so a savestate never holds it.
@@ -323,8 +324,9 @@ impl<const ARM9: bool> Dma<ARM9> {
     }
 
     /// Marks every enabled channel that waits for `trigger` and has no start queued yet, and
-    /// returns their slot mask. The machine schedules them in ascending channel order, so equal
-    /// times fire 0 to 3 (`dma.md`, "Starting").
+    /// returns their slot mask. `time` is the time their start events are queued for, which each
+    /// channel keeps. The machine schedules them in ascending channel order, so equal times fire 0
+    /// to 3 (`dma.md`, "Starting").
     // TODO(hw-unverified): channels that start together go in ascending order (`dma.md`,
     // "Unverified").
     pub(crate) fn trigger(&mut self, trigger: Trigger, time: u64) -> SlotMask {
@@ -441,8 +443,9 @@ impl<const ARM9: bool> Dma<ARM9> {
 
     /// Channel `index`'s transfer ends (`dma.md`, "The end of a transfer"): the IRQ is requested if
     /// control bit 30 is set; a repeating channel waits for its next trigger with the count (and, for
-    /// destination control 3, the destination) reloaded; any other channel is disabled.
-    fn finish(&mut self, index: usize) -> Effect {
+    /// destination control 3, the destination) reloaded; any other channel is disabled. `now` is the
+    /// time the end fires at.
+    fn finish(&mut self, index: usize, now: u64) -> Effect {
         let Some(channel) = self.channels.get_mut(index) else {
             return Effect::default();
         };
@@ -466,6 +469,12 @@ impl<const ARM9: bool> Dma<ARM9> {
         let rearmed = channel.rearmed;
         channel.ends = 0;
         channel.rearmed = false;
+        // The start a re-arm queued was due when it was written, while the transfer had the bus.
+        // Its event is queued only now, so it is due now: an event a handler queues is never
+        // before the time the handler runs at.
+        if channel.pending {
+            channel.due = channel.due.max(now);
+        }
         // TODO(hw-unverified): a cartridge count above 1 is paced one unit for each word
         // (`dma.md`, "Unverified").
         // A cartridge request moves one unit. With units left the channel keeps its place and
@@ -551,7 +560,7 @@ impl<const ARM9: bool> Dma<ARM9> {
     /// Immediate start, queues the start; one that clears it cancels a start that was waiting.
     // TODO(hw-unverified): a byte write acts on its own byte, and the enable edge is seen when
     // the byte holding bit 31 is written (`dma.md`, "Unverified").
-    fn write_byte(&mut self, offset: u32, value: u8) -> Effect {
+    fn write_byte(&mut self, offset: u32, value: u8, floor: u64) -> Effect {
         let Some((index, register, shift)) = Self::register_at(offset) else {
             return Effect::default();
         };
@@ -570,7 +579,7 @@ impl<const ARM9: bool> Dma<ARM9> {
             Register::Destination => {
                 channel.destination = merge(channel.destination) & Self::destination_mask(index);
             }
-            Register::Control => return Self::write_control(channel, index, shift, merge),
+            Register::Control => return Self::write_control(channel, index, shift, merge, floor),
             Register::Fill => {}
         }
         Effect::default()
@@ -582,6 +591,7 @@ impl<const ARM9: bool> Dma<ARM9> {
         index: usize,
         shift: u32,
         merge: impl Fn(u32) -> u32,
+        floor: u64,
     ) -> Effect {
         let old = channel.control;
         let new = merge(old) & Self::control_mask(index);
@@ -606,7 +616,8 @@ impl<const ARM9: bool> Dma<ARM9> {
                 // then (`geometry-engine.md`, "The FIFO IRQ, the DMA start and the stall").
                 if Self::start_of(new) == Start::Immediate {
                     channel.pending = true;
-                    channel.due = 0;
+                    // "At once" is the write's floor, the earliest an event it queues may fire.
+                    channel.due = floor;
                     slot
                 } else {
                     Effect::default()
@@ -664,8 +675,10 @@ impl<const ARM9: bool> Device<ARM9> for Dma<ARM9> {
     /// to start on a condition that already holds takes it at once (`dma.md`, "Starting"). The
     /// fill registers do not start anything.
     // TODO(hw-unverified): the request is held while the word is ready (`dma.md`, "Unverified").
-    fn write(&mut self, offset: u32, width: Width, value: u32, _cx: Cx<'_>) -> Effect {
-        let effect = write_bytes(offset, width, value, |at, byte| self.write_byte(at, byte));
+    fn write(&mut self, offset: u32, width: Width, value: u32, cx: Cx<'_>) -> Effect {
+        let effect = write_bytes(offset, width, value, |at, byte| {
+            self.write_byte(at, byte, cx.floor)
+        });
         Effect {
             recheck_held_signals: offset < CHANNELS_BYTES,
             ..effect
@@ -675,7 +688,7 @@ impl<const ARM9: bool> Device<ARM9> for Dma<ARM9> {
     const SLOTS: u8 = CHANNEL_COUNT as u8;
 
     /// A channel's slot holds the end of its transfer while one is under way, and its waiting start
-    /// otherwise. A start is due at once: the caller raises it to the time the start was raised.
+    /// otherwise. Both are the event's own time, which the caller does not raise.
     fn slot_due(&self, slot: u8) -> Option<u64> {
         self.channels
             .get(usize::from(slot))
@@ -685,18 +698,19 @@ impl<const ARM9: bool> Device<ARM9> for Dma<ARM9> {
             })
     }
 
-    fn slot_fire(&mut self, slot: u8, _now: u64) -> Fired {
+    fn slot_fire(&mut self, slot: u8, now: u64) -> Fired {
         let index = usize::from(slot);
         if self.ends(index) != 0 {
             return Fired {
-                effect: self.finish(index),
+                effect: self.finish(index, now),
                 transfer: None,
             };
         }
         // A channel that goes first has the bus: the start waits for its end.
         let wait = self.preceded_until(index);
         if let Some(channel) = self.channels.get_mut(index).filter(|_| wait != 0) {
-            channel.due = wait;
+            // Never before the time this event fired at, as for any event a handler queues.
+            channel.due = wait.max(now);
             return Fired {
                 effect: Effect {
                     reschedule: 1 << slot,

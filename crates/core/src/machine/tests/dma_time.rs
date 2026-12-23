@@ -3,7 +3,8 @@
 //! transfer takes", "The CPU during a transfer") and `docs/hw/memory-timing.md` ("ARM9": 8 master cycles
 //! for a store to a register), never from running the code.
 
-use super::dma::{B_SELF, DST, ENABLE, SRC, WORD, rom_with};
+use super::dma::{B_SELF, DST, ENABLE, SRC, WORD, dma_events, rom_with};
+use crate::cart::test_image::{Image, words};
 use crate::cpu::Bus;
 use crate::machine::*;
 use crate::scheduler::run_round;
@@ -303,4 +304,110 @@ fn given_vectors_in_the_itcm_when_an_irq_comes_during_a_dma_then_the_handler_run
     m.arm9.regs_mut().set_cpsr(cpsr & !(1 << 7));
     run_to(&mut m, COPY_CYCLES / 2);
     assert!(reg9(&m, 0) > 100 && m.inspect().dma9().ends(0) != 0);
+}
+
+// ------------------------------------------- a start queued in a round a stop interrupts
+
+/// `subs r0, r0, #1` and the `bne` back to it: two cycles a pass, from the cache.
+const WAIT: [u32; 2] = [0xE250_0001, 0x1AFF_FFFD];
+const DISPSTAT: u32 = 0x0400_0004;
+/// DISPSTAT bit 1, set while the line is in HBlank (`display-timing.md`).
+const IN_HBLANK: u16 = 1 << 1;
+/// One halfword, at once.
+const ONE_HALFWORD: u32 = ENABLE | 1;
+/// Passes of `WAIT` that bring the ARM9 to its store four cycles before the first HBlank: the
+/// store takes eight, so it begins before the HBlank and ends after it.
+const PASSES: u32 = ((crate::scheduler::HBLANK_START_CYCLES - 4) / 2) as u32;
+
+/// The ARM7's work RAM, where an opcode fetch takes one bus cycle: the ARM7 then overshoots a
+/// round's end by less than the ARM9's store takes (`memory-timing.md`, "ARM7").
+const ARM7_WORK_RAM: u32 = 0x0380_0000;
+
+/// A machine stopped in the ARM7's part of the round in which the ARM9 started a DMA that copies
+/// DISPSTAT to `DST`. The ARM9's store began before the line's HBlank and ended after it, so the
+/// start (queued for the cycle after the store began) and the HBlank are both still to fire, and
+/// the ARM7 has yet to catch up.
+fn stopped_with_a_start_before_the_hblank() -> (Machine, StopReason) {
+    let mut image = Image::valid();
+    image.arm9_code = words(&[WAIT[0], WAIT[1], STR_R1_R2, B_SELF]);
+    image.arm7_code = words(&COUNT);
+    image.arm7.entry = ARM7_WORK_RAM;
+    image.arm7.ram_address = ARM7_WORK_RAM;
+    let mut m = Machine::new();
+    m.load_rom(image.build()).expect("synthetic image");
+    m.cache_everything_but_io();
+    let mut bus = m.bus9();
+    bus.write32(DMA0SAD, DISPSTAT);
+    bus.write32(DMA0SAD + 4, DST);
+    let regs = m.arm9.regs_mut();
+    regs.set(0, PASSES);
+    regs.set(1, ONE_HALFWORD);
+    regs.set(2, DMA0CNT);
+    let store = m.inspect().arm9().next_instruction() + 8;
+    let at_store = m.run_until(
+        crate::Input::new(),
+        &StopSet::frame_end().with_breakpoint(true, store),
+    );
+    let in_the_arm7 = StopSet::frame_end()
+        .with_breakpoint(false, ARM7_WORK_RAM)
+        .with_breakpoint(false, ARM7_WORK_RAM + 4);
+    let reason = m.run_until(crate::Input::new(), &in_the_arm7.resuming(at_store));
+    (m, reason)
+}
+
+/// `machine` run to the end of its frame: its savestate and the halfword the DMA stored.
+fn frame_finished(machine: &mut Machine) -> (Vec<u8>, u16) {
+    machine.run_until(crate::Input::new(), &StopSet::frame_end());
+    (machine.save_state(), machine.bus9().read16(DST))
+}
+
+#[test]
+fn given_the_stop_helper_when_it_returns_then_a_start_and_the_hblank_are_both_still_to_fire() {
+    let (m, reason) = stopped_with_a_start_before_the_hblank();
+    assert_eq!(
+        (
+            matches!(reason, StopReason::Breakpoint { arm9: false, .. }),
+            m.inspect().dma9().pending(0),
+            m.scheduler.now() > crate::scheduler::HBLANK_START_CYCLES,
+            m.inspect().dispstat9() & IN_HBLANK,
+        ),
+        (true, true, true, 0)
+    );
+}
+
+#[test]
+fn given_a_start_queued_before_an_hblank_when_a_stop_in_the_arm7_is_saved_and_loaded_then_the_frame_equals_the_one_not_saved()
+ {
+    // The start was queued before the HBlank, so the transfer reads DISPSTAT with the HBlank flag
+    // clear; a load keeps that order (`scheduler.md`, "Savestate checks").
+    let (mut m, _) = stopped_with_a_start_before_the_hblank();
+    let mut loaded = Machine::new();
+    loaded.load_rom(m.rom().to_vec()).expect("same image");
+    let result = loaded.load_state(&m.save_state());
+    let (kept, kept_read) = frame_finished(&mut m);
+    let (resumed, resumed_read) = frame_finished(&mut loaded);
+    assert_eq!(
+        (
+            result,
+            kept_read & IN_HBLANK,
+            resumed_read & IN_HBLANK,
+            resumed == kept
+        ),
+        (Ok(()), 0, 0, true)
+    );
+}
+
+#[test]
+fn given_a_start_queued_before_now_when_the_stop_is_saved_and_loaded_then_the_start_is_queued_where_it_was()
+ {
+    // The store began four cycles before the HBlank; its start is queued one cycle later.
+    let (m, _) = stopped_with_a_start_before_the_hblank();
+    let mut loaded = Machine::new();
+    loaded.load_rom(m.rom().to_vec()).expect("same image");
+    let result = loaded.load_state(&m.save_state());
+    let queued = crate::scheduler::HBLANK_START_CYCLES - 3;
+    assert_eq!(
+        (result, dma_events(&m), dma_events(&loaded)),
+        (Ok(()), vec![(queued, true, 0)], vec![(queued, true, 0)])
+    );
 }

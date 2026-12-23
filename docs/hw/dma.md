@@ -225,6 +225,12 @@ hardware behavior.
   slot, queued when the start is known: at the end of the enable write for Immediate, at the
   trigger's time for VBlank and HBlank. Events for channels triggered together are queued in
   channel order, so `(time, seq)` fires them 0 to 3.
+- **The channel keeps the time of its start event**, as it keeps the end of its transfer. A load
+  queues the event at that time again, not at `now`: when a stop interrupts a round after the ARM9
+  ran, the ARM9's last instruction may have queued a start and ended past an HBlank or a line
+  start, and the start must still fire before it (`scheduler.md`, "Savestate checks"). A start
+  queued while the channel's own transfer had the bus (the transfer re-armed the channel) is
+  queued when the end fires, and is due then.
 - **The units move at the start, the end comes later.** When the start event fires, all units move at
   once, at that master time. The channel then has the bus for the time the table above gives, and its
   slot holds the event of its end. Until that fires, enable stays set; then the IRQ is raised and the

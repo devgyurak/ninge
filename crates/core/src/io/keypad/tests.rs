@@ -23,6 +23,7 @@ fn peek9_with(pad: &Keypad<true>, input: &Input, offset: u32, width: Width) -> u
         width,
         Cx {
             now: 0,
+            floor: 0,
             host: input,
             rom: &[],
             lines: Lines {
@@ -40,6 +41,7 @@ fn peek7_with(pad: &Keypad<false>, input: &Input, offset: u32, width: Width) -> 
         width,
         Cx {
             now: 0,
+            floor: 0,
             host: input,
             rom: &[],
             lines: Lines {
@@ -182,6 +184,7 @@ fn extkeyin_with(touch: Option<Touch>, pen_irq_enabled: bool) -> u32 {
         Width::Half,
         Cx {
             now: 0,
+            floor: 0,
             host: &input,
             rom: &[],
             lines: Lines {
@@ -224,6 +227,7 @@ fn given_a_touched_panel_with_x_held_and_the_hinge_closed_when_extkeyin_is_read_
         Width::Half,
         Cx {
             now: 0,
+            floor: 0,
             host: &input,
             rom: &[],
             lines: Lines {

@@ -985,10 +985,11 @@ fn given_a_machine_with_waiting_channels_when_saved_mid_frame_and_continued_then
     assert!(resumed.save_state() == uninterrupted.save_state());
 }
 
-// The setup writes the registers without running the clock, so the original's starts sit one
-// instruction past `now`; a real run is settled, and a load queues each waiting start at `now`.
+// A channel keeps the time its start is queued for, so a load queues the start there again: the
+// ARM9's one instruction past `now`, the floor of the write that made it, and the ARM7's at `now`
+// (`scheduler.md`, "Savestate checks").
 #[test]
-fn given_a_saved_machine_with_pending_channels_when_loaded_then_the_channels_match_and_each_waiting_start_is_queued_at_now()
+fn given_a_saved_machine_with_pending_channels_when_loaded_then_the_channels_match_and_each_waiting_start_is_queued_where_it_was()
  {
     let original = busy_machine();
     let mut loaded = machine();
@@ -998,12 +999,14 @@ fn given_a_saved_machine_with_pending_channels_when_loaded_then_the_channels_mat
         (
             loaded.inspect().dma9().clone(),
             loaded.inspect().dma7().clone(),
-            dma_events(&loaded)
+            dma_events(&loaded),
+            dma_events(&loaded) == dma_events(&original)
         ),
         (
             original.inspect().dma9().clone(),
             original.inspect().dma7().clone(),
-            vec![(now, true, 0), (now, false, 1)]
+            vec![(now, false, 1), (now + 1, true, 0)],
+            true
         )
     );
 }

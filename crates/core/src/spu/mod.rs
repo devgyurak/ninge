@@ -440,10 +440,9 @@ impl Channel {
             };
         }
         let words = u64::from(latched.pnt) + u64::from(latched.len);
-        // Below the minimum length nothing plays (`spu.md`, "Position").
-        // TODO(hw-unverified): GBATEK gives this for a one-shot; a loop below it is silent here too
-        // (`spu.md`, "Unverified").
-        if words < u64::from(MIN_WORDS) {
+        // Below the minimum length a one-shot does not play (`spu.md`, "Position"); a loop does.
+        // TODO(hw-unverified): measured for a loop of 3 words only (`spu.md`, "Unverified").
+        if latched.one_shot && words < u64::from(MIN_WORDS) {
             return Position::Silent;
         }
         let (total, pnt) = match latched.format {
@@ -458,7 +457,7 @@ impl Channel {
             // The first word is the header, so the sound is a word shorter and the loop start,
             // counted from the header, a word earlier (`spu.md`, "Position").
             FORMAT_ADPCM => (
-                ADPCM_PER_WORD * (words - 1),
+                ADPCM_PER_WORD * words.saturating_sub(1),
                 ADPCM_PER_WORD * u64::from(latched.pnt).saturating_sub(1),
             ),
             _ => return Position::Silent,

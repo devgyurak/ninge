@@ -58,6 +58,16 @@ fn read(gpu: &Gpu3d, offset: u32, width: Width) -> u32 {
     gpu.peek(offset, width, cx_at(0))
 }
 
+/// POLYGON_ATTR bits 6 and 7: render the back and the front. A polygon with neither is not stored.
+const BOTH_SIDES: u32 = 0xC0;
+
+/// A device whose POLYGON_ATTR renders both sides, where the reset value 0 renders none.
+fn both_sides() -> Gpu3d {
+    let mut gpu = Gpu3d::new();
+    send(&mut gpu, &[0x29, BOTH_SIDES]);
+    gpu
+}
+
 /// Words written to GXFIFO one after another.
 fn send(gpu: &mut Gpu3d, words: &[u32]) {
     words

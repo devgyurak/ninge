@@ -21,8 +21,21 @@ pub(super) struct WorkPixel {
     /// The pixel is a possible edge: an opaque polygon drew it on its outline with edge marking on
     /// (`docs/hw/render-effects.md`, "Edge marking").
     pub(super) edge: bool,
+    /// For a possible edge, the colour and alpha the pixel had before its polygon drew it: what an
+    /// anti-aliased edge blends with (`docs/hw/render-effects.md`, "Anti-aliasing").
+    pub(super) under_color6: [u8; 3],
+    pub(super) under_alpha: u8,
     /// The fog flag: fog applies to this pixel (`docs/hw/render-effects.md`, "Fog").
     pub(super) fog: bool,
+}
+
+/// `new` of alpha `alpha` over `old`: (new x (alpha + 1) + old x (31 - alpha)) / 32 per channel
+/// (`docs/hw/rasterizer.md`, "Translucency, draw order and the rear plane").
+// TODO(hw-unverified): the 5-bit formula is applied to 6-bit channels and narrowed after
+// (`rasterizer.md`, "Unverified").
+pub(super) fn blend(new: [u8; 3], old: [u8; 3], alpha: u8) -> [u8; 3] {
+    let a = u16::from(alpha);
+    [0, 1, 2].map(|k| ((u16::from(new[k]) * (a + 1) + u16::from(old[k]) * (31 - a)) / 32) as u8)
 }
 
 /// One line of work pixels.

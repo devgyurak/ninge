@@ -112,7 +112,8 @@ GXSTAT reports the FIFO count only. Bit 27 says that something is executing or q
 ### Executing a command
 
 The engine runs one command at a time. The table gives the execution time of each command in bus
-cycles (GBATEK's own table, restated). A time marked `*` is the base; see below it.
+cycles (GBATEK's own table, restated, but for MTX_TRANS and BOX_TEST). A time marked `*` is the base;
+see below it.
 
 | Command | Cycles | Command | Cycles |
 |---|---|---|---|
@@ -128,10 +129,10 @@ cycles (GBATEK's own table, restated). A time marked `*` is the base; see below 
 | MTX_MULT_4x3 | 31 * | SPE_EMI | 4 |
 | MTX_MULT_3x3 | 28 * | LIGHT_VECTOR | 6 |
 | MTX_SCALE | 22 | LIGHT_COLOR | 1 |
-| MTX_TRANS | 22 * | SHININESS | 32 |
+| MTX_TRANS | 35 * | SHININESS | 32 |
 | BEGIN_VTXS | 1 | END_VTXS | 1 |
 | SWAP_BUFFERS | see below | VIEWPORT | 1 |
-| BOX_TEST | 103 | POS_TEST | 9 |
+| BOX_TEST | 126 | POS_TEST | 9 |
 | VEC_TEST | 5 | NOP | 0 |
 
 - MTX_MULT_4x4, MTX_MULT_4x3, MTX_MULT_3x3 and MTX_TRANS take 30 more cycles in matrix mode 2,
@@ -139,6 +140,10 @@ cycles (GBATEK's own table, restated). A time marked `*` is the base; see below 
   TRANS with `*` and states the +30 for mode 2 without saying which of the starred commands it
   covers; MTX_SCALE is not starred and does not touch the vector matrix, so it takes no extra.) See
   "Unverified".
+- GBATEK gives MTX_TRANS 22 cycles and BOX_TEST 103. On a DS Lite cleancart.nds (#321) measured the
+  slope between two list lengths as 35.0 (`gx-trans-cycles`) and about 126.25 (`gx-box-cycles`), with
+  the same method that gave GBATEK's own values for MTX_IDENTITY (19), MTX_PUSH + MTX_POP (53) and
+  the mode-2 extra of MTX_TRANS (30), in one run on one console. The model uses the measured ones.
 - NORMAL takes 9 cycles plus one per enabled light, capped by GBATEK's own range 9 to 12; see
   "Unverified" for the count-versus-range puzzle.
 - SWAP_BUFFERS is not executed until the next VBlank (line 192 begins) and the engine is held until
@@ -447,7 +452,7 @@ bit, 1/16 four fraction bits, S/T 1.11.4. The product is shifted right to leave 
 - **BOX_TEST** takes a corner (x, y, z) and three offsets, 1.3.12 each, so the sums must not exceed
   the 16-bit range. It tests the six faces of the box against the view volume and sets GXSTAT bit
   1 when any face is wholly or partly inside; it is 0 when all are outside. A box that surrounds
-  the whole view volume gives 0 (only the faces are tested). It takes 103 cycles. GBATEK asks for
+  the whole view volume gives 0 (only the faces are tested). It takes 126 cycles. GBATEK asks for
   the far-plane and one-dot polygon bits in POLYGON_ATTR to be set first and a dummy BEGIN/END to
   apply them; the model ignores that precondition (see "Unverified").
 
@@ -627,6 +632,10 @@ oracle.
   clamped to 31; every division truncates. LIGHT_VECTOR and NORMAL are multiplied by the vector
   matrix at the time they run (a light is not turned again when the matrix later changes). Lights
   are taken from POLYGON_ATTR as latched at BEGIN_VTXS. — `gpu3d/lighting.rs` (`vertex_color`).
+- **BOX_TEST's cycles.** 126 is the measured 126.25 rounded down, from one box under matrices that
+  the measurement did not record; whether the time depends on where the box lies, and where the
+  quarter comes from, is not known. — `gpu3d/cycles.rs` — verify by timing boxes inside, across and
+  outside the view.
 - **NORMAL's cycles** are 9 bus cycles plus one for each enabled light up to 12, a reading of
   GBATEK's "9..12 for 0..4 lights" that has four settings for five light counts. —
   `gpu3d/cycles.rs`.

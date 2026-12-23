@@ -64,7 +64,7 @@ fn matches(audio: &[i16], starts: [i64; 3]) -> bool {
 #[test]
 fn given_the_spupcm_rom_when_4_frames_run_then_the_audio_is_the_three_channels_ramps_mixed() {
     let audio = rom_audio("spupcm", FRAMES);
-    let phase = find_offsets(0..4, |starts| matches(&audio, starts));
+    let phase = find_offsets(3..7, |starts| matches(&audio, starts));
     assert!(phase.is_some(), "no phase of the model fits the audio");
 }
 

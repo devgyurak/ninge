@@ -6,10 +6,11 @@
 //! `BF7Fh`, SOUNDBIAS `3FFh`, SOUNDxCNT `FF7F837Fh`, SNDCAPxCNT `8Fh`), write-only registers reading
 //! 0, SoundBias levels `200h` and `000h`, POWCNT2 `1` then `3`. The two timings follow from a
 //! sample taking `4 * (10000h - TMR)` master cycles (TMR `FC00h`: 4,096): a one-shot PCM8 channel of
-//! 4 words is 16 samples, 65,536 master cycles, 32,768 ARM7 cycles; a one-shot PCM16 capture of
+//! 4 words is 16 samples, and its busy bit clears when the last begins, 3 + 15 samples after the
+//! start: 73,728 master cycles, 36,864 ARM7 cycles; a one-shot PCM16 capture of
 //! length 0 (one word) is 2 samples, 8,192 master cycles, 4,096 ARM7 cycles. The timer is on before the
 //! start write, so a count cannot be below the expected one, and the poll adds a few: the windows are
-//! `[32768, 33100)` and `[4096, 4300)`. Several of these are the note's modelling choices, listed
+//! `[36864, 37196)` and `[4096, 4300)`. Several of these are the note's modelling choices, listed
 //! under its "Unverified": a green band says the model follows the note, not that hardware was
 //! measured.
 
@@ -22,7 +23,7 @@ const FRAMES: u64 = 4;
 const GREEN: u32 = 0x0000_FF00;
 /// The record slots the ROM writes: 0-13, the progress and the sentinel.
 const SLOTS: [u32; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 30, 31];
-const ONE_SHOT_WINDOW: std::ops::Range<u32> = 32_768..33_100;
+const ONE_SHOT_WINDOW: std::ops::Range<u32> = 36_864..37_196;
 const CAPTURE_WINDOW: std::ops::Range<u32> = 4_096..4_300;
 
 fn boot_for(frames: u64) -> Machine {
@@ -81,7 +82,7 @@ fn given_the_sound_rom_when_4_frames_run_then_the_exact_slots_hold_the_note_valu
 }
 
 #[test]
-fn given_the_sound_rom_when_a_one_shot_channel_runs_then_the_busy_bit_clears_after_32768_arm7_cycles()
+fn given_the_sound_rom_when_a_one_shot_channel_runs_then_the_busy_bit_clears_after_36864_arm7_cycles()
  {
     let slots = record(&boot());
     assert!(

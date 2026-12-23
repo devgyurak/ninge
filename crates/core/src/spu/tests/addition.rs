@@ -56,6 +56,21 @@ fn given_addition_on_when_channel_a_is_not_busy_then_channel_b_is_muted() {
 }
 
 #[test]
+fn given_addition_on_when_channel_a_plays_its_last_sample_then_channel_b_still_joins_it() {
+    // Channel 0 is a one-shot of 16 samples: not busy from 18 samples after the start, and done 19
+    // samples after it (`spu.md`, "Position").
+    let mut spu = started(0, start(ONE_SHOT, PCM8) | LEFT, 0, 4, 0);
+    write(&mut spu, ch(1, CNT_OFFSET), Width::Word, LEFT, 0);
+    running(&mut spu, 0, ADD);
+    let all = samples(&[(0, 1000), (1, 500)]);
+    let left = [18 * 64, 19 * 64 - 1, 19 * 64].map(|time| spu.mix(&all, spu.adding(time)).sum[0]);
+    assert_eq!(
+        (busy(&spu, 0, 18 * 64), left),
+        (false, [1500 << 8, 1500 << 8, 1000 << 8])
+    );
+}
+
+#[test]
 fn given_addition_on_when_soundcnt_says_channel_b_is_not_to_the_mixer_then_it_is_muted() {
     let mut spu = adding(LEFT, LEFT, ADD);
     write(&mut spu, SOUNDCNT_OFFSET, Width::Half, CH1_NOT_MIXED, 0);

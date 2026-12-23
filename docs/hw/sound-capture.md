@@ -108,7 +108,7 @@ These are choices of the emulator, made so that capture, busy bit and the mixer 
 - **The addition for the mixer** is on while the capture's busy bit reads set and SNDCAPxCNT bit 0
   is set. Channel `a`'s mixer value is then `a`'s panning applied to the sum of the two channels'
   values after volume (before panning), and channel `b` reaches the mixer only through that sum:
-  it is left out of the sum when channel `a` is not busy or SOUNDCNT bit 12 (channel 1) or 13
+  it is left out of the sum when channel `a` is not playing or SOUNDCNT bit 12 (channel 1) or 13
   (channel 3) sends it away from the mixer. The speaker output selection of SOUNDCNT bits 8-11
   still sees channel `b`'s own panned value.
 - **The addition for the capture** (source = channel `a`) is `a + b` with the integer part wrapped
@@ -119,7 +119,8 @@ These are choices of the emulator, made so that capture, busy bit and the mixer 
 - **The mixer source ignores SOUNDCNT bit 15 and the speaker gates.** The capture reads the sum
   before the master stage, whether or not the master enable is set (`spu.md`, "The gates").
 - **The clip keeps the fraction**: a 16.8 value is clipped to `-8000h.00` .. `7FFF.FFh`.
-- **Disabled** for "ch(a) disabled" means "not busy" in the model: the channel is not playing.
+- **Disabled** for "ch(a) disabled" means "not playing" in the model: not busy, and past the last
+  sample of a one-shot, which sounds on after the busy bit has cleared (`spu.md`, "Position").
 - **A write of 1 to bit 7 while the capture is busy** keeps the current run (the existing
   behavior of the busy bit).
 
@@ -157,11 +158,13 @@ oracle.
   -5.5 steps gives -5 and -5.50002 gives -6; the rule could instead read the magnitude. — `spu/mixer/`.
 - **The clip keeps the fraction.** The mixer value is clipped to `-8000h.00` .. `7FFF.FFh`; GBATEK
   names the range without the fraction. — `spu/mixer/`.
-- **The value of a channel `a` that is not playing** is 0 here. — `spu/`.
+- **The value of a channel `a` that is not playing** is 0 here, or the sample Hold keeps after a
+  one-shot. — `spu/`.
 - **PCM16 rounding.** The rule for PCM8 is stated; PCM16 drops the fraction by flooring here. —
   `spu/`.
-- **What "channel `a` disabled" means** for the addition. The model uses "not busy"; the SOUNDCNT
-  or SOUNDxCNT enable bit is another reading. — `spu/`.
+- **What "channel `a` disabled" means** for the addition. The model uses "not playing", and counts a
+  channel whose last sample Hold keeps as disabled; the SOUNDCNT or SOUNDxCNT enable bit is another
+  reading. — `spu/`.
 - **Channel `b`'s own path in addition mode.** Whether the "Sel" box still sends `ch(b)` to the
   mixer and to the output selection of SOUNDCNT bits 8-11. The model gives channel `a`'s mixer
   contribution the pan of `a` applied to `vol(a) + vol(b)`, and mutes `ch(b)`'s own contribution
@@ -177,5 +180,6 @@ oracle.
   not, so a program that changes SOUND1TMR or SOUND3TMR while the capture runs sees the capture and
   the channel drift apart here; on the hardware they have one timer. No program is known to do
   it. — `spu/`.
-- **The source value when channel `a` is not playing.** The model takes 0 for `ch(a)` (and the
+- **The source value when channel `a` is not playing.** The model takes 0 for `ch(a)`, or the sample
+  Hold keeps (and the
   mixer value as it is). — `spu/`.

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sound registers and POWCNT2 through `Machine`
 //! (`docs/hw/sound-registers.md`): the ARM7's bus reaching the device, the ARM9 not seeing it, and
-//! a savestate taken mid-playback. Expected values are worked out by hand from the note: with TMR `FFF0h` a sample is 64 master cycles, so 4 words of PCM8 (16
-//! samples) last 1,024.
+//! a savestate taken mid-playback. Expected values are worked out by hand from the note: with TMR `FFF0h` a sample is 64 master cycles, so the last
+//! of 4 words of PCM8 (16 samples after a start delay of 3) begins at 18 * 64 = 1,152.
 
 use super::dma::machine;
 use super::*;
@@ -54,7 +54,7 @@ fn given_the_arm9_writes_to_the_sound_window_when_the_arm7_reads_then_nothing_ch
 #[test]
 fn given_a_started_one_shot_when_the_arm7_polls_then_the_bit_clears_at_the_computed_end() {
     let (mut m, at) = playing();
-    let polls = [at + 1_023, at + 1_024].map(|t| busy(&mut m, t));
+    let polls = [at + 1_151, at + 1_152].map(|t| busy(&mut m, t));
     assert_eq!(polls, [true, false]);
 }
 
@@ -64,17 +64,18 @@ fn given_a_savestate_mid_playback_when_loaded_then_the_bit_clears_at_the_same_ti
     let state = m.save_state();
     let mut loaded = machine();
     let result = loaded.load_state(&state);
-    let polls = [at + 1_023, at + 1_024].map(|t| busy(&mut loaded, t));
+    let polls = [at + 1_151, at + 1_152].map(|t| busy(&mut loaded, t));
     assert_eq!((result, polls), (Ok(()), [true, false]));
 }
 
 #[test]
 fn given_a_slower_tmr_written_while_playing_when_the_arm7_polls_then_the_bit_clears_at_the_moved_end()
  {
-    // `spu.md`, "Position": sample 0 ends at 64, the other 15 take 4 * 20h = 128: 64 + 15 * 128.
+    // `spu.md`, "Position": the first sample ends at 64, the 17 before the last take 4 * 20h = 128:
+    // 64 + 17 * 128.
     let (mut m, at) = playing();
     m.bus7(at + 1).write16(SOUND0TMR, 0xFFE0);
-    let polls = [at + 1_983, at + 1_984].map(|t| busy(&mut m, t));
+    let polls = [at + 2_239, at + 2_240].map(|t| busy(&mut m, t));
     assert_eq!(polls, [true, false]);
 }
 
@@ -85,7 +86,7 @@ fn given_a_savestate_after_a_tmr_write_when_loaded_then_the_bit_clears_at_the_mo
     let state = m.save_state();
     let mut loaded = machine();
     let result = loaded.load_state(&state);
-    let polls = [at + 1_983, at + 1_984].map(|t| busy(&mut loaded, t));
+    let polls = [at + 2_239, at + 2_240].map(|t| busy(&mut loaded, t));
     assert_eq!((result, polls), (Ok(()), [true, false]));
 }
 
@@ -93,7 +94,7 @@ fn given_a_savestate_after_a_tmr_write_when_loaded_then_the_bit_clears_at_the_mo
 fn given_a_tmr_written_while_playing_when_inspected_then_the_end_time_has_moved() {
     let (mut m, at) = playing();
     m.bus7(at + 1).write16(SOUND0TMR, 0xFFE0);
-    assert_eq!(m.inspect().spu().channel(0).end(), at + 1_984);
+    assert_eq!(m.inspect().spu().channel(0).end(), at + 2_240);
 }
 
 #[test]
@@ -109,7 +110,7 @@ fn given_a_started_channel_when_inspected_then_the_registers_and_end_time_are_vi
     let channel = m.inspect().spu().channel(0);
     assert_eq!(
         (channel.tmr(), channel.length(), channel.end()),
-        (0xFFF0, 4, at + 1_024)
+        (0xFFF0, 4, at + 1_152)
     );
 }
 
@@ -335,7 +336,8 @@ fn given_an_adpcm_loop_at_one_sample_per_output_when_a_frame_runs_then_the_audio
     // The header is value 0, index 88 (step 7FFFh); the nibbles 2 then Ah (bytes A2h) give
     // 4095 + 16383 = 20478 and then, at index 87 (step 7462h = 29794), 20478 - (3724 + 14897) =
     // 1857. At full left and master 127 the 10-bit level is the value >> 6, and the output is that
-    // times 64: 20416 and 1856. The first output sample is at 2048, the start.
+    // times 64: 20416 and 1856. The first output sample is at 2048, the start, and the data begins 11
+    // samples later (`spu.md`, "The start delay").
     let mut m = machine();
     mixer_on(&mut m, 2_048);
     super::dma::poke_words(
@@ -350,7 +352,7 @@ fn given_an_adpcm_loop_at_one_sample_per_output_when_a_frame_runs_then_the_audio
     m.bus7(2_048)
         .write32(SOUND0CNT, 1 << 31 | 1 << 27 | 2 << 29 | FULL_LEFT);
     m.run_frame(crate::Input::new());
-    assert_eq!(&m.audio()[..4], &[20_416, 0, 1_856, 0]);
+    assert_eq!(&m.audio()[20..26], &[0, 0, 20_416, 0, 1_856, 0]);
 }
 
 #[test]
@@ -387,7 +389,7 @@ fn given_an_adpcm_savestate_mid_playback_when_loaded_then_the_next_frame_matches
 #[test]
 fn given_a_psg_channel_at_one_sample_per_output_when_a_frame_runs_then_the_audio_is_its_wave() {
     // TMR FE00h is one wave position per output sample; duty 3 is four LOW then four HIGH. Channel
-    // 8 started at 2048, so the first output sample is its first position.
+    // 8 started at 2048, the first output sample, and the wave begins one sample later.
     let mut m = machine();
     mixer_on(&mut m, 2_048);
     let channel_8 = SOUND0CNT + 8 * 0x10;
@@ -398,9 +400,9 @@ fn given_a_psg_channel_at_one_sample_per_output_when_a_frame_runs_then_the_audio
     // LOW is -7FFFh: >> 6 gives -512, and 64 times that is -8000h; HIGH 7FFFh gives 511 and 7FC0h.
     let (low, high) = (-0x8000, 0x7FC0);
     assert_eq!(
-        &m.audio()[..16],
+        &m.audio()[..18],
         &[
-            low, 0, low, 0, low, 0, low, 0, high, 0, high, 0, high, 0, high, 0
+            0, 0, low, 0, low, 0, low, 0, low, 0, high, 0, high, 0, high, 0, high, 0
         ]
     );
 }

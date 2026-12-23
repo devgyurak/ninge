@@ -2,4 +2,5 @@
 # volume (the decoder state is put back at the loop start); channel 1 plays it once on the right at a
 # quarter volume and then falls silent. The screens are blank. crates/runner/tests/spuadpcm.rs decodes the
 # data with its own decoder from the note's tables and checks the first 300 sample pairs.
-frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=0b0b8ba6930422f9
+# The sound begins 11 samples after the start write (docs/hw/spu.md, "Position").
+frames=4 top=37bb6fb31ef02325 bottom=37bb6fb31ef02325 audio=1a9153685635cc8b

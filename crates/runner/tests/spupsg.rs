@@ -88,7 +88,7 @@ fn given_the_noise_model_when_stepped_from_7fff_then_the_first_outputs_are_low_b
 fn given_the_spupsg_rom_when_4_frames_run_then_the_audio_is_two_duty_waves_and_noise_mixed() {
     let audio = rom_audio("spupsg", FRAMES);
     let steps = noise(PAIRS + 2);
-    let phase = find_offsets(0..4, |starts| matches(&audio, &steps, starts));
+    let phase = find_offsets(1..5, |starts| matches(&audio, &steps, starts));
     assert!(phase.is_some(), "no phase of the model fits the audio");
 }
 

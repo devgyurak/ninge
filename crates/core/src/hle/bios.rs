@@ -50,9 +50,9 @@ const FRAME_BYTES: u32 = 4 * SAVED.len() as u32;
 /// `SUBS PC, LR, #4`: what the IRQ return subtracts from LR.
 const IRQ_RETURN_OFFSET: u32 = 4;
 
-/// What each BIOS entry costs, in instructions at the CPU's own instruction cost: one, as the
-/// exception entry itself costs (`hle-swi.md`, "Cost"). The savestate's check that the ARM7
-/// clock is at most one instruction past the master clock relies on a step never costing more.
+/// What each BIOS entry costs, in instructions at the CPU's own instruction cost: one
+/// (`hle-swi.md`, "Cost"). The savestate's bound on how far the ARM7 clock is past the master clock
+/// (`MAX_ARM7_STEP`) relies on a step never costing more than that.
 // TODO(hw-unverified): a model, not a measurement (`hle-swi.md`, "Unverified").
 const ENTRY_INSTRUCTIONS: u64 = 1;
 

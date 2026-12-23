@@ -189,8 +189,8 @@ impl Machine {
         if captures.iter().all(Option::is_none) {
             return;
         }
-        // As for a DMA unit, a write may reach HALTCNT: the ARM7 halts at once (`with_arm7_bus`).
-        self.with_arm7_bus(|_, _, view| {
+        // As for a DMA unit, a write may reach HALTCNT: the ARM7 halts at once (`with_arm7_unit_bus`).
+        self.with_arm7_unit_bus(|view| {
             captures
                 .iter()
                 .flatten()
@@ -235,8 +235,8 @@ impl Machine {
             end
         } else {
             // A DMA unit may write HALTCNT: the ARM7 halts at once, not after its next instruction
-            // (`with_arm7_bus`).
-            self.with_arm7_bus(|_, _, view| transfer.run(view))
+            // (`with_arm7_unit_bus`).
+            self.with_arm7_unit_bus(|view| transfer.run(view))
         };
         self.io
             .dma_finished(&mut self.scheduler, &transfer, end, self.arm9_hold_until);

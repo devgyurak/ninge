@@ -2,7 +2,7 @@
 //! The mixer, observed through our own `spumix` test ROM (`testroms/spumix/`). Four channels each loop
 //! one constant PCM8 byte (`40h`, `20h`, `10h`, `08h`: PCM16 `4000h`, `2000h`, `1000h`, `0800h`), so the
 //! output is a steady level that the registers decide, and the ARM7 steps through nine settings with a
-//! busy wait between them (about 200 output samples each; see the ROM's header for the settings).
+//! timed wait between them (about 195 output samples each; see the ROM's header for the settings).
 //!
 //! The expected levels are worked out by hand from `docs/hw/spu.md` ("Volume and panning", "The
 //! mixer", "The gates"): channel 0 is full left (`4000h`), channel 1 full right (`2000h`), channel 2

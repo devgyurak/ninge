@@ -5,7 +5,7 @@
 //! savestate module handles the format alone.
 
 use super::Machine;
-use crate::cpu::ARM7_INSTRUCTION_COST;
+use crate::bus::MAX_ARM7_STEP;
 use crate::io::device::StateTimes;
 use crate::scheduler::MAX_TIME;
 
@@ -39,12 +39,11 @@ impl Machine {
             && self.arm7.is_well_formed()
             // A latched touch is on the screen: the latch clamps it (`Touch::MAX_Y`).
             && self.io.input().touch.is_none_or(|touch| touch == touch.clamped())
-            // A booted machine between rounds is settled: the ARM7 is at `now` or one master cycle
-            // past it. One that lags would spend the first round catching up. In a round a stop
+            // A booted machine between rounds is settled: the ARM7 is at `now`, or past it by what is
+            // left of its last instruction. One that lags would spend the first round catching up. In a round a stop
             // interrupted the ARM7 has not caught up yet, and lags by up to a slice.
             && !(self.header.is_some() && self.round.is_none() && self.arm7_clock < now)
-            // TODO(phase8): once an instruction's cost varies, this bound is the largest cost.
-            && self.arm7_clock < now.saturating_add(ARM7_INSTRUCTION_COST)
+            && self.arm7_clock < now.saturating_add(MAX_ARM7_STEP)
             && self.arm9_hold_until <= MAX_TIME
     }
 }

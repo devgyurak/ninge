@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scheduler driving both CPUs through `Machine`. Expected values come from
-//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle, ARM7 2; "Frame timing":
+//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle; "Frame timing":
 //! 1,120,380 master cycles per frame; "Interleaving"; "Debugger single-step"; "No program
-//! loaded"; "ARM7 memory") and `docs/hw/direct-boot.md` ("ARM7 state at entry"),
+//! loaded"; "ARM7 memory"), `docs/hw/memory-timing.md` ("ARM7": code in main RAM, 18 master cycles
+//! for a first fetch, 4 for each next one) and `docs/hw/direct-boot.md` ("ARM7 state at entry"),
 //! never from running the code. Opcodes are encoded by hand from the ARM ARM, "A3 The ARM
 //! Instruction Set" (data-processing and single-data-transfer formats, condition AL).
 
@@ -193,29 +194,33 @@ fn given_two_frames_when_run_then_both_clocks_are_two_frames_in_master_cycles() 
             machine.inspect().scheduler().now(),
             machine.inspect().arm7_clock()
         ),
-        (2 * FRAME_CYCLES, 2 * FRAME_CYCLES)
+        // The ARM7: 26 for the prologue and 66 an iteration (see the counter tests), so after 33,950
+        // iterations it is at 2,240,726, and `add` (4), `str` (18) and `mov` (18) end 6 past the frame.
+        (2 * FRAME_CYCLES, 2 * FRAME_CYCLES + 6)
     );
 }
 
 #[test]
-fn given_counting_rom_when_one_frame_runs_then_the_counters_show_373459_arm9_and_140047_arm7_iterations()
+fn given_counting_rom_when_one_frame_runs_then_the_counters_show_373459_arm9_and_16975_arm7_iterations()
  {
     // ARM9: 1,120,380 instructions = 3 prologue + 3 * 373,459 loop instructions.
-    // ARM7: 560,190 instructions = 3 prologue + 4 * 140,046 + 3; the partial iteration
-    // reached its `str`, so the counter is 140,047.
+    // ARM7, in master cycles: the prologue is 18 + 4 + 4. An iteration is 66: `add` 4; `str` 4 and
+    // 14 for the word it writes to main RAM; `mov` 18, since the store broke the fetches; `b` 4, and
+    // 18 + 4 at its target. 1,120,380 = 26 + 66 * 16,975 + 4: the
+    // partial iteration has run its `add` only, so the counter is 16,975.
     let mut machine = booted(&counting_rom());
     machine.run_frame(crate::Input::new());
-    assert_eq!(counters(&machine), (373_459, 140_047));
+    assert_eq!(counters(&machine), (373_459, 16_975));
 }
 
 #[test]
-fn given_counting_rom_when_two_frames_run_then_the_counters_show_746919_arm9_and_280094_arm7_iterations()
+fn given_counting_rom_when_two_frames_run_then_the_counters_show_746919_arm9_and_33951_arm7_iterations()
  {
-    // ARM9: 2,240,760 = 3 + 3 * 746,919. ARM7: 1,120,380 = 3 + 4 * 280,094 + 1; the partial
-    // iteration stopped after its `add`, before the `str`, so memory holds 280,094.
+    // ARM9: 2,240,760 = 3 + 3 * 746,919. ARM7: 2,240,760 = 26 + 66 * 33,950 + 34; the partial
+    // iteration is past its `str`, so memory holds 33,951.
     let mut machine = booted(&counting_rom());
     run_frames(&mut machine, 2);
-    assert_eq!(counters(&machine), (746_919, 280_094));
+    assert_eq!(counters(&machine), (746_919, 33_951));
 }
 
 #[test]
@@ -348,14 +353,14 @@ fn given_booted_machine_when_stepping_the_arm9_once_then_now_is_one() {
 
 #[test]
 fn given_booted_machine_when_stepping_the_arm9_once_then_the_arm7_ran_one_instruction_past_now() {
-    // The ARM7 starts at 0 < 1, runs one instruction (2 master cycles) and ends 1 past now.
+    // The ARM7 starts at 0 < 1 and runs one instruction, a first fetch of 18 master cycles.
     let mut machine = booted(&counting_rom());
     step(&mut machine, 1);
-    assert_eq!(machine.inspect().arm7_clock(), 2);
+    assert_eq!(machine.inspect().arm7_clock(), 18);
 }
 
 #[test]
-fn given_booted_machine_when_the_arm7_steps_one_instruction_then_its_clock_advances_by_two_and_now_is_unchanged()
+fn given_booted_machine_when_the_arm7_steps_one_instruction_then_its_clock_advances_by_18_and_now_is_unchanged()
  {
     let mut machine = booted(&counting_rom());
     machine.step_arm7_instruction();
@@ -364,38 +369,38 @@ fn given_booted_machine_when_the_arm7_steps_one_instruction_then_its_clock_advan
             machine.inspect().arm7_clock(),
             machine.inspect().scheduler().now()
         ),
-        (2, 0)
+        (18, 0)
     );
 }
 
 #[test]
-fn given_booted_machine_when_stepping_the_arm9_four_times_then_the_arm7_clock_equals_now() {
+fn given_booted_machine_when_stepping_the_arm9_22_times_then_the_arm7_clock_equals_now() {
+    // Two ARM7 instructions, 18 and 4.
     let mut machine = booted(&counting_rom());
-    step(&mut machine, 4);
+    step(&mut machine, 22);
     assert_eq!(
         (
             machine.inspect().scheduler().now(),
             machine.inspect().arm7_clock()
         ),
-        (4, 4)
+        (22, 22)
     );
 }
 
 #[test]
-fn given_booted_machine_when_stepping_the_arm9_three_times_then_the_arm7_is_one_cycle_ahead() {
-    // ARM7 instructions start at 0 and 2 (both < 3); the second ends at 4.
+fn given_booted_machine_when_stepping_the_arm9_21_times_then_the_arm7_is_one_cycle_ahead() {
+    // ARM7 instructions start at 0 and 18 (both < 21); the second ends at 22.
     let mut machine = booted(&counting_rom());
-    step(&mut machine, 3);
-    assert_eq!(machine.inspect().arm7_clock(), 4);
+    step(&mut machine, 21);
+    assert_eq!(machine.inspect().arm7_clock(), 22);
 }
 
 #[test]
-fn given_booted_machine_when_stepping_the_arm9_six_times_then_the_arm7_has_run_three_instructions()
-{
-    // After 6 ARM9 cycles the ARM7 has run 3 instructions: mov, orr, mov. r1 = 0x0200_2000
-    // and r0 = 0 are the visible proof (three prologue instructions).
+fn given_booted_machine_when_stepping_the_arm9_26_times_then_the_arm7_has_run_three_instructions() {
+    // After 26 master cycles the ARM7 has run 3 instructions (18 + 4 + 4): mov, orr, mov.
+    // r1 = 0x0200_2000 and r0 = 0 are the visible proof (three prologue instructions).
     let mut machine = booted(&counting_rom());
-    step(&mut machine, 6);
+    step(&mut machine, 26);
     let regs = machine.inspect().arm7().regs();
     assert_eq!((regs.get(1), regs.get(0)), (0x0200_2000, 0));
 }
@@ -457,7 +462,7 @@ fn given_a_mid_frame_debug_step_state_when_two_frames_run_then_the_counters_matc
     let mut machine = booted(&counting_rom());
     step(&mut machine, 500_000);
     run_frames(&mut machine, 2);
-    assert_eq!(counters(&machine), (746_919, 280_094));
+    assert_eq!(counters(&machine), (746_919, 33_951));
 }
 
 // -------------------------------------------------------- ARM7 entry state

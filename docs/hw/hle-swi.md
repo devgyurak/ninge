@@ -400,11 +400,10 @@ IntrWait works.
 
 The HLE routines take no real cycles, except WaitByLoop, whose delay is what it is for ("The wait
 SWIs"). Each BIOS entry (the SWI vector, the IRQ vector, the IRQ return, each address of the
-IntrWait and WaitByLoop loops) costs one instruction of the CPU that took it (ARM9 1 master cycle,
-ARM7 2; `scheduler.md`), the same as the exception entry itself costs (`interrupts.md`, "Behavior").
-This is a model, not a measurement (see "Unverified"); it also keeps a step from costing more than
-one instruction, which the savestate's check of the ARM7 clock relies on (`scheduler.md`, "Savestate
-checks").
+IntrWait and WaitByLoop loops) costs a fixed 1 master cycle on the ARM9 and 2 on the ARM7 (`scheduler.md`), whatever memory it
+touches; so does the jump back into the caller's code. This is a model, not a measurement (see
+"Unverified"); it also keeps the step under the bound the savestate's check of the ARM7 clock relies
+on (`scheduler.md`, "Savestate checks").
 
 ## Edge cases
 
@@ -535,8 +534,8 @@ checks").
   "Unimplemented number" path.
 - **The hardware divider and square root** (`DIVCNT`, `SQRTCNT` at `04000280h`/`040002B0h`, ARM9)
   are not modeled; nothing in the console survey reads them.
-- **Cost.** One instruction per BIOS entry is a model; the real BIOS runs tens of instructions per
-  call. — `hle::ENTRY_INSTRUCTIONS` in `crates/core/src/hle/bios.rs` — revisit with the Phase 8
+- **Cost.** One instruction per BIOS entry (1 master cycle on the ARM9, 2 on the ARM7) is a model; the
+  real BIOS runs tens of instructions per call, and more for the memory it moves. — `hle::ENTRY_INSTRUCTIONS` in `crates/core/src/hle/bios.rs` — revisit with the Phase 8
   timing work.
 - **The reset, undefined, abort and FIQ vectors** execute zero words. Their BIOS behavior is not
   modeled; no phase needs it. — `crates/core/src/hle/` — `TODO(phase8)`.

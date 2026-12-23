@@ -3,18 +3,18 @@
 //! ARM9 and the ARM7 each count forever and store the counter in main RAM after every
 //! increment (ARM9 at 0x0200_1000, ARM7 at 0x0200_2000). The expected values come from the
 //! cost model in `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle per
-//! instruction, ARM7 2; "Frame timing": 1,120,380 master cycles per frame), never from running
-//! the ROM:
+//! instruction; "Frame timing": 1,120,380 master cycles per frame) and `docs/hw/memory-timing.md`
+//! ("ARM7": code and data in main RAM), never from running the ROM:
 //!
-//! - A frame is 1,120,380 ARM9 instructions and 560,190 ARM7 instructions.
+//! - A frame is 1,120,380 ARM9 instructions.
 //! - ARM9: 3 prologue instructions, then a 3-instruction loop (`add`, `str`, `b`). After N
 //!   frames the loop has run (N * 1,120,380 - 3) / 3 times, exactly: 1 frame gives 373,459,
 //!   2 frames give 746,919.
-//! - ARM7: 3 prologue instructions, then a 4-instruction loop (`add`, `str`, `mov`, `b`).
-//!   After 1 frame, 560,187 loop instructions = 4 * 140,046 + 3: the partial 140,047th
-//!   iteration got through `add`, `str` and `mov`, so the stored counter is 140,047. After
-//!   2 frames, 1,120,377 = 4 * 280,094 + 1: the partial iteration stopped after its `add`,
-//!   before the `str`, so memory still holds 280,094.
+//! - ARM7, in master cycles: a prologue of 3 instructions, 18 + 4 + 4 = 26, then a loop of 66:
+//!   `add` 4, `str` 4 + 14, `mov` 18 (the store broke the fetches), `b` 4 + 18 + 4. After 1 frame,
+//!   1,120,380 = 26 + 66 * 16,975 + 4: the partial iteration has run its `add` only, so the stored
+//!   counter is 16,975. After 2 frames, 2,240,760 = 26 + 66 * 33,950 + 34: the partial iteration is
+//!   past its `str`, so memory holds 33,951.
 //!
 //! The ROM draws nothing, so it has no golden frame hash.
 
@@ -47,11 +47,11 @@ fn run_frames(machine: &mut Machine, frames: u32) {
 /// Expected counters: (name, address, expected value after the given number of frames).
 const AFTER_ONE_FRAME: &[(&str, u32, u32)] = &[
     ("ARM9 counter", ARM9_COUNTER, 373_459),
-    ("ARM7 counter", ARM7_COUNTER, 140_047),
+    ("ARM7 counter", ARM7_COUNTER, 16_975),
 ];
 const AFTER_TWO_FRAMES: &[(&str, u32, u32)] = &[
     ("ARM9 counter", ARM9_COUNTER, 746_919),
-    ("ARM7 counter", ARM7_COUNTER, 280_094),
+    ("ARM7 counter", ARM7_COUNTER, 33_951),
 ];
 
 /// Mismatches between `table` and what `machine` holds.

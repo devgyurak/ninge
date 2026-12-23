@@ -6,7 +6,7 @@
 @ (silent until a phase turns it on), and channel 1 plays the capture buffer back on the right at volume 64
 @ (half), four words long (a channel needs PNT + LEN of at least 4 words to sound). Capture 0 shares
 @ channel 1's timer (TMR FE00h, one sample per output sample). Every sound constant is a byte the ROM
-@ writes itself. The ROM steps through eight phases with a busy wait of about 200 output samples between
+@ writes itself. The ROM steps through eight phases with a wait of about 195 output samples between
 @ them, stopping and restarting the capture each time:
 @   A  nothing captured yet: the buffer is zero.     out (4000h, 0)
 @   B  capture of the mixer, PCM16, loop.             out (4000h, 2000h)
@@ -25,14 +25,21 @@
     .equ DATA2, 0x02008020
     .equ BUF, 0x02008100
     .equ TMR, 0xFE00
-    .equ WAIT, 100000
+    .equ TM0, 0x04000100
+    .equ WAIT, 195
 
-    @ Busy wait of WAIT iterations of two instructions each (4 master cycles an iteration).
+    @ Waits WAIT ticks of timer 0 at F/1024 (195 * 2048 = 399,360 master cycles, about 195 output
+    @ samples), so the wait does not depend on how fast the CPU runs.
     .macro DELAY
-    ldr r9, =WAIT
+    ldr r9, =TM0
+    mov r12, #0
+    str r12, [r9]
+    mov r12, #0x00830000        @ start, F/1024, reload 0
+    str r12, [r9]
 1:
-    subs r9, r9, #1
-    bne 1b
+    ldrh r12, [r9]
+    cmp r12, #WAIT
+    blo 1b
     .endm
 
     @ Channel \x: SAD = \sad, TMR, PNT 0, LEN \len words.

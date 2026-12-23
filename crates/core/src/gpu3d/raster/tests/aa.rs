@@ -14,6 +14,8 @@ const BLENDING: u16 = 1 << 3;
 const ANTI_ALIAS: u16 = 1 << 4;
 const EDGE_MARKING: u16 = 1 << 5;
 const EDGE: u16 = 0x1234;
+/// POLYGON_ATTR bit 13: a one-dot polygon draws behind DISP_1DOT_DEPTH too.
+const ONE_DOT: u32 = 1 << 13;
 
 /// A vertex at `(x32 / 32, row)` pixels, in 1/32 pixel across, depth `z`.
 fn vertex32(x32: i32, row: i32, z: i32, color: u16) -> Vertex {
@@ -127,6 +129,49 @@ fn given_a_translucent_polygon_when_anti_aliased_then_its_edges_stay_sharp() {
     let ram = scene(&[(attr, quad32(16 * 32 + 16, 40 * 32, 10, 30, 0))]);
     let lines = draw(&ram, ANTI_ALIAS | BLENDING, &rear(0));
     assert_eq!(at(&lines, 16, 20).alpha, 0);
+}
+
+/// The pixels a one-dot polygon of attributes `attr` at (30, 40) draws under DISP3DCNT `disp3dcnt`
+/// over a transparent rear plane of ID 0.
+fn dot(attr: u32, disp3dcnt: u16) -> Vec<(usize, usize)> {
+    let corners = vec![
+        vertex(30, 40, 0, RED),
+        vertex(31, 40, 0, RED),
+        vertex(30, 41, 0, RED),
+    ];
+    covered(&draw(&scene(&[(attr, corners)]), disp3dcnt, &rear(0)))
+}
+
+#[test]
+fn given_an_opaque_one_dot_polygon_when_anti_aliasing_is_on_then_it_does_not_draw() {
+    assert_eq!(
+        (dot(opaque(1), 0), dot(opaque(1), ANTI_ALIAS)),
+        (vec![(30, 40)], vec![])
+    );
+}
+
+#[test]
+fn given_an_opaque_dot_of_three_equal_corners_when_anti_aliasing_is_on_then_it_does_not_draw() {
+    // Two equal corners make it a line segment too; the dot rule wins.
+    let point = scene(&[(opaque(1) | ONE_DOT, vec![vertex(30, 40, 0, RED); 3])]);
+    let shown = |disp3dcnt| covered(&draw(&point, disp3dcnt, &rear(0)));
+    assert_eq!((shown(0), shown(ANTI_ALIAS)), (vec![(30, 40)], vec![]));
+}
+
+#[test]
+fn given_a_translucent_one_dot_polygon_when_anti_aliasing_is_on_then_it_draws() {
+    let attr = (30 << 16) | FRONT_BACK | (1 << 24);
+    assert_eq!(dot(attr, ANTI_ALIAS | BLENDING), vec![(30, 40)]);
+}
+
+#[test]
+fn given_an_opaque_one_dot_polygon_when_it_is_edge_marked_then_anti_aliasing_does_not_hide_it() {
+    // ID 1 differs from the rear plane's 0; ID 0 does not, so that dot is not an edge.
+    let both = ANTI_ALIAS | EDGE_MARKING;
+    assert_eq!(
+        (dot(opaque(1), both), dot(opaque(0), both)),
+        (vec![(30, 40)], vec![])
+    );
 }
 
 #[test]

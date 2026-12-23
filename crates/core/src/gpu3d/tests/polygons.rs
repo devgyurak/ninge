@@ -573,6 +573,38 @@ fn given_2049_triangles_when_sent_then_the_last_is_dropped_and_the_overflow_flag
 }
 
 #[test]
+fn given_2980_triangles_when_ram_count_is_read_then_the_polygons_past_2048_are_counted() {
+    let gpu = many(2980, false);
+    assert_eq!(
+        (
+            read(&gpu, RAM_COUNT, Width::Word),
+            gpu.geometry_ram().polygons.len()
+        ),
+        (2980 | 6144 << 16, 2048)
+    );
+}
+
+#[test]
+fn given_a_full_vertex_ram_when_more_cut_triangles_are_sent_then_ram_count_counts_their_polygons() {
+    // Each cut triangle takes four vertices, so 1536 fill Vertex RAM and leave Polygon RAM room.
+    let gpu = many(1600, true);
+    assert_eq!(
+        (
+            read(&gpu, RAM_COUNT, Width::Word),
+            gpu.geometry_ram().polygons.len()
+        ),
+        (1600 | 6144 << 16, 1536)
+    );
+}
+
+#[test]
+fn given_dropped_polygons_when_the_buffers_swap_then_ram_count_starts_again_at_zero() {
+    let mut gpu = many(2049, false);
+    send_command(&mut gpu, SWAP, &[0]);
+    assert_eq!(read(&gpu, RAM_COUNT, Width::Word), 0);
+}
+
+#[test]
 fn given_1537_clipped_triangles_when_sent_then_vertex_ram_overflows_at_the_last() {
     // Each clipped triangle takes four vertices: 1536 x 4 = 6144 fill Vertex RAM exactly.
     let gpu = many(1537, true);

@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 /// Polygons one set of Polygon RAM holds (`geometry-engine.md`).
 pub const POLYGON_RAM: usize = 2048;
+/// RAM_COUNT bits 0-11: the polygon count.
+const RAM_COUNT_POLYGONS: u32 = 0xFFF;
 /// Vertices one set of Vertex RAM holds.
 pub const VERTEX_RAM: usize = 6144;
 /// The most vertices one polygon has after clipping: a quad against six planes.
@@ -169,6 +171,9 @@ pub(super) struct Geometry {
     fill: u8,
     /// DISP3DCNT bit 13: a polygon or vertex was dropped because a RAM was full.
     pub(super) overflow: bool,
+    /// Polygons dropped since the swap because a RAM was full: RAM_COUNT counts them too
+    /// (`geometry-engine.md`, "RAM_COUNT").
+    dropped: u32,
     /// SWAP_BUFFERS' two parameter bits, applied to what the last swap handed on.
     pub(super) swap_bits: u8,
 }
@@ -192,6 +197,7 @@ impl Geometry {
             ram: [Ram::new(), Ram::new()],
             fill: 0,
             overflow: false,
+            dropped: 0,
             swap_bits: 0,
         }
     }
@@ -206,10 +212,14 @@ impl Geometry {
         &self.ram[usize::from(!self.fill & 1)]
     }
 
-    /// RAM_COUNT: polygons in bits 0-11, vertices in bits 16-28.
+    /// RAM_COUNT: polygons in bits 0-11, those a full RAM dropped included, and vertices in bits
+    /// 16-28 (`geometry-engine.md`, "RAM_COUNT").
+    // TODO(hw-unverified): the count wraps in its 12 bits, and the vertex count stops at a full RAM
+    // (`geometry-engine.md`, "Unverified").
     pub(super) fn ram_count(&self) -> u32 {
         let ram = self.filling();
-        (ram.polygons.len() as u32) | (ram.vertices.len() as u32) << 16
+        let polygons = (ram.polygons.len() as u32).wrapping_add(self.dropped) & RAM_COUNT_POLYGONS;
+        polygons | (ram.vertices.len() as u32) << 16
     }
 
     /// POLYGON_ATTR: held until the next BEGIN_VTXS.
@@ -462,6 +472,7 @@ impl Geometry {
     fn room(&mut self, vertices: usize) -> bool {
         let ram = self.filling();
         let fits = ram.polygons.len() < POLYGON_RAM && ram.vertices.len() + vertices <= VERTEX_RAM;
+        self.dropped = self.dropped.wrapping_add(u32::from(!fits));
         self.overflow |= !fits;
         fits
     }
@@ -592,6 +603,7 @@ impl Geometry {
         self.fill ^= 1;
         let fill = usize::from(self.fill & 1);
         self.ram[fill].clear();
+        self.dropped = 0;
         self.held.iter_mut().for_each(|held| held.stored = None);
         self.swap_bits = (param & SWAP_MASK) as u8;
     }

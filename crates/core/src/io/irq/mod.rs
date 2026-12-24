@@ -67,6 +67,9 @@ pub const SEND_EMPTY_IRQ: u32 = 1 << 17;
 /// IF bit 18: IPC receive FIFO not empty (`ipc.md`, "Interrupts").
 pub const RECV_NOT_EMPTY_IRQ: u32 = 1 << 18;
 
+/// IF bit 24, ARM7 only: the wireless block (`wireless.md`, "Interrupts").
+pub const WIFI_IRQ: u32 = 1 << 24;
+
 // TODO(hw-unverified): bit 7 ARM7-only and bit 13 on both CPUs follow GBATEK's table as read
 // (`interrupts.md`, "Unverified").
 /// The IE and IF bits that exist on the ARM9 (`interrupts.md`, "IE and IF bits").

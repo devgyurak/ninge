@@ -4,7 +4,7 @@
 //! the TCM configuration copied from CP15 before the step.
 
 use super::Memory;
-use super::access::{Arm7Timing, Arm9Timing, CODE, CacheMap, PAGE_BITS, READ, WRITE};
+use super::access::{Arm7Timing, Arm9Timing, CODE, CacheMap, PAGE_BITS, READ, WRITE, is_wireless};
 use crate::cpu::{Bus, Cp15, Tcm};
 use crate::io::device::{Width, Written};
 use crate::io::map::{Owner, decode};
@@ -605,6 +605,16 @@ impl<'a> Arm7View<'a> {
         std::mem::take(&mut self.halt)
     }
 
+    /// Times a data access of `size` bytes: the wireless block has waits of its own.
+    fn time_data(&mut self, addr: u32, size: u32) {
+        if is_wireless(addr) {
+            let wait = self.io.cart().wireless_wait();
+            self.timing.wireless_data(addr, size, wait);
+        } else {
+            self.timing.data(addr, size);
+        }
+    }
+
     /// The master clock, which the ARM7's steps leave where it is.
     pub(crate) fn master_clock(&self) -> u64 {
         self.scheduler.now()
@@ -636,32 +646,32 @@ impl Bus for Arm7View<'_> {
         u16::from_le_bytes(self.access().fetch(addr))
     }
     fn read8(&mut self, addr: u32) -> u8 {
-        self.timing.data(addr, 1);
+        self.time_data(addr, 1);
         u8::from_le_bytes(self.access().read(addr))
     }
     fn read16(&mut self, addr: u32) -> u16 {
-        self.timing.data(addr, 2);
+        self.time_data(addr, 2);
         u16::from_le_bytes(self.access().read(addr))
     }
     fn read32(&mut self, addr: u32) -> u32 {
-        self.timing.data(addr, 4);
+        self.time_data(addr, 4);
         u32::from_le_bytes(self.access().read(addr))
     }
     // The ARM7 cannot reach the geometry block, the only source of a stall.
     fn write8(&mut self, addr: u32, value: u8) {
-        self.timing.data(addr, 1);
+        self.time_data(addr, 1);
         let written = self.access().write(addr, value.to_le_bytes());
         debug_assert_eq!(written.stall, 0, "the ARM7 never stalls");
         self.halt |= written.halt;
     }
     fn write16(&mut self, addr: u32, value: u16) {
-        self.timing.data(addr, 2);
+        self.time_data(addr, 2);
         let written = self.access().write(addr, value.to_le_bytes());
         debug_assert_eq!(written.stall, 0, "the ARM7 never stalls");
         self.halt |= written.halt;
     }
     fn write32(&mut self, addr: u32, value: u32) {
-        self.timing.data(addr, 4);
+        self.time_data(addr, 4);
         let written = self.access().write(addr, value.to_le_bytes());
         debug_assert_eq!(written.stall, 0, "the ARM7 never stalls");
         self.halt |= written.halt;

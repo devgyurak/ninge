@@ -345,8 +345,9 @@ Each item is a choice the model makes where GBATEK is silent or unclear. Each ge
 - **Direct boot writes the chip ID** (the `B8` answer) to the four places GBATEK lists in main RAM
   (`direct-boot.md`, "The chip ID"); the BIOS writes the real card's answer, which the model's ID
   stands in for.
-- **EXMEMCNT's port is four bytes,** so the card device also holds `0400_0206h`-`0207h`, which is a
-  different register on the ARM7 (WIFIWAITCNT); split it when that register is modeled.
+- **EXMEMCNT's port is four bytes,** and a word access covers all of it, so the card device also holds
+  `0400_0206h`-`0207h`: WIFIWAITCNT on the ARM7 (`wireless.md`, "Power and wait states"), nothing on the
+  ARM9.
 - **Gaps and clock are read when a word is taken,** so a ROMCTRL write during a transfer changes the
   timing of the words still to come.
 - **Tie order and the event's CPU:** the card's event sorts before the timers and DMA and is queued

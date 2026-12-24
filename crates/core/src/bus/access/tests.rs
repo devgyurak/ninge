@@ -11,6 +11,7 @@ const MAIN: u32 = 0x0200_0000;
 const WRAM: u32 = 0x0380_0000;
 const VRAM: u32 = 0x0600_0000;
 const IO: u32 = 0x0400_0000;
+const WIFI: u32 = 0x0480_0000;
 
 /// One access: an opcode fetch or a data access of `size` bytes at `addr`.
 #[derive(Clone, Copy, Debug)]
@@ -158,6 +159,68 @@ fn costs_through_the_view() -> [u64; 8] {
 #[test]
 fn given_the_arm7_view_when_each_kind_of_access_reaches_main_ram_then_each_is_charged() {
     assert_eq!(costs_through_the_view(), [8, 9, 6, 6, 7, 6, 6, 7]);
+}
+
+/// Bus cycles of accesses of (address, size) to the wireless block in one instruction, with
+/// WIFIWAITCNT `wait`.
+fn wireless_cycles_of(wait: u8, accesses: &[(u32, u32)]) -> u64 {
+    let mut timing = Arm7Timing::default();
+    timing.begin();
+    accesses
+        .iter()
+        .for_each(|&(addr, size)| timing.wireless_data(addr, size, wait));
+    timing.spent() / 2
+}
+
+#[test]
+fn given_each_wait_setting_when_the_wireless_block_is_read_then_the_cycles_are_the_notes() {
+    let window_0 = [0, 1, 2, 3].map(|wait| wireless_cycles_of(wait, &[(WIFI, 2)]));
+    let window_1 = [0, 1, 2, 3].map(|wait| wireless_cycles_of(wait << 3, &[(WIFI + 0x8000, 2)]));
+    // A word is a first and a following access: window 0 with bit 2, window 1 with bit 5.
+    let words = [
+        (0, WIFI),
+        (4, WIFI),
+        (0, WIFI + 0x8000),
+        (0x20, WIFI + 0x8000),
+    ]
+    .map(|(wait, addr)| wireless_cycles_of(wait, &[(addr, 4)]));
+    assert_eq!(
+        (window_0, window_1, words),
+        ([10, 8, 6, 18], [10, 8, 6, 18], [16, 14, 20, 14])
+    );
+}
+
+#[test]
+fn given_a_block_transfer_when_it_reads_the_wireless_block_then_only_its_first_access_is_first() {
+    assert_eq!(
+        wireless_cycles_of(0x30, &[(WIFI, 4), (WIFI + 4, 4)]),
+        10 + 3 * 6
+    );
+}
+
+#[test]
+fn given_the_slowest_waits_when_16_words_move_then_they_are_within_the_bound_of_a_savestate() {
+    let words: Vec<_> = (0..16).map(|word| (WIFI + 0x8000 + word * 4, 4)).collect();
+    // The two fetches at a new R15 and the instruction's own come from main RAM, 9 each.
+    let cycles = wireless_cycles_of(0x18, &words) + 27;
+    assert_eq!(
+        (cycles, cycles * 2 < MAX_ARM7_STEP),
+        (18 + 31 * 10 + 27, true)
+    );
+}
+
+#[test]
+fn given_the_arm7_view_when_it_reads_the_wireless_block_then_wifiwaitcnt_sets_the_time() {
+    let mut bench = Bench::new();
+    let mut view = bench.arm7(0);
+    view.write16(IO + 0x304, 0b11);
+    let mut cost = |wait: u16| {
+        view.write16(IO + 0x206, wait);
+        view.begin_step(0, 0);
+        view.read16(WIFI);
+        view.timing().spent() / 2
+    };
+    assert_eq!([cost(0), cost(3)], [10, 18]);
 }
 
 // ------------------------------------------------------------------------------- the ARM9

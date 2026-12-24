@@ -67,7 +67,7 @@ CPU:
 | 21 | Geometry command FIFO: level driven, set while GXSTAT's FIFO IRQ condition holds, so an acknowledge has no effect until the condition ends (`gx-stub.md`, "GXSTAT and the FIFO IRQ") | yes | no |
 | 22 | Screens unfolding: requested when the hinge goes from closed to open, whatever IE says (`keypad.md`, "The hinge IRQ") | no | yes |
 | 23 | SPI bus | no | yes |
-| 24 | Wi-Fi | no | yes |
+| 24 | Wi-Fi: requested when an enabled flag of the wireless block comes up (`wireless.md`, "Interrupts") | no | yes |
 | 25-31 | Not used | no | no |
 
 Valid-bit masks, worked out from the table: ARM9 = bits 0-6, 8-13 and 16-21 = `0x003F_3F7F`;

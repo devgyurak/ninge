@@ -43,6 +43,7 @@ pub mod savestate;
 mod scheduler;
 pub mod spi;
 pub mod spu;
+mod wireless;
 
 pub use input::{Buttons, Input, Touch};
 pub use machine::{

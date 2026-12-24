@@ -15,8 +15,9 @@ const BUS_CYCLE: u64 = 2;
 const MAIN_FETCH_RUN: u32 = 128;
 
 /// More master cycles than any one ARM7 instruction takes: a block transfer of all 16 registers that
-/// loads R15 makes three fetches and 16 data accesses, all from main RAM at worst.
-pub(crate) const MAX_ARM7_STEP: u64 = 256;
+/// loads R15 makes three fetches from main RAM and 16 data accesses, at worst to the wireless block
+/// with its longest waits.
+pub(crate) const MAX_ARM7_STEP: u64 = 1024;
 
 /// More master cycles than any one ARM9 instruction takes, a wait for the geometry FIFO apart: 16
 /// words of data and three fetches, all from main RAM with no cache.
@@ -64,6 +65,34 @@ const fn data_cycles(region: Region, word: bool, sequential: bool) -> u64 {
         (Region::Main | Region::Vram, true, _) => 2,
         _ => 1,
     }
+}
+
+/// The wireless block on the ARM7's bus: 64 KiB, the upper half its second window.
+const WIRELESS: u32 = 0x0480_0000;
+const WIRELESS_WINDOW_1: u32 = 0x8000;
+
+/// Whether `addr` is in the wireless block, whose times are its own.
+pub(crate) const fn is_wireless(addr: u32) -> bool {
+    addr & 0xFFFF_0000 == WIRELESS
+}
+
+/// Bus cycles of a first and a following halfword access to the wireless block at `addr`
+/// (`wireless.md`, "Power and wait states").
+// TODO(hw-unverified): a DMA transfer and an opcode fetch do not go through these waits
+// (`wireless.md`, "Unverified").
+const fn wireless_cycles(addr: u32, wait: u8) -> (u64, u64) {
+    let (first, following) = if addr & WIRELESS_WINDOW_1 == 0 {
+        (wait & 3, if wait & 1 << 2 == 0 { 6 } else { 4 })
+    } else {
+        ((wait >> 3) & 3, if wait & 1 << 5 == 0 { 10 } else { 4 })
+    };
+    let first = match first {
+        0 => 10,
+        1 => 8,
+        2 => 6,
+        _ => 18,
+    };
+    (first, following)
 }
 
 /// What the ARM7's accesses have cost in the instruction it is running, and where its next opcode
@@ -128,6 +157,20 @@ impl Arm7Timing {
         // One bus: the data access comes between two fetches.
         // TODO(hw-unverified): that the next fetch is then a first one (`memory-timing.md`,
         // "Unverified").
+        self.next_fetch = None;
+    }
+
+    /// `size` bytes of data are read or written at `addr` in the wireless block, whose waits WIFIWAITCNT
+    /// (`wait`) sets. Its bus is a halfword wide, so a word is two accesses.
+    pub(crate) fn wireless_data(&mut self, addr: u32, size: u32, wait: u8) {
+        let addr = addr & !(size - 1);
+        let sequential = self.next_data == Some(addr);
+        let (first, following) = wireless_cycles(addr, wait);
+        self.cycles += if sequential { following } else { first };
+        if size == 4 {
+            self.cycles += following;
+        }
+        self.next_data = Some(addr.wrapping_add(size));
         self.next_fetch = None;
     }
 

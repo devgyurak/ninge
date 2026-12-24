@@ -36,6 +36,9 @@ const ROMCTRL_OFFSET: u32 = 4;
 const COMMAND_OFFSET: u32 = 8;
 const EXMEMCNT_OFFSET: u32 = EXMEMCNT_ADDR - AUXSPICNT_ADDR;
 const EXMEMCNT_HIGH: u32 = EXMEMCNT_OFFSET + 1;
+/// WIFIWAITCNT, at `0400_0206h`: the ARM7's wait states for the wireless block, the other half of
+/// EXMEMSTAT's word (`wireless.md`, "Power and wait states").
+const WIFIWAITCNT_OFFSET: u32 = EXMEMCNT_OFFSET + 2;
 const DATA_OFFSET: u32 = DATA_ADDR - AUXSPICNT_ADDR;
 /// The data port's last byte.
 const DATA_LAST: u32 = DATA_OFFSET + 3;
@@ -86,6 +89,9 @@ const EXMEMCNT_OWN_MASK: u8 = 0x7F;
 // TODO(hw-unverified): EXMEMCNT's reset value and its bits 13-15 are only stored (`cart-protocol.md`,
 // "Unverified").
 const EXMEMCNT_SHARED_MASK: u16 = 0xE880;
+/// WIFIWAITCNT's bits, all in its low byte, and what the firmware leaves in it.
+const WIFIWAITCNT_MASK: u8 = 0x3F;
+const WIFIWAITCNT_START: u8 = 0x30;
 
 /// The `B7` command: read data (`cart-protocol.md`, "Commands").
 const CMD_READ: u8 = 0xB7;
@@ -131,6 +137,8 @@ pub struct Cart {
     exmem7: u8,
     /// EXMEMCNT bits 7-15, the one setting both CPUs read.
     exmem_shared: u16,
+    /// WIFIWAITCNT.
+    wireless_wait: u8,
     /// AUXSPICNT, the kept bits.
     auxspicnt: u16,
     /// The save chip on the SPI bus.
@@ -167,11 +175,14 @@ pub struct Cart {
 }
 
 impl Cart {
-    /// The slot at power-on: every register 0, no transfer.
+    /// The slot at power-on: every register 0, no transfer; and WIFIWAITCNT as the firmware leaves it.
     // TODO(hw-unverified): GBATEK states no reset values for these registers (`cart-protocol.md`,
     // "Unverified").
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            wireless_wait: WIFIWAITCNT_START,
+            ..Self::default()
+        }
     }
 
     /// The slot as direct boot leaves it: the ARM9 owns it, nothing is enabled, RESB is released.
@@ -283,6 +294,11 @@ impl Cart {
     /// Bytes of the transfer still to be taken.
     pub fn remaining(&self) -> u32 {
         self.left
+    }
+
+    /// WIFIWAITCNT.
+    pub fn wireless_wait(&self) -> u8 {
+        self.wireless_wait
     }
 
     /// Whether the ARM9 owns the slot (EXMEMCNT bit 11 clear).
@@ -454,6 +470,7 @@ impl Cart {
             EXMEMCNT_OFFSET | EXMEMCNT_HIGH => {
                 self.exmem::<ARM9>().to_le_bytes()[(offset & 1) as usize]
             }
+            WIFIWAITCNT_OFFSET if !ARM9 && cx.lines.wireless_powered => self.wireless_wait,
             // TODO(hw-unverified): the CPU that does not own the slot reads zero from its
             // registers and its writes are dropped (`cart-protocol.md`, "Ownership").
             _ if !self.owned_by::<ARM9>() => 0,
@@ -472,6 +489,10 @@ impl Cart {
         match offset {
             EXMEMCNT_OFFSET | EXMEMCNT_HIGH => {
                 self.write_exmem::<ARM9>(offset & 1, byte);
+                Effect::default()
+            }
+            WIFIWAITCNT_OFFSET if !ARM9 && cx.lines.wireless_powered => {
+                self.wireless_wait = byte & WIFIWAITCNT_MASK;
                 Effect::default()
             }
             _ if !self.owned_by::<ARM9>() => Effect::default(),
@@ -542,6 +563,7 @@ impl Checked for Cart {
             && self.exmem9 & !EXMEMCNT_OWN_MASK == 0
             && self.exmem7 & !EXMEMCNT_OWN_MASK == 0
             && self.exmem_shared & !EXMEMCNT_SHARED_MASK == 0
+            && self.wireless_wait & !WIFIWAITCNT_MASK == 0
     }
 }
 

@@ -28,6 +28,7 @@ use crate::io::spi::{BLOCK_BYTES as SPI_BYTES, SPICNT_ADDR};
 use crate::io::timers::TM0CNT_L_ADDR;
 use crate::io::timing::DISPSTAT_ADDR;
 use crate::spu::{BLOCK_BYTES as SPU_BYTES, SOUND_REGS_ADDR};
+use crate::wireless::{WIRELESS_ADDR, WIRELESS_BYTES};
 
 /// Who owns an address, and where in its register space: the memory-control block (VRAMCNT_A..I,
 /// WRAMCNT, WRAMSTAT) stays in `Memory` because the page tables derive from it (#109), every
@@ -79,12 +80,14 @@ pub(crate) enum Port {
     Rtc,
     /// AUXSPICNT, AUXSPIDATA, ROMCTRL and the command registers of the cartridge slot.
     Cart,
-    /// EXMEMCNT / EXMEMSTAT: its own entry, because it lives in a different block, but the same
-    /// device as [`Port::Cart`].
+    /// EXMEMCNT / EXMEMSTAT, and on the ARM7 WIFIWAITCNT: its own entry, because it lives in a
+    /// different block, but the same device as [`Port::Cart`].
     CartExmem,
     /// The cartridge data port: its own entry, in a different block, the same device as
     /// [`Port::Cart`].
     CartData,
+    /// The 802.11 hardware's registers and RAM, ARM7 only.
+    Wireless,
 }
 
 impl Port {
@@ -106,6 +109,7 @@ impl Port {
             Self::Spu => SOUND_REGS_ADDR,
             Self::Spi => SPICNT_ADDR,
             Self::Rtc => RTCCNT_ADDR,
+            Self::Wireless => WIRELESS_ADDR,
             Self::Cart | Self::CartExmem | Self::CartData => AUXSPICNT_ADDR,
         }
     }
@@ -180,7 +184,7 @@ pub(crate) const ARM9_PORTS: [PortEntry; 33] = [
 
 /// What the ARM7 sees: the same blocks, without the 2D engines, and WRAMSTAT in place of the ARM9's
 /// memory-control block.
-pub(crate) const ARM7_PORTS: [PortEntry; 15] = [
+pub(crate) const ARM7_PORTS: [PortEntry; 16] = [
     (DISPSTAT_ADDR, 4, Some(Port::Timing)),
     (DMA0SAD_ADDR, CHANNELS_BYTES, Some(Port::Dma)),
     (TM0CNT_L_ADDR, 16, Some(Port::Timers)),
@@ -201,8 +205,11 @@ pub(crate) const ARM7_PORTS: [PortEntry; 15] = [
     (AUXSPICNT_ADDR, CART_BYTES, Some(Port::Cart)),
     // SPICNT and SPIDATA, after the cartridge block.
     (SPICNT_ADDR, SPI_BYTES, Some(Port::Spi)),
+    // EXMEMSTAT and WIFIWAITCNT.
     (EXMEMCNT_ADDR, 4, Some(Port::CartExmem)),
     (CART_DATA_ADDR, 4, Some(Port::CartData)),
+    // Both windows of the wireless block.
+    (WIRELESS_ADDR, WIRELESS_BYTES, Some(Port::Wireless)),
 ];
 
 /// The owner of `addr` for CPU `ARM9` and its offset there, or `None` when nothing holds it (it

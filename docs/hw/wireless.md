@@ -60,7 +60,7 @@ halfword access takes, in 33 MHz cycles:
 | 5 | WS1, following accesses: 10, 4 |
 | 6-15 | zero |
 
-The firmware leaves it at `0030h`, which a direct boot sets.
+The firmware leaves it at `0030h`, and the model starts there. A word is a first and a following access.
 
 ## Registers
 
@@ -70,7 +70,7 @@ GBATEK calls internal or unknown are stored under their mask and do nothing.
 | Offset | Name | Mask | Reset | Meaning |
 |---|---|---|---|---|
 | `000h` | W_ID | read-only | `1440h` | chip of the original console |
-| `004h` | W_MODE_RST | `9FFFh` | 0 | bit 0: the transmitter's master enable; 13, 14: reset (below) |
+| `004h` | W_MODE_RST | `9FFFh` | 0 | bit 0: the transmitter's master enable; 13, 14 (write): reset (below) |
 | `006h` | W_MODE_WEP | `007Fh` | 0 | software mode, WEP key size |
 | `008h` | W_TXSTATCNT | `FFFFh` | 0 | bit 15: report beacons sent |
 | `010h` | W_IF | write 1 clears | 0 | interrupt flags |
@@ -166,10 +166,11 @@ settings for the radio that the program copies from the firmware.
 ### Resets in W_MODE_RST
 
 - Bit 0 from 0 to 1: W_RF_PINS becomes `0046h` and W_RF_STATUS 9 (idle).
-- Writing bit 13: clears W_RXBUF_WR_ADDR and the two multiplayer time registers.
+- Writing bit 13: puts W_RXBUF_WR_ADDR, the two multiplayer time registers, `1A4h` and `278h` back to
+  their reset values.
 - Writing bit 14: puts `006h`-`00Ah`, W_MACADDR, W_BSSID, both AIDs, the retry limit, `02Eh`,
-  W_RXBUF_BEGIN and END, W_TXBUF_TIM, W_PREAMBLE, both receive filters, `0D4h`, `0ECh`, `194h`, `198h`, `1A2h`, `224h`
-  and `230h` back to their reset values.
+  W_RXBUF_BEGIN and END, W_TXBUF_TIM, W_PREAMBLE, both receive filters, `0D4h`, `0ECh`, `194h`, `198h`,
+  `1A2h`, `224h` and `230h` back to their reset values.
 
 ## Interrupts
 
@@ -226,10 +227,11 @@ value latched by the previous read and latches the current one. The sequence has
 
 The radio sends and receives only while W_POWERSTATE bit 9 is 0. Setting bit 1 asks for power: with
 W_POWER_US bit 0 clear and W_MODE_RST bit 0 set, bit 9 clears and IRQ 11 is raised. A request made
-earlier waits for those two. W_POWERFORCE = `8001h` turns the radio off at once: bit 9 is set,
-W_TXREQ_READ is 0, W_RF_PINS `0046h`, W_RF_STATUS 9.
+earlier waits for those two. W_POWERFORCE = `8001h` turns the radio off at once: bit 9 is set, bit 1
+clears, W_TXREQ_READ is 0, W_RF_PINS `0046h`, W_RF_STATUS 9.
 
-W_RF_STATUS while it runs: 1 waiting to receive, 3 sending, 6 receiving, 9 idle. W_RF_PINS follows it: `0084h` waiting, `0087h` receiving, `0046h` sending, acknowledging or idle.
+W_RF_STATUS while it runs: 1 waiting to receive, 3 sending, 6 receiving, 9 idle.
+W_RF_PINS follows it: `0084h` waiting, `0087h` receiving, `0046h` sending, acknowledging or idle.
 
 ## Baseband and RF chips
 
@@ -239,7 +241,7 @@ Two more chips sit behind serial ports. Software fills them from the firmware's 
   in W_BB_WRITE (`15Ah`) and 6 to read one into W_BB_READ (`15Ch`). Registers `01h`-`0Ch`, `13h`-`15h`,
   `1Bh`-`26h`, `28h`-`4Ch`, `4Eh`-`5Ch`, `62h`, `63h`, `65h`, `67h` and `68h` hold what is written;
   `00h` reads `6Dh`, `5Dh` reads `01h`, `64h` reads `FFh`, and the others read 0. The port does
-  nothing while W_BB_POWER (`168h`, mask `800Fh`, reset `800Dh`) bit 15 is 1.
+  nothing while W_BB_POWER (`168h`, mask `800Fh`, reset `800Dh`) bit 15 or W_POWER_US bit 0 is 1.
 - **RF** (the type 2 chip our firmware names): writing W_RF_DATA2 (`17Ch`) starts a transfer. Bits 2-6 are the
   register, bit 7 is 1 to read, and the 18 bits of data are W_RF_DATA1 (`17Eh`) with bits 0-1 of
   `17Ch` on top.
@@ -347,6 +349,14 @@ each event are state. Event times are kept, so a load queues the events where th
   real oscillator is independent.
 - **What the block does with POWCNT2 bit 1 clear** (reads 0, drops writes, keeps its state; a frame on
   the air goes on). — `wireless/mod.rs` — a test ROM on hardware.
+- **Turning the radio off ends the request for it** (W_POWERSTATE bit 1). If the bit stayed, the next
+  write of W_MODE_RST would turn the radio on again. — `wireless/power.rs`
+- **The locked RAM reads `FFFFh`** (W_RAM_DISABLE bits 0-1), as nothing does; GBATEK says only that it is
+  locked. — `wireless/mod.rs`
+- **The chips' registers at power-on** are 0. — `wireless/chips.rs`
+- **W_RANDOM's place in its sequence at power-on.** — `wireless/random.rs`
+- **A DMA transfer and an opcode fetch in the wireless block** are timed like the other registers', not
+  with WIFIWAITCNT's waits. — `bus/access/mod.rs`
 - **The baseband and RF transfers take no time**, and their busy flags never show. GBATEK gives no
   length. — `wireless/chips.rs` — time them on hardware.
 - **W_POWERSTATE's change is immediate**, and W_POWERFORCE = `8000h` turns the radio on at once with no

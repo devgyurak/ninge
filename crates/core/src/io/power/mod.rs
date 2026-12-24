@@ -20,6 +20,8 @@ const POWCNT2_OFFSET: u32 = 4;
 pub const POWCNT2_MASK: u16 = 0b11;
 /// POWCNT2 bit 0: the internal speakers (`spu.md`, "The gates").
 const POWCNT2_SPEAKERS: u16 = 1 << 0;
+/// POWCNT2 bit 1: the wireless block (`wireless.md`, "Power and wait states").
+const POWCNT2_WIRELESS: u16 = 1 << 1;
 /// POWCNT2 at power-on: the speakers on, Wi-Fi off (GBATEK's initial setting).
 // TODO(hw-unverified): the value after direct boot (`sound-registers.md`, "Unverified").
 const POWCNT2_START: u16 = 0b01;
@@ -35,7 +37,7 @@ const MODE_HALT: u32 = 2;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Power {
     /// POWCNT2: stored and read back. The speaker bit gates the sound output (`spu.md`, "The
-    /// gates"); Wi-Fi is not modeled.
+    /// gates"), the Wi-Fi bit the wireless block (`wireless.md`).
     powcnt2: u16,
 }
 
@@ -56,6 +58,11 @@ impl Power {
     /// POWCNT2 bit 0: the internal speakers are on (`spu.md`, "The gates").
     pub fn speakers_on(&self) -> bool {
         self.powcnt2 & POWCNT2_SPEAKERS != 0
+    }
+
+    /// POWCNT2 bit 1: the wireless block answers.
+    pub fn wireless_on(&self) -> bool {
+        self.powcnt2 & POWCNT2_WIRELESS != 0
     }
 
     /// POWCNT2 as stored.

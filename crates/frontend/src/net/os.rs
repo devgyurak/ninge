@@ -67,14 +67,12 @@ impl Host for OsHost {
     }
 
     fn is_own(&mut self, address: Ipv4Addr) -> bool {
-        // Connecting a datagram socket sends nothing: the system only picks the address it would
-        // send from, which is the same one for the host itself.
-        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-            .and_then(|socket| {
-                socket.connect((address, 9))?;
-                socket.local_addr()
-            })
-            .is_ok_and(|from| from.ip() == address)
+        // A socket can be bound to an address of the host only, and binding sends nothing. Any other
+        // failure leaves the question open, and then the address is not let out.
+        !matches!(
+            UdpSocket::bind((address, 0)),
+            Err(error) if error.kind() == io::ErrorKind::AddrNotAvailable
+        )
     }
 
     fn look_up(&mut self, name: &str) -> Receiver<io::Result<Vec<Ipv4Addr>>> {

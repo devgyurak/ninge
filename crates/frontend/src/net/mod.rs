@@ -17,9 +17,10 @@
 //!
 //! # What is let out
 //!
-//! A program reaches public addresses only ([`is_public`]), and not the host's own ([`Host::is_own`]): the host itself and the network it is
-//! in are not a game's business, and a program is not trusted more than a web page. Nothing from
-//! outside reaches the console unless the console wrote to it first.
+//! A program reaches the Internet and the network the host is in, so that a server at home works
+//! ([`is_let_out`]; decided in #386). It does not reach the host itself ([`Host::is_own`]), whose
+//! services often trust whoever is on the same machine. Nothing from outside reaches the console
+//! unless the console wrote to it first.
 //!
 //! # Time
 //!
@@ -82,7 +83,7 @@ pub trait Host {
     fn connect(&mut self, to: SocketAddrV4) -> Receiver<io::Result<Self::Stream>>;
     /// Opens a socket for datagrams on a port of the host's choice.
     fn datagrams(&mut self) -> io::Result<Self::Datagrams>;
-    /// Whether `address` is the host's own, which can be a public one.
+    /// Whether `address` is the host's own, be it a private or a public one.
     fn is_own(&mut self, address: Ipv4Addr) -> bool;
     /// Begins to look up the IPv4 addresses of `name`.
     fn look_up(&mut self, name: &str) -> Receiver<io::Result<Vec<Ipv4Addr>>>;
@@ -115,16 +116,17 @@ pub struct Status {
     pub open: usize,
 }
 
-/// Whether `address` is one of the public Internet: not this host, not a private or link-local
-/// network, not a group and not reserved.
-pub fn is_public(address: Ipv4Addr) -> bool {
+/// Whether `address` is one of the Internet or of a private network: not loopback, not link-local,
+/// not a carrier's, not a group, not reserved, and not in the console's own made-up network, where
+/// only the router is.
+pub fn is_let_out(address: Ipv4Addr) -> bool {
     let [first, second, ..] = address.octets();
     let carrier = first == 100 && (64..128).contains(&second);
     !(first == 0
         || first >= 224
         || carrier
+        || address & MASK == ROUTER & MASK
         || address.is_loopback()
-        || address.is_private()
         || address.is_link_local())
 }
 
@@ -190,7 +192,7 @@ impl<H: Host> Nat<H> {
                     .send(&mut self.host, mac, from.port(), (to, server), data),
                 None => arriving.extend(self.names.ask(&mut self.host, mac, from, data)),
             }
-        } else if is_public(*to.ip()) && !self.host.is_own(*to.ip()) {
+        } else if is_let_out(*to.ip()) && !self.host.is_own(*to.ip()) {
             self.udp
                 .send(&mut self.host, mac, from.port(), (to, to), data);
         }

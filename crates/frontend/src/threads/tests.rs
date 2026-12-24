@@ -1493,3 +1493,67 @@ fn given_a_break_then_a_resume_when_the_emu_runs_then_frames_go_on_from_the_resu
     );
     assert_eq!(frames(&run.app), Some(2));
 }
+
+/// A pacer that never waits and always wants sound.
+struct Eager;
+
+impl Pacer for Eager {
+    fn frame_started(&mut self, _now: Instant) {}
+
+    fn remaining(&self, _now: Instant) -> Duration {
+        Duration::ZERO
+    }
+
+    fn feeds_audio(&self) -> bool {
+        true
+    }
+}
+
+/// A sink that has missed 10 ms more sound at every look.
+#[derive(Default)]
+struct DrySink(std::cell::Cell<u32>);
+
+impl AudioSink for DrySink {
+    fn missed(&self) -> Duration {
+        self.0.set(self.0.get() + 1);
+        Duration::from_millis(10) * self.0.get()
+    }
+
+    fn push(&mut self, _samples: &[i16]) {}
+}
+
+#[test]
+fn given_a_host_at_half_speed_when_a_second_has_run_then_the_snapshot_reports_it() {
+    let (tx, rx) = channel();
+    let started = Instant::now();
+    // Two looks at the clock a frame, 16.715 ms apart: each frame takes two of the machine's.
+    let looks = std::cell::Cell::new(0);
+    let now = || {
+        looks.set(looks.get() + 1);
+        started + crate::pacing::FRAME_TIME * looks.get()
+    };
+    let handoff = Handoff::new(Snapshot::default);
+    let mut turns = 0;
+    run_emu(
+        &mut smoke_app(),
+        &rx,
+        &handoff,
+        &mut Pace {
+            pacer: &mut Eager,
+            sink: &mut DrySink::default(),
+        },
+        &AtomicBool::new(false),
+        now,
+        |_| {
+            turns += 1;
+            let _ = (turns == 32).then(|| tx.send(HostEvent::Action(Action::Quit)));
+        },
+    );
+    let report = handoff.take(Duration::ZERO, |s| s.speed).flatten();
+    let expected = crate::speed::Report {
+        percent: 50,
+        slowest: crate::pacing::FRAME_TIME,
+        silence: Some(Duration::from_millis(300)),
+    };
+    assert_eq!(report, Some(expected));
+}

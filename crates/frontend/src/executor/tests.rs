@@ -76,10 +76,13 @@ fn given_a_frame_executor_for_each_thread_count_when_built_then_one_thread_is_se
         .iter()
         .map(|&threads| {
             let executor = FrameExecutor::with_threads(threads).expect("an executor");
-            (threads, matches!(executor, FrameExecutor::Parallel(_)))
+            (
+                executor.threads(),
+                matches!(executor, FrameExecutor::Parallel(_)),
+            )
         })
         .collect();
-    assert_eq!(kinds, vec![(0, false), (1, false), (2, true), (3, true)]);
+    assert_eq!(kinds, vec![(1, false), (1, false), (2, true), (3, true)]);
 }
 
 #[test]

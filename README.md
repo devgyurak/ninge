@@ -98,6 +98,10 @@ few, or one, while other programs use the cores. The start screen shows it, and 
 `--3d-threads N` you choose another (1 to 64); `1` draws them on the emulation thread alone. The
 picture is the same for every count.
 
+The panel beside the screens says how well the run keeps up over the last second: its speed, the time
+the slowest frame took to make (over about 16.7 ms it may stutter), the sound the device went without
+since the start, and the number of 3D threads.
+
 ### Network
 
 ```sh

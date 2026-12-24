@@ -12,6 +12,7 @@ use crate::kitty;
 use crate::layout::Areas;
 use crate::net::Status;
 use crate::placeholder::ScreenImage;
+use crate::speed::Report;
 use crate::transfer::{NoShm, ShmSink, Transfer};
 use crate::wireframe::Wireframe;
 use anyhow::anyhow;
@@ -55,6 +56,10 @@ pub struct Snapshot {
     pub network: Option<Status>,
     /// The volume, for a while after it changed.
     pub volume: Option<Volume>,
+    /// How well the run keeps up, `None` in its first second and without a program.
+    pub speed: Option<Report>,
+    /// How many threads draw 3D.
+    pub threads_3d: usize,
     /// What the debugger panels show, filled on the emu thread from `Inspect`.
     pub debug: DebugView,
 }
@@ -69,6 +74,23 @@ fn network_text(network: Option<Status>) -> String {
         }) => format!("\nnetwork joined, {open} open"),
         Some(_) => "\nnetwork on, not joined".to_string(),
     }
+}
+
+/// The panel's lines on how well the run keeps up; empty while that is not known. They fit the
+/// width of the registers.
+fn speed_text(speed: Option<Report>, threads: usize) -> String {
+    let Some(speed) = speed else {
+        return String::new();
+    };
+    let sound = match speed.silence {
+        Some(silence) => format!("sound gaps {} ms, ", silence.as_millis()),
+        None => String::new(),
+    };
+    format!(
+        "\nspeed {}%, {:.1} ms max\n{sound}3D x{threads}",
+        speed.percent,
+        speed.slowest.as_secs_f64() * 1000.0
+    )
 }
 
 /// The registers panel's text: the ARM9's registers two to a row, its next address and CPSR, the
@@ -262,6 +284,7 @@ impl<S: ShmSink> Renderer<S> {
         } else {
             ""
         };
+        let speed_note = speed_text(snapshot.speed, snapshot.threads_3d);
         let network_note = network_text(snapshot.network);
         let volume_note = match snapshot.volume {
             Some(volume) => format!("\nvolume {volume}"),
@@ -275,7 +298,7 @@ impl<S: ShmSink> Renderer<S> {
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "{}{note}{keys_note}{cursor_note}{pad_note}{network_note}{volume_note}{paused_note}{broken_note}\n{}",
+                "{}{speed_note}{note}{keys_note}{cursor_note}{pad_note}{network_note}{volume_note}{paused_note}{broken_note}\n{}",
                 self.transfer.label(),
                 registers_text(debug)
             ))

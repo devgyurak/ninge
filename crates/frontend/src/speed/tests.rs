@@ -205,3 +205,29 @@ fn given_a_limit_when_the_run_pauses_or_the_speed_changes_then_neither_leaves_a_
     assert!(before.is_some());
     assert_eq!((after, reached.limited_to()), (before, None));
 }
+
+#[test]
+fn given_a_slow_host_when_a_faster_speed_is_asked_for_then_the_limit_is_known_at_once() {
+    let start = Instant::now();
+    let mut reached = limited(start);
+    slow_frame(&mut reached, start, 500, GameSpeed::DOUBLE.faster());
+    let percent = reached.limited_to().map(|factor| (factor * 100.0) as u32);
+    assert!(
+        percent.is_some_and(|percent| (150..180).contains(&percent)),
+        "{percent:?}"
+    );
+}
+
+#[test]
+fn given_a_host_with_time_to_spare_when_one_frame_takes_a_second_then_its_speed_is_not_limited() {
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let mut reached = Reached::new(GameSpeed::DOUBLE);
+    let mut frame = |at, busy| {
+        reached.frame_started(start + ms(at), ms(16), ms(busy), GameSpeed::DOUBLE);
+        reached.limited_to()
+    };
+    let limits =
+        [(0, 2), (8, 2), (16, 2), (1_016, 1_000), (1_024, 2)].map(|(at, busy)| frame(at, busy));
+    assert_eq!(limits, [None; 5]);
+}

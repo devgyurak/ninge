@@ -96,7 +96,10 @@ pub struct Reached {
 /// The longest [`Reached`]'s window gets before the older half of it fades.
 const REACHED_WINDOW: Duration = Duration::from_millis(250);
 
-/// What a run that has just been asked for a speed is taken to have reached it for.
+/// The most one frame counts for: one long hitch does not make a host a slow one.
+const REACHED_FRAME: Duration = Duration::from_millis(50);
+
+/// What a run that has just begun is taken to have reached its speed for.
 const REACHED_HEAD_START: Duration = Duration::from_millis(100);
 
 impl Reached {
@@ -112,7 +115,7 @@ impl Reached {
     }
 
     /// A frame starts at `now`; the one before let `machine` pass on the machine and took
-    /// `busy` to make. `asked` is the speed asked for now: a new one starts the measurement again.
+    /// `busy` to make. `asked` is the speed asked for now.
     pub fn frame_started(
         &mut self,
         now: Instant,
@@ -121,10 +124,12 @@ impl Reached {
         asked: GameSpeed,
     ) {
         if asked != self.asked {
-            *self = Self::new(asked);
+            // How long the host works for a frame stays true. That it waited for the next one does not.
+            self.asked = asked;
+            self.host = self.busy;
         } else if let Some(began) = self.began {
-            self.host += now.saturating_duration_since(began);
-            self.busy += busy;
+            self.host += now.saturating_duration_since(began).min(REACHED_FRAME);
+            self.busy += busy.min(REACHED_FRAME);
             self.machine += machine;
             if self.host > REACHED_WINDOW {
                 self.host /= 2;

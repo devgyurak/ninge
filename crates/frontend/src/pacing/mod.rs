@@ -250,6 +250,8 @@ struct StallWatch {
     idle_frames: u32,
     /// The first of those frame starts.
     idle_since: Instant,
+    /// The last frame start.
+    seen: Instant,
 }
 
 impl StallWatch {
@@ -259,11 +261,17 @@ impl StallWatch {
             last_progress: now,
             idle_frames: 0,
             idle_since: now,
+            seen: now,
         }
     }
 
     /// Notes that the device had asked for `pulled` pairs at `now`; true once it has stopped.
     fn stalled(&mut self, pulled: u64, now: Instant) -> bool {
+        // After a long gap the whole process may have slept, and what was seen before it tells nothing.
+        if now.saturating_duration_since(self.seen) >= STALL_SEEN {
+            self.idle_frames = 0;
+        }
+        self.seen = now;
         if self.last_pulled == Some(pulled) {
             if self.idle_frames == 0 {
                 self.idle_since = now;

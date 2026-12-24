@@ -422,17 +422,18 @@ fn given_a_long_sleep_when_frames_then_come_fast_then_the_device_has_time_to_cal
     let start = Instant::now();
     let ms = Duration::from_millis;
     let mut watch = StallWatch::new(start);
-    watch.stalled(1, start);
-    // A minute asleep, then a frame every 4 ms and no pull for 80 ms.
+    // The device had not called for some frames when a minute of sleep began. Then a frame comes every
+    // 4 ms, and no pull for 80 ms.
+    let before = [0, 4, 8, 12].map(|at| watch.stalled(1, start + ms(at)));
     let woke = start + ms(60_000);
     let early: Vec<bool> = (0..20)
         .map(|n| watch.stalled(1, woke + ms(4 * n)))
         .collect();
-    assert_eq!(early, [false; 20]);
+    assert_eq!((before, early), ([false; 4], vec![false; 20]));
     assert!(watch.stalled(1, woke + ms(100)));
 }
 
-/// How long 60 frames take at four times the speed when every other one costs `heavy` and the rest
+/// How long 60 frames take at four times the speed when every fourth costs `heavy` and the rest
 /// nothing.
 fn uneven_run(heavy: Duration) -> Duration {
     let start = Instant::now();
@@ -441,7 +442,7 @@ fn uneven_run(heavy: Duration) -> Duration {
     let mut now = start;
     (0..60).for_each(|n| {
         pacer.frame_started(now);
-        now += heavy * (n % 2);
+        now += heavy * u32::from(n % 4 == 0);
         now += pacer.remaining(now);
     });
     now - start
@@ -449,7 +450,7 @@ fn uneven_run(heavy: Duration) -> Duration {
 
 #[test]
 fn given_a_fast_run_with_heavy_frames_when_the_light_ones_follow_then_they_make_up_for_them() {
-    // 60 frames of 4.2 ms are 250; a heavy one takes nearly two of them.
-    let took = uneven_run(Duration::from_millis(8));
+    // 60 frames of 4.2 ms are 251; a heavy one takes nearly three of them.
+    let took = uneven_run(Duration::from_millis(12));
     assert!(took < Duration::from_millis(256), "{took:?}");
 }

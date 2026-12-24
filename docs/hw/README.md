@@ -64,6 +64,11 @@ File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,
 - [Textures: formats, sampling, blending and the rear bitmap](textures.md)
 - [3D render effects: toon and highlight, edge marking, fog, anti-aliasing](render-effects.md)
 
+**Network**
+
+- [Wireless: the ARM7's 802.11 hardware](wireless.md)
+- [The virtual access point](access-point.md)
+
 **Boot and BIOS**
 
 - [Cartridge header](cart-header.md)

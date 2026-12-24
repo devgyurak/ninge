@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::audio::sink::NoAudio;
+use crate::audio::volume::Volume;
 use crate::pacing::{AudioPacer, FramePacer, Level, Pacing};
 use crate::savefile::SaveFile;
 use crate::source::Source;
@@ -435,6 +436,47 @@ impl AudioSink for MarkSink {
     fn push(&mut self, _samples: &[i16]) {
         self.marks.push(Mark::Push);
     }
+}
+
+/// A sink that keeps the volume of each push.
+#[derive(Default)]
+struct LoudSink {
+    volume: Volume,
+    pushed_at: Vec<u8>,
+}
+
+impl AudioSink for LoudSink {
+    fn set_volume(&mut self, volume: Volume) {
+        self.volume = volume;
+    }
+
+    fn push(&mut self, _samples: &[i16]) {
+        self.pushed_at.push(self.volume.percent());
+    }
+}
+
+#[test]
+fn given_a_volume_key_when_frames_run_then_the_next_frame_is_pushed_that_loud() {
+    let (tx, rx) = channel();
+    let mut later = vec![Action::Quit, Action::Volume(-10)];
+    let mut sink = LoudSink::default();
+    let failed = Arc::new(AtomicBool::new(false));
+    run_emu(
+        &mut smoke_app().with_volume(Volume::new(80).expect("in range")),
+        &rx,
+        &Handoff::new(Snapshot::default),
+        &mut Pace {
+            pacer: &mut audio_pacing(&failed),
+            sink: &mut sink,
+        },
+        &AtomicBool::new(false),
+        Instant::now,
+        |_| {
+            let next = later.pop().expect("the run has quit");
+            tx.send(HostEvent::Action(next)).expect("receiver");
+        },
+    );
+    assert_eq!(sink.pushed_at, [80, 70]);
 }
 
 /// What a script does at the end of a turn.

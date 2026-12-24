@@ -17,6 +17,7 @@
 use crate::app::App;
 use crate::audio::device::{Device, use_audio};
 use crate::audio::paced;
+use crate::audio::volume::Volume;
 use crate::executor::FrameExecutor;
 use crate::gamepad::Gamepads;
 use crate::handoff::Handoff;
@@ -193,19 +194,39 @@ pub fn size() -> io::Result<TermSize> {
     Ok(TermSize::from_window(w.columns, w.rows, w.width, w.height))
 }
 
-/// Runs the TUI until the user quits, showing frames from `source`. With `audio` and a ROM it opens
-/// the default sound device and keeps time by it; with no device, or without either, it keeps
-/// time by the machine's frame period. With `focus_pause` the run pauses while the terminal is
-/// not focused ([`App::with_focus_pause`]). `network` is behind the machine's access point. The machine's 3D scanlines are drawn by `executor`.
-pub fn run(
-    source: Source,
-    save: Option<SaveFile>,
-    network: Option<Online>,
-    recorder: Option<Recorder>,
-    audio: bool,
-    focus_pause: bool,
-    executor: FrameExecutor,
-) -> anyhow::Result<Option<String>> {
+/// What to run, and how.
+pub struct Run {
+    /// Where the frames come from.
+    pub source: Source,
+    /// The file of the machine's save chip.
+    pub save: Option<SaveFile>,
+    /// What is behind the machine's access point.
+    pub network: Option<Online>,
+    /// The input log being written.
+    pub recorder: Option<Recorder>,
+    /// Whether to open the default sound device (it takes a ROM too) and keep time by it; with no
+    /// device the run keeps time by the machine's frame period.
+    pub audio: bool,
+    /// How loud the run starts.
+    pub volume: Volume,
+    /// Whether the run pauses while the terminal is not focused ([`App::with_focus_pause`]).
+    pub focus_pause: bool,
+    /// Draws the machine's 3D scanlines.
+    pub executor: FrameExecutor,
+}
+
+/// Runs the TUI until the user quits, and returns what to tell them then.
+pub fn run(run: Run) -> anyhow::Result<Option<String>> {
+    let Run {
+        source,
+        save,
+        network,
+        recorder,
+        audio,
+        volume,
+        focus_pause,
+        executor,
+    } = run;
     // Before the terminal changes mode: a sound library may print to stderr while it looks for a
     // device, and that should land on the normal screen.
     let mut refused = None;
@@ -242,6 +263,7 @@ pub fn run(
         .with_mouse_unit(unit)
         .with_key_release(found.key_release)
         .with_focus_pause(focus_pause)
+        .with_volume(volume)
         .with_executor(executor)
         .with_source(source)
         .with_save(save)

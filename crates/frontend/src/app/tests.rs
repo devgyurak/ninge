@@ -1196,3 +1196,20 @@ fn given_changed_network_settings_when_frames_run_for_a_second_then_their_file_h
     run_frames(&mut app, crate::savefile::QUIET_FRAMES + 2);
     assert_eq!(take_length(&path), Some(1030));
 }
+
+#[test]
+fn given_the_volumes_keys_when_mapping_then_a_press_or_a_repeat_changes_it_and_a_chord_does_not() {
+    let map = |c, modifiers, kind| map_event(&key(KeyCode::Char(c), modifiers, kind));
+    let (none, shift) = (KeyModifiers::NONE, KeyModifiers::SHIFT);
+    let changes = [
+        map('-', none, KeyEventKind::Press),
+        map('=', none, KeyEventKind::Repeat),
+        map('+', shift, KeyEventKind::Press),
+    ];
+    let others = [
+        map('-', none, KeyEventKind::Release),
+        map('-', KeyModifiers::CONTROL, KeyEventKind::Press),
+    ];
+    assert_eq!(changes, [-5, 5, 5].map(Action::Volume));
+    assert!(others.iter().all(|action| matches!(action, Action::Key(_))));
+}

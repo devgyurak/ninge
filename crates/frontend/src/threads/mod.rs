@@ -172,6 +172,7 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             pace.pacer.frame_ran(cycles);
         }
         if pace.pacer.feeds_audio() && !app.audio().is_empty() {
+            pace.sink.set_volume(app.volume());
             pace.sink.push(app.audio());
         }
         handoff.publish(|snapshot| app.fill(snapshot));

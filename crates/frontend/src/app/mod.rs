@@ -50,6 +50,7 @@
 //! program sees the time that passed, as after a closed lid. A gamepad is not the terminal's:
 //! its buttons are still followed in a pause, and one held when the focus comes back is held.
 
+use crate::audio::volume::Volume;
 use crate::clock::local_wall_time;
 use crate::cursor::{self, Cursor};
 use crate::debugger::{PanelState, Shown};
@@ -87,6 +88,8 @@ pub enum Action {
     FocusLost,
     /// The terminal has the focus again: a paused run goes on.
     FocusGained,
+    /// Plays louder by this many percent (negative is softer).
+    Volume(i8),
     /// The debugger stops the run: no frame runs until [`Action::Resume`] (the CPU panels, #56, bind it to a key).
     Break,
     /// The debugger lets the run go on.
@@ -135,13 +138,30 @@ fn debugger_action(event: &KeyEvent) -> Option<Action> {
     }
 }
 
-/// Maps a terminal event to an [`Action`]: Ctrl-C and Ctrl-Q quit, the debugger's keys
-/// ([`debugger_action`]) are its actions, a resize and a change of focus have their own actions,
+/// The volume's keys (none is a console key): `-` is softer, `=` or `+` louder. They repeat when held.
+fn volume_action(event: &KeyEvent) -> Option<Action> {
+    let chord = event
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+    if chord || event.kind == KeyEventKind::Release {
+        return None;
+    }
+    match event.code {
+        KeyCode::Char('-' | '_') => Some(Action::Volume(-Volume::STEP)),
+        KeyCode::Char('=' | '+') => Some(Action::Volume(Volume::STEP)),
+        _ => None,
+    }
+}
+
+/// Maps a terminal event to an [`Action`]: Ctrl-C and Ctrl-Q quit, the volume's keys and the debugger's keys
+/// ([`debugger_action`]) are theirs, a resize and a change of focus have their own actions,
 /// and every other key goes to the console's keys.
 pub fn map_event(event: &Event) -> Action {
     match event {
         Event::Key(key) if is_quit(key) => Action::Quit,
-        Event::Key(key) => debugger_action(key).unwrap_or(Action::Key(*key)),
+        Event::Key(key) => debugger_action(key)
+            .or_else(|| volume_action(key))
+            .unwrap_or(Action::Key(*key)),
         Event::Mouse(mouse) => Action::Mouse(*mouse),
         Event::Resize(..) => Action::Resized,
         Event::FocusLost => Action::FocusLost,
@@ -149,6 +169,9 @@ pub fn map_event(event: &Event) -> Action {
         _ => Action::None,
     }
 }
+
+/// Frames the panel shows the volume for after a change: about two seconds.
+pub const VOLUME_SHOWN_FRAMES: u32 = 120;
 
 /// Fills `dst` with the pixels of a screen as shown: `src` unchanged while its backlight is on,
 /// all black while it is off. The core's frame buffers are not dimmed; what an unlit screen looks
@@ -204,6 +227,10 @@ pub struct App {
     broken: bool,
     /// Draws the 3D frame's scanlines (`--3d-threads`); not machine state.
     executor: FrameExecutor,
+    /// How loud the run plays.
+    volume: Volume,
+    /// Frames the panel still shows the volume for.
+    volume_shown: u32,
 }
 
 impl App {
@@ -232,6 +259,8 @@ impl App {
             panel: PanelState::default(),
             broken: false,
             executor: FrameExecutor::sequential(),
+            volume: Volume::FULL,
+            volume_shown: 0,
         }
     }
 
@@ -266,6 +295,18 @@ impl App {
     pub fn with_executor(mut self, executor: FrameExecutor) -> Self {
         self.executor = executor;
         self
+    }
+
+    /// Plays at `volume`; the machine's own loudness unless told otherwise.
+    #[must_use]
+    pub fn with_volume(mut self, volume: Volume) -> Self {
+        self.volume = volume;
+        self
+    }
+
+    /// How loud the run plays.
+    pub fn volume(&self) -> Volume {
+        self.volume
     }
 
     /// Tells the app whether mouse reports count cells or pixels (SGR-Pixels is on).
@@ -397,6 +438,10 @@ impl App {
                 self.focused = false;
             }
             Action::FocusGained => self.focused = true,
+            Action::Volume(percent) => {
+                self.volume = self.volume.changed(percent);
+                self.volume_shown = VOLUME_SHOWN_FRAMES;
+            }
             Action::Break => self.broken = true,
             Action::Resume => self.broken = false,
             Action::NextPanel => self.panel.next_panel(),
@@ -495,6 +540,7 @@ impl App {
         }
         self.keys.end_frame();
         self.cursor.end_frame();
+        self.volume_shown = self.volume_shown.saturating_sub(1);
         self.frame_no += 1;
     }
 
@@ -526,6 +572,7 @@ impl App {
         snapshot.pads_connected = self.pads_connected;
         snapshot.paused = self.paused();
         snapshot.network = self.network_status();
+        snapshot.volume = (self.volume_shown > 0).then_some(self.volume);
         let shown = Shown::of(self.areas.is_some(), self.panel);
         snapshot
             .debug

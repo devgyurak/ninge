@@ -72,6 +72,7 @@ Open Ghostty or kitty, then:
 ninge path/to/program.nds   # run a ROM
 ninge                       # no ROM: show a test pattern
 ninge --no-audio program.nds   # run without opening a sound device
+ninge --volume 60 program.nds   # start at 60% volume
 ninge --focus-pause program.nds   # pause while the terminal is not focused
 ninge --3d-threads 2 program.nds   # draw the 3D scanlines on 2 threads
 ```
@@ -134,6 +135,7 @@ homebrew you built yourself; it ships no ROMs and never needs a BIOS or firmware
 | Start, Select | Enter, Backspace | Start, Select |
 | Touch screen | Mouse: the left button is the pen. Or `Tab` for a cursor: `h` `j` `k` `l` move it, Space presses, `d` toggles a drag | |
 | Microphone | `M`, held, is blowing into it | |
+| Volume | `-` and `=`, 5% a press | |
 | Lid | `` ` `` closes and opens it | |
 
 A cartridge's save is kept in a file beside the ROM, with the extension `.sav`; `--save PATH`

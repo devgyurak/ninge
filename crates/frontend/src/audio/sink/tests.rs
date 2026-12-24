@@ -145,3 +145,19 @@ fn given_a_sink_that_drops_everything_when_resumed_then_a_push_still_does_nothin
     sink.push(&frame());
     assert_eq!(format!("{sink:?}"), "NoAudio");
 }
+
+/// The loudest sample a frame of 100s leaves in the ring at `percent`.
+fn loudest_at(percent: u8) -> i16 {
+    let ring = Arc::new(AudioRing::new(8_192));
+    let mut sink = RingSink::new(Arc::clone(&ring), DEVICE_HZ, 2_400);
+    sink.set_volume(Volume::new(percent).expect("in range"));
+    sink.push(&frame());
+    let mut played = vec![0; ring.fill() * 2];
+    ring.pop_into(&mut played);
+    played.into_iter().max().expect("a frame was pushed")
+}
+
+#[test]
+fn given_a_volume_when_a_frame_is_pushed_then_the_device_gets_it_that_loud() {
+    assert_eq!([100, 50, 0].map(loudest_at), [100, 25, 0]);
+}

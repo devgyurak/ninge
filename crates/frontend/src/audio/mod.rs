@@ -11,6 +11,7 @@ pub mod device;
 pub mod resample;
 pub mod ring;
 pub mod sink;
+pub mod volume;
 
 use crate::pacing::{AudioPacer, FRAME_TIME, Level, Pacing};
 use ring::AudioRing;
@@ -18,6 +19,7 @@ use sink::{AudioSink, NoAudio, RingSink};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
+use volume::Volume;
 
 /// Frames of audio the ring is kept at: one for the emu thread's jitter, one for the device's
 /// own buffer and one to spare, about 50 ms. Less underruns on a busy machine; more is delay
@@ -60,6 +62,13 @@ impl AudioSink for Sink {
         match self {
             Self::Ring(sink) => sink.resumed(),
             Self::None(sink) => sink.resumed(),
+        }
+    }
+
+    fn set_volume(&mut self, volume: Volume) {
+        match self {
+            Self::Ring(sink) => sink.set_volume(volume),
+            Self::None(sink) => sink.set_volume(volume),
         }
     }
 

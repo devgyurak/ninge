@@ -2,7 +2,7 @@
 //! Tests of `render`.
 
 use super::*;
-use crate::app::{Action, App};
+use crate::app::{Action, App, VOLUME_SHOWN_FRAMES};
 use crate::layout::TermSize;
 use crate::source::Source;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -44,6 +44,11 @@ fn panel_text<S: ShmSink>(app: &mut App, renderer: &mut Renderer<S>) -> String {
         .present(&snapshot, &mut terminal, &mut Vec::new())
         .expect("step");
     format!("{}", terminal.backend())
+}
+
+/// Runs `count` frames of `app` without drawing them.
+fn run_frames(app: &mut App, count: u32) {
+    (0..count).for_each(|_| app.step());
 }
 
 fn text(bytes: Vec<u8>) -> String {
@@ -578,4 +583,16 @@ fn given_the_network_on_when_a_program_joins_then_the_panel_says_what_is_open() 
     assert_eq!(line(Station::Authenticated, 0), "\nnetwork on, not joined");
     // The most there can be still fits the panel's 24 cells.
     assert_eq!(line(Station::Associated, 96), "\nnetwork joined, 96 open");
+}
+
+#[test]
+fn given_a_volume_key_when_drawing_then_the_panel_shows_the_volume_for_a_while() {
+    let mut app = App::new(size());
+    let before = panel_text(&mut app, &mut direct());
+    app.apply(Action::Volume(-30));
+    let changed = panel_text(&mut app, &mut direct());
+    run_frames(&mut app, VOLUME_SHOWN_FRAMES);
+    let later = panel_text(&mut app, &mut direct());
+    let shown = [before, changed, later].map(|text| text.contains("volume 70%"));
+    assert_eq!(shown, [false, true, false]);
 }

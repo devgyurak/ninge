@@ -61,8 +61,9 @@ fn is_edge(work: &[WorkLine], cfg: &Resolve, pixel: &WorkPixel, x: usize, y: usi
 // TODO(hw-unverified): the exact value (`render-effects.md`, "Unverified").
 const EDGE_ALPHA: u8 = 16;
 
-/// Paints the marked edge pixel `shown` with the colour of its opaque polygon's ID. It keeps its alpha, but
-/// with anti-aliasing on it is translucent: it lies over what the pixel held before its polygon.
+/// Paints the marked edge pixel `shown` with the colour of its opaque polygon's ID. It keeps its
+/// alpha, but with anti-aliasing on it is translucent: it lies over what the pixel held before its
+/// polygon.
 // TODO(hw-unverified): an edge pixel keeps its alpha without anti-aliasing (`render-effects.md`,
 // "Unverified").
 fn mark(shown: &mut WorkPixel, cfg: &Resolve) {

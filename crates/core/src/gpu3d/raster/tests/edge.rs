@@ -144,8 +144,9 @@ fn translucent_new_depth(id: u32) -> u32 {
 #[test]
 fn given_a_translucent_quad_that_ends_on_the_seam_of_two_quads_of_one_id_when_edge_marking_is_on_then_the_seam_is_not_marked()
  {
-    // A shadow on a floor of tiles: its last line, 20, is the first of the lower tile, so its pixels
-    // are flagged. The tiles have one ID, so there is no edge between them, whatever lies over it.
+    // A shadow on a floor of tiles: its last line, 20, is the last of the upper tile, which the lower
+    // one does not draw over at an equal depth, so its pixels are flagged. The tiles have one ID, so
+    // there is no edge between them, whatever lies over it.
     let floor = |y0, y1| (opaque(1), quad(10, y0, 30, y1, 0, RED));
     let shadow = (translucent_new_depth(9), quad(15, 15, 25, 20, -100, 0));
     let ram = scene(&[floor(10, 20), floor(20, 30), shadow]);
@@ -162,6 +163,40 @@ fn given_an_outline_under_a_translucent_quad_when_edge_marking_is_on_then_its_co
     let ram = scene(&[opaque_quad(1, 10, 20, 0, RED), over]);
     let lines = draw(&ram, EDGE_MARKING | BLENDING, &edge_regs());
     assert_eq!(colors(&lines, &[(10, 13)]), vec![EDGE]);
+}
+
+#[test]
+fn given_a_translucent_neighbour_on_a_floor_of_the_same_id_when_edge_marking_is_on_then_no_edge_is_marked()
+ {
+    // The near quad lies on a far floor of its own ID. Beside it a translucent quad of another ID
+    // covers the floor and writes no depth, so the neighbour is farther, but its opaque ID is the
+    // same.
+    let floor = (opaque(1), quad(5, 5, 40, 30, 500, GREEN));
+    let beside = (
+        (15 << 16) | FRONT_BACK | (9 << 24),
+        quad(20, 10, 25, 20, -100, 0),
+    );
+    let ram = scene(&[floor, opaque_quad(1, 10, 20, 0, RED), beside]);
+    let lines = draw(&ram, EDGE_MARKING | BLENDING, &edge_regs());
+    assert_eq!(colors(&lines, &[(19, 15)]), vec![RED]);
+}
+
+#[test]
+fn given_a_rear_plane_of_id_9_when_a_quad_of_that_id_is_drawn_then_it_has_no_edge() {
+    let mut regs = edge_regs();
+    regs.clear_color |= 9 << 24;
+    let same = draw(
+        &scene(&[opaque_quad(9, 10, 20, 0, RED)]),
+        EDGE_MARKING,
+        &regs,
+    );
+    let other = draw(
+        &scene(&[opaque_quad(0, 10, 20, 0, RED)]),
+        EDGE_MARKING,
+        &regs,
+    );
+    assert_eq!(colors(&same, &[(10, 15), (15, 10)]), vec![RED; 2]);
+    assert_eq!(colors(&other, &[(10, 15), (15, 10)]), vec![EDGE; 2]);
 }
 
 #[test]

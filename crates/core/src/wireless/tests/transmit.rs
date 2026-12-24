@@ -274,3 +274,38 @@ fn given_a_transmission_too_far_ahead_when_the_state_is_checked_then_it_is_refus
     let lagging = Checked::well_formed(&w, StateTimes::at(1 << 30));
     assert_eq!((fresh, lagging), (true, false));
 }
+
+/// The last 20 bytes a frame of 48 puts on the air from `slot` with the counter at 1000h when it
+/// starts, and whether the RAM kept what the program wrote.
+fn body_on_the_air(slot: u16, start: impl Fn(&mut Wireless)) -> (Vec<u8>, bool) {
+    let mut w = on_the_air();
+    put_frame(&mut w, 0, 0x14, 48, GROUP);
+    write(&mut w, W_US_COUNT, 0x1000);
+    write(&mut w, W_US_COUNTCNT, 1);
+    write(&mut w, slot, 0x8000);
+    start(&mut w);
+    let preamble = Device::<false>::slot_due(&w, SLOT_TRANSMIT).expect("a frame is on the air");
+    Device::<false>::slot_fire(&mut w, SLOT_TRANSMIT, preamble);
+    let frame = w.sent_for_test().expect("its data is on the air");
+    let kept = (36..56).step_by(2).all(|at| w.ram_half(at) == 0);
+    (frame[24..].to_vec(), kept)
+}
+
+#[test]
+fn given_a_beacon_when_it_goes_out_then_it_has_the_count_of_that_moment_and_the_ram_does_not() {
+    let (body, kept) = body_on_the_air(W_TXBUF_BEACON, |w| {
+        write(w, W_US_COMPARECNT, 2);
+    });
+    // The preamble and the 24 bytes before it, at 4 us a byte.
+    let count = 0x1000_u64 + 192 + 24 * 4;
+    assert_eq!(body, [&count.to_le_bytes()[..], &[0; 12]].concat());
+    assert!(kept);
+}
+
+#[test]
+fn given_a_frame_of_another_slot_when_it_goes_out_then_its_body_is_the_programs() {
+    let (body, kept) = body_on_the_air(W_TXBUF_LOC1, |w| {
+        write(w, W_TXREQ_SET, LOC1);
+    });
+    assert_eq!((body, kept), (vec![0; 20], true));
+}

@@ -52,6 +52,16 @@ fn given_a_long_frame_when_the_next_starts_then_it_gets_the_normal_time_again() 
 }
 
 #[test]
+fn given_a_wait_that_ended_late_when_the_next_frame_starts_then_it_makes_up_for_it() {
+    let now = Instant::now();
+    let late = Duration::from_millis(2);
+    let mut pacer = FramePacer::new(now);
+    pacer.frame_started(now);
+    pacer.frame_started(now + FRAME_TIME + late);
+    assert_eq!(pacer.remaining(now + FRAME_TIME + late), FRAME_TIME - late);
+}
+
+#[test]
 fn given_an_overrun_frame_when_the_next_starts_then_it_gets_a_whole_frame_time() {
     let now = Instant::now();
     let mut pacer = FramePacer::new(now);
@@ -79,8 +89,12 @@ fn audio_pacer(ring: &Ring) -> AudioPacer<impl Fn() -> Level + use<>> {
     AudioPacer::new(move || ring.get(), TARGET, DEVICE_HZ)
 }
 
+/// How long after a frame's start the next is due when the ring held `fill` pairs then.
 fn wait_at_fill(fill: usize) -> Duration {
-    audio_pacer(&ring(fill, 0)).remaining(Instant::now())
+    let mut pacer = audio_pacer(&ring(fill, 0));
+    let now = Instant::now();
+    pacer.frame_started(now);
+    pacer.remaining(now)
 }
 
 #[test]
@@ -94,21 +108,32 @@ fn given_the_frame_time_when_the_longest_audio_wait_is_asked_then_it_is_two_fram
 }
 
 #[test]
-fn given_a_ring_above_its_target_when_the_pacer_is_asked_then_it_waits_for_the_excess_to_play() {
-    // 480 pairs at 48 kHz is 10 ms.
-    assert_eq!(wait_at_fill(TARGET + 480), Duration::from_millis(10));
+fn given_a_ring_near_its_target_when_a_frame_starts_then_the_next_is_an_eighth_of_the_distance_off()
+{
+    // 480 pairs at 48 kHz are 10 ms.
+    let eighth = Duration::from_micros(1_250);
+    assert_eq!(
+        [TARGET - 480, TARGET, TARGET + 480].map(wait_at_fill),
+        [FRAME_TIME - eighth, FRAME_TIME, FRAME_TIME + eighth]
+    );
 }
 
 #[test]
-fn given_a_ring_at_or_below_its_target_when_the_pacer_is_asked_then_it_waits_zero() {
+fn given_a_ring_about_to_run_dry_when_a_frame_starts_then_the_next_is_due_at_once() {
+    let slowest_catch_up = FRAME_TIME - Duration::from_micros(3_125);
     assert_eq!(
-        (
-            wait_at_fill(TARGET),
-            wait_at_fill(TARGET - 1),
-            wait_at_fill(0)
-        ),
-        (Duration::ZERO, Duration::ZERO, Duration::ZERO)
+        [0, TARGET / 2 - 1, TARGET / 2].map(wait_at_fill),
+        [Duration::ZERO, Duration::ZERO, slowest_catch_up]
     );
+}
+
+#[test]
+fn given_a_ring_more_than_a_frame_above_its_target_when_a_frame_starts_then_the_rest_is_waited_out()
+{
+    // 1,200 pairs are 25 ms: an eighth, and what is over a frame.
+    let expected =
+        FRAME_TIME + Duration::from_micros(3_125) + (Duration::from_millis(25) - FRAME_TIME);
+    assert_eq!(wait_at_fill(TARGET + 1_200), expected);
 }
 
 #[test]
@@ -214,7 +239,11 @@ fn given_the_failed_flag_when_the_next_frame_starts_then_pacing_falls_back_to_fr
     pacing.frame_started(start);
     assert_eq!(
         (before, pacing.feeds_audio(), pacing.remaining(start)),
-        ((true, Duration::from_millis(10)), false, FRAME_TIME)
+        (
+            (true, FRAME_TIME + Duration::from_micros(1_250)),
+            false,
+            FRAME_TIME
+        )
     );
 }
 
@@ -237,4 +266,92 @@ fn given_frame_pacing_from_the_start_when_asked_then_it_waits_a_frame_and_feeds_
         (pacing.feeds_audio(), pacing.remaining(start)),
         (false, FRAME_TIME)
     );
+}
+
+/// The shortest and the longest time between two frame starts, in microseconds, and the pairs the
+/// device missed, of 600 frames after the first 100. The device takes `lump` pairs at a time; every
+/// frame takes 4 ms to make, and every wait ends 0.1 ms late.
+fn paced_run(lump: usize) -> (u128, u128, usize) {
+    let ring = ring(TARGET, 0);
+    let mut pacer = audio_pacer(&ring);
+    let start = Instant::now();
+    let lump_time = Duration::from_secs(1) * lump as u32 / DEVICE_HZ;
+    let (mut now, mut lumps, mut missed, mut made) = (Duration::ZERO, 0, 0, 0);
+    let mut starts = Vec::new();
+    for frame in 1..=700 {
+        starts.push(now);
+        let mut play = |until: Duration| {
+            while lump_time * (lumps + 1) <= until {
+                lumps += 1;
+                let fill = ring.get().fill;
+                missed += lump.saturating_sub(fill);
+                ring.set(Level {
+                    fill: fill.saturating_sub(lump),
+                    pulled: 0,
+                });
+            }
+        };
+        play(now);
+        pacer.frame_started(start + now);
+        now += Duration::from_millis(4);
+        play(now);
+        // The sound of `frame` frames, to the whole pair.
+        let sound = (FRAME_TIME * frame).as_micros() as usize * DEVICE_HZ as usize / 1_000_000;
+        let fill = ring.get().fill + sound - made;
+        made = sound;
+        ring.set(Level { fill, pulled: 0 });
+        now += pacer.remaining(start + now) + Duration::from_micros(100);
+    }
+    let gaps = starts[100..]
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).as_micros());
+    let shortest = gaps.clone().min().expect("frames");
+    (shortest, gaps.max().expect("frames"), missed)
+}
+
+#[test]
+fn given_a_device_that_takes_lumps_of_10_ms_when_frames_run_then_they_start_evenly_and_none_is_missed()
+ {
+    let (shortest, longest, missed) = paced_run(512);
+    assert!(
+        shortest > 15_000 && longest < 18_500 && missed == 0,
+        "{shortest} to {longest} us, {missed} pairs missed"
+    );
+}
+
+#[test]
+fn given_a_device_that_takes_lumps_of_21_ms_when_frames_run_then_none_is_missed() {
+    let (shortest, longest, missed) = paced_run(1_024);
+    assert!(
+        shortest > 13_500 && longest < 20_000 && missed == 0,
+        "{shortest} to {longest} us, {missed} pairs missed"
+    );
+}
+
+/// How long a wait of `wait` lasts and in how many sleeps, when each ends a fifth too late.
+fn stepped(wait: Duration) -> (Duration, u32) {
+    let start = Instant::now();
+    let clock = Cell::new(start);
+    let sleeps = Cell::new(0);
+    wait_in_steps(
+        wait,
+        || clock.get(),
+        |step| {
+            sleeps.set(sleeps.get() + 1);
+            clock.set(clock.get() + step * 6 / 5);
+        },
+    );
+    (clock.get() - start, sleeps.get())
+}
+
+#[test]
+fn given_sleeps_that_end_late_when_a_wait_is_taken_in_steps_then_it_ends_within_a_tenth_of_a_ms() {
+    let wait = Duration::from_millis(12);
+    let (took, sleeps) = stepped(wait);
+    assert!(
+        took >= wait && took - wait <= Duration::from_micros(100),
+        "{took:?}"
+    );
+    assert!(sleeps < 10, "{sleeps}");
+    assert_eq!(stepped(Duration::ZERO), (Duration::ZERO, 0));
 }

@@ -49,6 +49,13 @@ pub enum Sink {
 }
 
 impl AudioSink for Sink {
+    fn frame_started(&mut self) {
+        match self {
+            Self::Ring(sink) => sink.frame_started(),
+            Self::None(sink) => sink.frame_started(),
+        }
+    }
+
     fn resumed(&mut self) {
         match self {
             Self::Ring(sink) => sink.resumed(),

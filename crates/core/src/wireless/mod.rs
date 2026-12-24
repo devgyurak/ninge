@@ -5,24 +5,27 @@
 //! A plain device for one CPU (`AGENTS.md` §4, "Per-CPU devices"). Everything on its bus is a
 //! halfword, so an access is split into halfwords here and the modules below handle one register at a
 //! time: `registers` is the table of which exist, `buffers` the windows into the RAM, `power`
-//! the radio's power, `chips` the baseband and RF chips and `random` the random number.
+//! the radio's power, `clock` the microsecond counter and the beacon timers, `chips` the baseband and RF chips and `random` the random number.
 
 mod buffers;
 mod chips;
+mod clock;
 mod power;
 mod random;
 mod registers;
 #[cfg(test)]
 mod tests;
 
-use crate::io::device::{Checked, Cx, Device, Effect, StateTimes, Width};
+use crate::io::device::{Checked, Cx, Device, Effect, Fired, SlotMask, StateTimes, Width};
 use crate::io::irq::{Requests, WIFI_IRQ};
 use chips::Chips;
+use clock::Clock;
 use registers::{
     W_BB_CNT, W_BB_WRITE, W_IE, W_IF, W_IF_SET, W_MODE_RST, W_POWER_US, W_POWERFORCE, W_POWERSTATE,
     W_RAM_DISABLE, W_RANDOM, W_RF_DATA2, W_RXBUF_RD_DATA, W_RXBUF_WR_ADDR, W_RXBUF_WRCSR, W_RXCNT,
     W_TXBUF_CMD, W_TXBUF_LOC1, W_TXBUF_LOC2, W_TXBUF_LOC3, W_TXBUF_REPLY1, W_TXBUF_REPLY2,
-    W_TXBUF_RESET, W_TXBUF_WR_DATA, W_TXREQ_READ, W_TXREQ_RESET, W_TXREQ_SET, read_from, register,
+    W_TXBUF_RESET, W_TXBUF_WR_DATA, W_TXREQ_READ, W_TXREQ_RESET, W_TXREQ_SET, W_US_COUNTCNT,
+    read_from, register,
 };
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +62,11 @@ const RESET_SLOTS: [(u16, u16); 6] = [
     (7, W_TXBUF_REPLY1),
 ];
 
+/// The device's events, in the order those of one time fire.
+const SLOT_PRE_BEACON: u8 = 0;
+const SLOT_TICK: u8 = 1;
+const SLOTS: u8 = 2;
+
 /// What a halfword of a window is.
 #[derive(Clone, Copy, Debug)]
 enum Place {
@@ -84,6 +92,7 @@ pub struct Wireless {
     registers: Vec<u16>,
     ram: Vec<u16>,
     chips: Chips,
+    clock: Clock,
 }
 
 impl Default for Wireless {
@@ -101,6 +110,7 @@ impl Wireless {
             registers: registers::power_on(),
             ram: vec![0; RAM_HALFWORDS],
             chips: Chips::new(),
+            clock: Clock::default(),
         }
     }
 
@@ -123,25 +133,40 @@ impl Wireless {
         self.get(W_IF) & self.get(W_IE) != 0
     }
 
-    /// Runs `change` and returns its result with the interrupt it asks for: only the rise of the
-    /// line is one (`wireless.md`, "Interrupts").
+    /// When each event slot is next due.
+    fn dues(&self) -> [Option<u64>; SLOTS as usize] {
+        [self.clock.pre_beacon_due(), self.clock.tick_due()]
+    }
+
+    /// Runs `change` and returns its result with what it asks for: the events it moved, and the
+    /// interrupt, which is only the rise of the line (`wireless.md`, "Interrupts").
     fn watch<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> (T, Effect) {
-        let before = self.irq_line();
+        let (line, dues) = (self.irq_line(), self.dues());
         let result = change(self);
-        let rose = !before && self.irq_line();
+        let moved = dues.iter().zip(self.dues()).enumerate();
+        let reschedule = moved.fold(0, |mask, (slot, (before, after))| {
+            mask | SlotMask::from(*before != after) << slot
+        });
+        let rose = !line && self.irq_line();
         let requests = if rose {
             Requests::for_cpu::<false>(WIFI_IRQ)
         } else {
             Requests::default()
         };
-        (result, Effect::raising(requests))
+        let effect = Effect {
+            reschedule,
+            ..Effect::raising(requests)
+        };
+        (result, effect)
     }
 
-    /// The halfword at `offset`, with no side effect.
-    fn peek_half(&self, offset: u32) -> u16 {
+    /// The halfword at `offset` at master time `now`, with no side effect.
+    fn peek_half(&self, offset: u32, now: u64) -> u16 {
         match place(offset) {
             Place::Register(at) => match read_from(at) {
-                Some(at) if register(at).is_some() => self.get(at),
+                Some(at) if register(at).is_some() => {
+                    self.timed_register(at, now).unwrap_or(self.get(at))
+                }
                 Some(_) => NOTHING,
                 None => 0,
             },
@@ -166,21 +191,21 @@ impl Wireless {
                 self.set(W_RANDOM, random::random_at(now));
                 latched
             }
-            _ => self.peek_half(offset),
+            _ => self.peek_half(offset, now),
         }
     }
 
-    /// A CPU's write of the halfword at `offset`.
-    fn write_half(&mut self, offset: u32, value: u16) {
+    /// A CPU's write of the halfword at `offset` at master time `now`.
+    fn write_half(&mut self, offset: u32, value: u16, now: u64) {
         match place(offset) {
-            Place::Register(at) => self.write_register(at, value),
+            Place::Register(at) => self.write_register(at, value, now),
             Place::Ram(_) if self.get(W_RAM_DISABLE) & RAM_LOCKED != 0 => {}
             Place::Ram(at) => self.set_ram_half(at, value),
             Place::Nothing => {}
         }
     }
 
-    fn write_register(&mut self, at: u16, value: u16) {
+    fn write_register(&mut self, at: u16, value: u16, now: u64) {
         let before = match register(at) {
             Some(register) => {
                 let before = self.get(at);
@@ -194,7 +219,12 @@ impl Wireless {
             W_IF => self.set(W_IF, before & !value),
             W_IF_SET => self.raise(value & IF_SETTABLE),
             W_MODE_RST => self.mode_written(before, value),
-            W_POWER_US | W_POWERSTATE => self.update_power(),
+            W_POWER_US => {
+                self.clock_switched(now);
+                self.update_power();
+            }
+            W_US_COUNTCNT => self.clock_switched(now),
+            W_POWERSTATE => self.update_power(),
             W_POWERFORCE => self.force_written(),
             W_RXCNT if value & RXCNT_SET_CURSOR != 0 => {
                 self.set(W_RXBUF_WRCSR, self.get(W_RXBUF_WR_ADDR));
@@ -204,6 +234,7 @@ impl Wireless {
             W_TXREQ_SET => self.set(W_TXREQ_READ, self.get(W_TXREQ_READ) | value & REQUESTS),
             W_TXBUF_RESET => self.reset_slots(value),
             W_BB_CNT | W_BB_WRITE | W_RF_DATA2 => self.write_chip_port(at, value),
+            _ if clock::is_clock_register(at) => self.clock_written(at, value, now),
             _ => {}
         }
     }
@@ -219,11 +250,13 @@ impl Wireless {
 }
 
 impl Checked for Wireless {
-    /// Every register holds only bits that exist, and the RAM and the chips are whole.
-    fn well_formed(&self, _times: StateTimes) -> bool {
+    /// Every register holds only bits that exist, the RAM and the chips are whole, and the clock's
+    /// events are where its counters put them.
+    fn well_formed(&self, times: StateTimes) -> bool {
         registers::well_formed(&self.registers)
             && self.ram.len() == RAM_HALFWORDS
             && self.chips.well_formed()
+            && self.clock.well_formed(times.now)
     }
 }
 
@@ -234,11 +267,11 @@ impl Device<false> for Wireless {
         if !cx.lines.wireless_powered {
             return 0;
         }
-        let half = u32::from(self.peek_half(offset));
+        let half = u32::from(self.peek_half(offset, cx.now));
         match width {
             Width::Byte => (half >> (8 * (offset & 1))) & 0xFF,
             Width::Half => half,
-            Width::Word => half | u32::from(self.peek_half(offset + 2)) << 16,
+            Width::Word => half | u32::from(self.peek_half(offset + 2, cx.now)) << 16,
         }
     }
 
@@ -262,11 +295,33 @@ impl Device<false> for Wireless {
         if !cx.lines.wireless_powered || width == Width::Byte {
             return Effect::default();
         }
-        let ((), effect) = self.watch(|w| w.write_half(offset, value as u16));
+        let ((), effect) = self.watch(|w| w.write_half(offset, value as u16, cx.now));
         if width == Width::Half {
             return effect;
         }
-        let ((), last) = self.watch(|w| w.write_half(offset + 2, (value >> 16) as u16));
+        let ((), last) = self.watch(|w| w.write_half(offset + 2, (value >> 16) as u16, cx.now));
         effect.merge(last)
+    }
+
+    const SLOTS: u8 = SLOTS;
+
+    fn slot_due(&self, slot: u8) -> Option<u64> {
+        self.dues().get(usize::from(slot)).copied().flatten()
+    }
+
+    /// An event of the block. Its own slot is always replaced: its next time may be the one it had.
+    // TODO(hw-unverified): the block goes on while POWCNT2 keeps it from answering (`wireless.md`,
+    // "Unverified").
+    fn slot_fire(&mut self, slot: u8, _now: u64) -> Fired {
+        let ((), mut effect) = self.watch(|w| match slot {
+            SLOT_PRE_BEACON => w.pre_beacon(),
+            SLOT_TICK => w.tick(),
+            _ => {}
+        });
+        effect.reschedule |= 1 << slot;
+        Fired {
+            effect,
+            transfer: None,
+        }
     }
 }

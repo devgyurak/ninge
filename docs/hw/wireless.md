@@ -213,9 +213,12 @@ or after `k * 67027964 / 1000000`.
 - **At a beacon time** with W_US_COMPARECNT bit 0 set: IRQ 14; W_POST_BEACON becomes `FFFFh`; bits 0, 2 and
   3 of W_TXREQ_READ clear; W_LISTENCOUNT goes down by one, reloaded from W_LISTENINT first if it was
   0; and the beacon slot is sent if its bit 15 is set.
-- Writing W_US_COMPARECNT bit 1 does the same at once, without the reload of W_BEACON_COUNT.
+  A beacon time by the compare value reloads W_BEACON_COUNT too.
+- Writing W_US_COMPARECNT bit 1 does the same at once, whatever bit 0 is, without the reload.
+- Writing 1 to bit 0 of W_US_COMPARE holds the beacon interrupts back until the count reaches the
+  compare value. W_BEACON_COUNT goes on meanwhile.
 - **IRQ 15** comes W_PRE_BEACON microseconds before W_BEACON_COUNT reaches 0, if W_US_COMPARECNT bit 0
-  is 1. If W_POWER_TX bit 0 is 1 it wakes the radio.
+  is 1. If W_POWER_TX bit 0 is 1 it wakes the radio: W_POWERSTATE bit 9 clears, W_RF_STATUS is 1.
 - W_CONTENTFREE counts microseconds down to 0 at all times.
 
 ### W_RANDOM
@@ -357,6 +360,11 @@ each event are state. Event times are kept, so a load queues the events where th
 - **W_RANDOM's place in its sequence at power-on.** — `wireless/random.rs`
 - **A DMA transfer and an opcode fetch in the wireless block** are timed like the other registers', not
   with WIFIWAITCNT's waits. — `bus/access/mod.rs`
+- **What still happens while W_US_COMPARE bit 0 holds beacons back**: the reload does, and nothing else
+  of a beacon time. — `wireless/clock.rs`
+- **A listen interval of 0** wraps the 8-bit W_LISTENCOUNT to `FFh`. — `wireless/clock.rs`
+- **The warning before a beacon that is already past** when the counters are set does not
+  come. — `wireless/clock.rs`
 - **The baseband and RF transfers take no time**, and their busy flags never show. GBATEK gives no
   length. — `wireless/chips.rs` — time them on hardware.
 - **W_POWERSTATE's change is immediate**, and W_POWERFORCE = `8000h` turns the radio on at once with no

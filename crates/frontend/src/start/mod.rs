@@ -199,6 +199,13 @@ impl StartScreen {
         self.controls
     }
 
+    /// Whether the next key is one to use from then on.
+    pub fn waits_for_key(&self) -> bool {
+        self.page
+            .as_ref()
+            .is_some_and(controls::Page::waits_for_key)
+    }
+
     /// Whether the gamepad matters now: only the page of the controls takes its buttons.
     pub fn wants_pad(&self) -> bool {
         self.page.is_some()
@@ -367,7 +374,10 @@ impl StartScreen {
         match self.focus {
             Field::SaveType => self.options.save_type = None,
             Field::Threads => self.options.threads_3d = None,
-            Field::Controls => self.controls = Controls::default(),
+            Field::Controls => {
+                self.controls = Controls::default();
+                self.message = Some(Message::Note(controls::ALL_DEFAULT.to_string()));
+            }
             Field::Recent(index) => {
                 self.recent.remove(index);
                 self.focus = match self.recent.len() {
@@ -635,6 +645,7 @@ pub fn run<B: Backend, T: TerminalInput, R, E: std::fmt::Display>(
     mut open: impl FnMut(&Options) -> Result<R, E>,
 ) -> anyhow::Result<Option<R>> {
     let mut changed = true;
+    let mut all_keys = false;
     loop {
         if screen.recommended.is_none()
             && let Some(threads) = recommended()
@@ -657,7 +668,12 @@ pub fn run<B: Backend, T: TerminalInput, R, E: std::fmt::Display>(
         anyhow::ensure!(!input.gone(WAIT), "the terminal is gone");
         while let Some(event) = input.next_event()? {
             changed = true;
-            match screen.handle(&event) {
+            let next = screen.handle(&event);
+            if screen.waits_for_key() != all_keys {
+                all_keys = !all_keys;
+                input.report_all_keys(all_keys)?;
+            }
+            match next {
                 Next::Stay => {}
                 Next::Quit => return Ok(None),
                 Next::Start => match open(screen.options()) {

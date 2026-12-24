@@ -6,12 +6,15 @@ use super::view::{accent, dim, lines};
 use super::{Message, StartScreen};
 use crate::controls::{Bindings, COUNT, Control, Controls, key_name, pad_name, plain, refusal};
 use crate::gamepad::PadEvent;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Widget};
+
+/// What is said once everything is put back.
+pub(super) const ALL_DEFAULT: &str = "all keys and buttons are the default ones again";
 
 /// The row under the controls, which puts them all back.
 const RESET: usize = COUNT;
@@ -47,7 +50,10 @@ impl Page {
     pub(super) fn key(&mut self, key: &KeyEvent, controls: &mut Controls) -> bool {
         self.message = None;
         if self.waiting {
-            self.take_key(key, controls);
+            // A repeat is of the Enter that began the wait.
+            if key.kind == KeyEventKind::Press {
+                self.take_key(key, controls);
+            }
             return true;
         }
         match key.code {
@@ -60,7 +66,7 @@ impl Page {
                 Some(_) => self.waiting = true,
                 None => {
                     *controls = Controls::default();
-                    self.note("all keys and buttons are the default ones again".to_string());
+                    self.note(ALL_DEFAULT.to_string());
                 }
             },
             KeyCode::Backspace => self.set_default(controls),
@@ -86,15 +92,19 @@ impl Page {
             return;
         }
         match pad_name(button) {
-            Some(name) => {
+            Some(_) => {
                 self.waiting = false;
                 let swapped = controls.pad.set(control, Some(button));
-                self.tell(control, name, swapped, |other| {
-                    controls.pad.of(other).and_then(pad_name).map(String::from)
-                });
+                let name = |control| controls.pad.of(control).and_then(pad_name);
+                self.tell(control, swapped, |control| name(control).map(String::from));
             }
             None => self.refuse("ninge does not know that button".to_string()),
         }
+    }
+
+    /// Whether the next key is taken for the control.
+    pub(super) fn waits_for_key(&self) -> bool {
+        self.waiting && self.device == Device::Keyboard
     }
 
     /// The control one is on, `None` on the reset row.
@@ -120,11 +130,9 @@ impl Page {
             self.refuse(format!("{name} {why}: use another key"));
         } else {
             self.waiting = false;
-            let name = key_name(code).unwrap_or_default();
             let swapped = controls.keys.set(control, Some(code));
-            self.tell(control, &name, swapped, |other| {
-                controls.keys.of(other).and_then(key_name)
-            });
+            let name = |control| controls.keys.of(control).and_then(key_name);
+            self.tell(control, swapped, name);
         }
     }
 
@@ -136,11 +144,15 @@ impl Page {
         match self.device {
             Device::Keyboard => {
                 let key = Bindings::<KeyCode>::default().of(control);
-                controls.keys.set(control, key);
+                let swapped = controls.keys.set(control, key);
+                let name = |control| controls.keys.of(control).and_then(key_name);
+                self.tell(control, swapped, name);
             }
             Device::Gamepad => {
                 let button = Bindings::<gilrs::Button>::default().of(control);
-                controls.pad.set(control, button);
+                let swapped = controls.pad.set(control, button);
+                let name = |control| controls.pad.of(control).and_then(pad_name);
+                self.tell(control, swapped, |control| name(control).map(String::from));
             }
         }
     }
@@ -149,14 +161,16 @@ impl Page {
     fn tell(
         &mut self,
         control: Control,
-        name: &str,
         swapped: Option<Control>,
         now: impl Fn(Control) -> Option<String>,
     ) {
-        let mut text = format!("{} is {name} now", control.name());
+        let has = |control: Control| {
+            let input = now(control).unwrap_or_else(|| "none".to_string());
+            format!("{}: {input}", control.name())
+        };
+        let mut text = has(control);
         if let Some(other) = swapped {
-            let has = now(other).unwrap_or_else(|| "nothing".to_string());
-            text.push_str(&format!(", and {} is {has}", other.name()));
+            text.push_str(&format!(", and so {}", has(other)));
         }
         self.note(text);
     }

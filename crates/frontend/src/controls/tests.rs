@@ -100,7 +100,7 @@ fn lost_names(codes: impl Iterator<Item = KeyCode>) -> Vec<KeyCode> {
 
 #[test]
 fn given_every_key_that_can_be_used_when_named_then_the_name_is_read_as_that_key() {
-    let characters = (' '..='~').chain(['é', 'ñ', 'ß', '\u{3131}']);
+    let characters = (' '..='~').chain(['é', 'ñ', 'ß', 'ς', 'ı', 'µ', '\u{3131}']);
     let codes = characters.map(KeyCode::Char).map(plain);
     let functions = (1..=FUNCTION_KEYS).map(KeyCode::F);
     let named = NAMED_KEYS.into_iter().map(|(code, _)| code);

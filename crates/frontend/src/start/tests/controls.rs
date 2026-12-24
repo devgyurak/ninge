@@ -41,14 +41,14 @@ fn given_a_control_when_enter_and_a_key_are_pressed_then_the_key_stands_for_it()
     press(&mut screen, &[KeyCode::Enter, KeyCode::Char('P')]);
     let keys = screen.controls().keys;
     assert_eq!(keys.of(Control::A), Some(KeyCode::Char('p')));
-    assert_eq!(said(&screen), Some(Message::Note("A is P now".to_string())));
+    assert_eq!(said(&screen), Some(Message::Note("A: P".to_string())));
 }
 
 #[test]
 fn given_another_controls_key_when_it_is_chosen_then_the_page_says_what_that_one_has_now() {
     let mut screen = page(A);
     press(&mut screen, &[KeyCode::Enter, KeyCode::Backspace]);
-    let note = "A is Backspace now, and Select is X".to_string();
+    let note = "A: Backspace, and so Select: X".to_string();
     assert_eq!(said(&screen), Some(Message::Note(note)));
 }
 
@@ -98,7 +98,7 @@ fn given_a_wait_for_a_button_when_one_goes_down_then_it_stands_for_the_control()
         (Some(Button::South), Some(Button::East))
     );
     assert_eq!(screen.controls().keys, Controls::default().keys);
-    let note = "A is South now, and B is East".to_string();
+    let note = "A: South, and so B: East".to_string();
     assert_eq!(said(&screen), Some(Message::Note(note)));
 }
 
@@ -188,8 +188,51 @@ fn given_a_terminal_lower_than_the_page_when_drawn_then_the_row_one_is_on_is_sho
 fn given_the_loop_with_the_page_open_when_a_button_goes_down_then_it_is_taken() {
     let mut screen = page(A);
     press(&mut screen, &[KeyCode::Right, KeyCode::Enter]);
-    let ended = run_with_pads(&mut screen, vec![ctrl('c')], vec![button(Button::South)]);
+    let ended = run_script(
+        &mut screen,
+        Script([ctrl('c')].into(), &mut Vec::new()),
+        vec![button(Button::South)],
+    );
     assert_eq!(ended.expect("no failure"), None);
     let pad = screen.controls().pad;
     assert_eq!(pad.of(Control::A), Some(Button::South));
+}
+
+#[test]
+fn given_a_default_key_another_control_has_when_it_is_put_back_then_the_page_says_that_one_has_none()
+ {
+    let mut screen = page(A);
+    press(
+        &mut screen,
+        &[
+            KeyCode::Delete,
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Char('x'),
+        ],
+    );
+    press(&mut screen, &[KeyCode::Up, KeyCode::Backspace]);
+    let note = "A: X, and so B: none".to_string();
+    assert_eq!(said(&screen), Some(Message::Note(note)));
+}
+
+#[test]
+fn given_a_wait_for_a_key_when_enter_still_repeats_then_it_is_not_taken() {
+    let mut screen = page(A);
+    press(&mut screen, &[KeyCode::Enter]);
+    let mut repeat = KeyEvent::from(KeyCode::Enter);
+    repeat.kind = KeyEventKind::Repeat;
+    screen.handle(&Event::Key(repeat));
+    assert_eq!(screen.controls(), Controls::default());
+    assert!(screen.waits_for_key());
+}
+
+#[test]
+fn given_the_loop_when_a_key_is_waited_for_then_the_terminal_reports_all_keys_until_it_came() {
+    let mut screen = page(A);
+    let mut asked = Vec::new();
+    let codes = [KeyCode::Enter, KeyCode::Tab, KeyCode::Char('p')];
+    let events = codes.map(key).into_iter().chain([ctrl('c')]).collect();
+    run_script(&mut screen, Script(events, &mut asked), Vec::new()).expect("no failure");
+    assert_eq!(asked, [true, false]);
 }

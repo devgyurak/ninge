@@ -66,7 +66,11 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
             Err(why) => {
                 let why =
                     format!("your keys could not be read, so changes will not be kept: {why}");
-                let message = message.or(Some(Message::Error(why)));
+                let why = match message {
+                    Some(Message::Error(other)) => format!("{other}; {why}"),
+                    _ => why,
+                };
+                let message = Some(Message::Error(why));
                 (Controls::default(), None, message)
             }
         },

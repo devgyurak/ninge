@@ -22,7 +22,7 @@ fn counting() -> Wireless {
 
 /// Fires the block's events up to microsecond `until`, as the scheduler would, and returns the
 /// microsecond and the new W_IF flags of each that set any. The flags are acknowledged.
-fn flags_until(w: &mut Wireless, until: u64) -> Vec<(u64, u16)> {
+pub(super) fn events_until(w: &mut Wireless, until: u64) -> Vec<(u64, u16)> {
     let next = |w: &Wireless| {
         (0..SLOTS)
             .filter_map(|slot| Some((Device::<false>::slot_due(w, slot)?, slot)))
@@ -106,7 +106,7 @@ fn given_a_beacon_interval_when_time_passes_then_the_warnings_and_the_beacons_re
     write(&mut w, W_PRE_BEACON, 100);
     write(&mut w, W_BEACON_COUNT, 2);
     assert_eq!(
-        flags_until(&mut w, 6 * TICK),
+        events_until(&mut w, 6 * TICK),
         [
             (2 * TICK - 100, PRE),
             (2 * TICK, BEACON),
@@ -122,7 +122,7 @@ fn given_no_time_before_the_beacon_when_it_comes_then_the_warning_is_at_the_same
     write(&mut w, W_BEACONINT, 2);
     write(&mut w, W_BEACON_COUNT, 1);
     assert_eq!(
-        flags_until(&mut w, 3 * TICK),
+        events_until(&mut w, 3 * TICK),
         [
             (TICK, PRE),
             (TICK, BEACON),
@@ -137,7 +137,7 @@ fn given_a_warning_time_that_is_past_when_it_is_set_then_only_the_beacon_comes()
     let mut w = counting();
     write(&mut w, W_BEACON_COUNT, 1);
     write(&mut w, W_PRE_BEACON, 2000);
-    assert_eq!(flags_until(&mut w, 2 * TICK), [(TICK, BEACON)]);
+    assert_eq!(events_until(&mut w, 2 * TICK), [(TICK, BEACON)]);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn given_beacon_interrupts_off_when_the_counter_runs_out_then_it_is_reloaded_and
     write(&mut w, W_US_COMPARECNT, 0);
     write(&mut w, W_BEACONINT, 5);
     write(&mut w, W_BEACON_COUNT, 1);
-    let flags = flags_until(&mut w, TICK);
+    let flags = events_until(&mut w, TICK);
     assert_eq!((flags, read(&mut w, W_BEACON_COUNT)), (vec![], 5));
 }
 
@@ -159,7 +159,7 @@ fn given_a_compare_value_when_the_count_reaches_it_then_a_beacon_comes_once() {
         &[W_US_COMPARE + 2, W_US_COMPARE + 4, W_US_COMPARE + 6],
         0,
     );
-    assert_eq!(flags_until(&mut w, 5 * TICK), [(2 * TICK, BEACON)]);
+    assert_eq!(events_until(&mut w, 5 * TICK), [(2 * TICK, BEACON)]);
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn given_beacons_blocked_when_the_count_reaches_the_compare_value_then_they_come
         0,
     );
     assert_eq!(
-        flags_until(&mut w, 4 * TICK),
+        events_until(&mut w, 4 * TICK),
         [(3 * TICK, BEACON), (4 * TICK, BEACON)]
     );
 }
@@ -221,7 +221,7 @@ fn after_the_post_beacon(power: u16) -> (Vec<(u64, u16)>, [u16; 3]) {
     write(&mut w, W_POWER_TX, power);
     write(&mut w, W_TXREQ_SET, 1);
     write(&mut w, W_POST_BEACON, 2);
-    let flags = flags_until(&mut w, 5 * TICK);
+    let flags = events_until(&mut w, 5 * TICK);
     let state = [W_POST_BEACON, W_POWERSTATE, W_TXREQ_READ].map(|at| read(&mut w, at));
     (flags, state)
 }
@@ -241,7 +241,7 @@ fn given_a_sleeping_radio_when_the_warning_comes_then_it_wakes_if_w_power_tx_say
         let mut w = counting();
         write(&mut w, W_POWER_TX, power);
         write(&mut w, W_BEACON_COUNT, 1);
-        flags_until(&mut w, TICK);
+        events_until(&mut w, TICK);
         (w.radio_on(), read(&mut w, W_RF_STATUS))
     };
     assert_eq!([on_after(0), on_after(1)], [(false, 9), (true, 1)]);
@@ -259,7 +259,7 @@ fn given_w_contentfree_when_time_passes_then_it_counts_down_to_0_and_stays() {
 fn accepted(change: impl FnOnce(&mut Wireless)) -> bool {
     let mut w = counting();
     write(&mut w, W_BEACON_COUNT, 5);
-    flags_until(&mut w, 3000);
+    events_until(&mut w, 3000);
     change(&mut w);
     Checked::well_formed(&w, StateTimes::at(master_time(3000)))
 }

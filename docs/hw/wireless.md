@@ -260,6 +260,8 @@ status is 3 and W_TXSTAT has bit 1 as well as bit 0.
 
 **The beacon slot** is sent at each beacon time. Its body's first 8 bytes go out as W_US_COUNT. It
 raises IRQ 7, and IRQ 1 with W_TXSTAT `0301h` only if W_TXSTATCNT bit 15 is set. Bit 15 of the slot stays.
+If its frame is for one station and nobody acknowledges it, it is sent again without end:
+W_TX_ERR_COUNT goes up and IRQ 5 comes at 80h, but not IRQ 3, and W_TX_RETRYLIMIT is not used.
 
 The register window at `068h`-`076h` writes the RAM a halfword at a time: a write to `070h` stores at
 WR_ADDR, adds 2, and if that gives W_TXBUF_GAP adds twice W_TXBUF_GAPDISP.

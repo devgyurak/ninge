@@ -5,7 +5,7 @@
 //! A plain device for one CPU (`AGENTS.md` §4, "Per-CPU devices"). Everything on its bus is a
 //! halfword, so an access is split into halfwords here and the modules below handle one register at a
 //! time: `registers` is the table of which exist, `buffers` the windows into the RAM, `power`
-//! the radio's power, `clock` the microsecond counter and the beacon timers, `chips` the baseband and RF chips and `random` the random number.
+//! the radio's power, `transmit` the frames sent, `clock` the microsecond counter and the beacon timers, `chips` the baseband and RF chips and `random` the random number.
 
 mod buffers;
 mod chips;
@@ -15,19 +15,21 @@ mod random;
 mod registers;
 #[cfg(test)]
 mod tests;
+mod transmit;
 
 use crate::io::device::{Checked, Cx, Device, Effect, Fired, SlotMask, StateTimes, Width};
 use crate::io::irq::{Requests, WIFI_IRQ};
 use chips::Chips;
-use clock::Clock;
+use clock::{Clock, master_time, microseconds_at};
 use registers::{
     W_BB_CNT, W_BB_WRITE, W_IE, W_IF, W_IF_SET, W_MODE_RST, W_POWER_US, W_POWERFORCE, W_POWERSTATE,
-    W_RAM_DISABLE, W_RANDOM, W_RF_DATA2, W_RXBUF_RD_DATA, W_RXBUF_WR_ADDR, W_RXBUF_WRCSR, W_RXCNT,
-    W_TXBUF_CMD, W_TXBUF_LOC1, W_TXBUF_LOC2, W_TXBUF_LOC3, W_TXBUF_REPLY1, W_TXBUF_REPLY2,
-    W_TXBUF_RESET, W_TXBUF_WR_DATA, W_TXREQ_READ, W_TXREQ_RESET, W_TXREQ_SET, W_US_COUNTCNT,
-    read_from, register,
+    W_PREAMBLE, W_RAM_DISABLE, W_RANDOM, W_RF_DATA2, W_RXBUF_RD_DATA, W_RXBUF_WR_ADDR,
+    W_RXBUF_WRCSR, W_RXCNT, W_TX_ERR_COUNT, W_TXBUF_CMD, W_TXBUF_LOC1, W_TXBUF_LOC2, W_TXBUF_LOC3,
+    W_TXBUF_REPLY1, W_TXBUF_REPLY2, W_TXBUF_RESET, W_TXBUF_WR_DATA, W_TXBUSY, W_TXREQ_READ,
+    W_TXREQ_RESET, W_TXREQ_SET, W_US_COUNTCNT, read_from, register,
 };
 use serde::{Deserialize, Serialize};
+use transmit::{HALF, IRQ_ERRORS_HALF, SLOT_ENABLE, Transmitter};
 
 /// Where the block is on the ARM7's bus.
 pub(crate) const WIRELESS_ADDR: u32 = 0x0480_0000;
@@ -50,8 +52,19 @@ const RXCNT_SET_CURSOR: u16 = 1 << 0;
 const IF_SETTABLE: u16 = !(1 << 10);
 /// W_TXREQ_RESET and W_TXREQ_SET reach these bits of W_TXREQ_READ.
 const REQUESTS: u16 = 0x000F;
-/// Bit 15 of a transmit slot: it holds a frame.
-const SLOT_ENABLE: u16 = 1 << 15;
+/// W_PREAMBLE bit 2: short preambles at 2 Mbit/s.
+const SHORT_PREAMBLE: u16 = 1 << 2;
+/// The registers whose write can be what a waiting frame waited for.
+const MAY_SEND: [u16; 8] = [
+    W_MODE_RST,
+    W_POWER_US,
+    W_POWERSTATE,
+    W_POWERFORCE,
+    W_TXREQ_SET,
+    W_TXBUF_LOC1,
+    W_TXBUF_LOC2,
+    W_TXBUF_LOC3,
+];
 /// The slots W_TXBUF_RESET takes the frame from, by bit.
 const RESET_SLOTS: [(u16, u16); 6] = [
     (0, W_TXBUF_LOC1),
@@ -65,7 +78,8 @@ const RESET_SLOTS: [(u16, u16); 6] = [
 /// The device's events, in the order those of one time fire.
 const SLOT_PRE_BEACON: u8 = 0;
 const SLOT_TICK: u8 = 1;
-const SLOTS: u8 = 2;
+const SLOT_TRANSMIT: u8 = 2;
+const SLOTS: u8 = 3;
 
 /// What a halfword of a window is.
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +107,7 @@ pub struct Wireless {
     ram: Vec<u16>,
     chips: Chips,
     clock: Clock,
+    transmitter: Transmitter,
 }
 
 impl Default for Wireless {
@@ -111,6 +126,7 @@ impl Wireless {
             ram: vec![0; RAM_HALFWORDS],
             chips: Chips::new(),
             clock: Clock::default(),
+            transmitter: Transmitter::default(),
         }
     }
 
@@ -135,7 +151,11 @@ impl Wireless {
 
     /// When each event slot is next due.
     fn dues(&self) -> [Option<u64>; SLOTS as usize] {
-        [self.clock.pre_beacon_due(), self.clock.tick_due()]
+        [
+            self.clock.pre_beacon_due(),
+            self.clock.tick_due(),
+            self.transmitter.due().map(master_time),
+        ]
     }
 
     /// Runs `change` and returns its result with what it asks for: the events it moved, and the
@@ -165,7 +185,7 @@ impl Wireless {
         match place(offset) {
             Place::Register(at) => match read_from(at) {
                 Some(at) if register(at).is_some() => {
-                    self.timed_register(at, now).unwrap_or(self.get(at))
+                    self.derived_register(at, now).unwrap_or(self.get(at))
                 }
                 Some(_) => NOTHING,
                 None => 0,
@@ -174,6 +194,14 @@ impl Wireless {
             Place::Ram(_) if self.get(W_RAM_DISABLE) & RAM_LOCKED != 0 => NOTHING,
             Place::Ram(at) => self.ram_half(at),
             Place::Nothing => NOTHING,
+        }
+    }
+
+    /// The halfword of a register that is worked out when it is read, or `None` for any other.
+    fn derived_register(&self, at: u16, now: u64) -> Option<u16> {
+        match at {
+            W_TXBUSY => Some(self.busy_slots()),
+            _ => self.timed_register(at, now),
         }
     }
 
@@ -190,6 +218,11 @@ impl Wireless {
                 let latched = self.get(W_RANDOM);
                 self.set(W_RANDOM, random::random_at(now));
                 latched
+            }
+            Place::Register(at @ W_TX_ERR_COUNT) => {
+                let count = self.get(at);
+                self.set(at, 0);
+                count
             }
             _ => self.peek_half(offset, now),
         }
@@ -216,7 +249,7 @@ impl Wireless {
             None => 0,
         };
         match at {
-            W_IF => self.set(W_IF, before & !value),
+            W_IF => self.set(W_IF, before & (!value | self.held_flags())),
             W_IF_SET => self.raise(value & IF_SETTABLE),
             W_MODE_RST => self.mode_written(before, value),
             W_POWER_US => {
@@ -233,9 +266,24 @@ impl Wireless {
             W_TXREQ_RESET => self.set(W_TXREQ_READ, self.get(W_TXREQ_READ) & !(value & REQUESTS)),
             W_TXREQ_SET => self.set(W_TXREQ_READ, self.get(W_TXREQ_READ) | value & REQUESTS),
             W_TXBUF_RESET => self.reset_slots(value),
+            W_PREAMBLE => self
+                .transmitter
+                .set_short_preamble(value & SHORT_PREAMBLE != 0),
             W_BB_CNT | W_BB_WRITE | W_RF_DATA2 => self.write_chip_port(at, value),
             _ if clock::is_clock_register(at) => self.clock_written(at, value, now),
             _ => {}
+        }
+        if MAY_SEND.contains(&at) {
+            self.send_next(microseconds_at(now));
+        }
+    }
+
+    /// The flags an acknowledge cannot clear: a counter that is at 80h or more holds its own up.
+    fn held_flags(&self) -> u16 {
+        if self.get(W_TX_ERR_COUNT) >= HALF {
+            IRQ_ERRORS_HALF
+        } else {
+            0
         }
     }
 
@@ -257,6 +305,7 @@ impl Checked for Wireless {
             && self.ram.len() == RAM_HALFWORDS
             && self.chips.well_formed()
             && self.clock.well_formed(times.now)
+            && self.transmitter.well_formed(times.now)
     }
 }
 
@@ -316,6 +365,7 @@ impl Device<false> for Wireless {
         let ((), mut effect) = self.watch(|w| match slot {
             SLOT_PRE_BEACON => w.pre_beacon(),
             SLOT_TICK => w.tick(),
+            SLOT_TRANSMIT => w.transmit_step(),
             _ => {}
         });
         effect.reschedule |= 1 << slot;

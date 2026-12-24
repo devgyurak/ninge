@@ -48,6 +48,13 @@ pub(super) fn master_time(time: u64) -> u64 {
     (u128::from(time) * MASTER_HZ).div_ceil(MICROSECONDS) as u64
 }
 
+/// Whether microsecond `time` is one an event can be due at when the master clock is at `now`: at most
+/// `ahead` microseconds away, and no longer past than a round lags (`scheduler.md`, "Savestate
+/// checks").
+pub(super) fn near(time: u64, now: u64, ahead: u64) -> bool {
+    time <= microseconds_at(now) + ahead && master_time(time) >= now.saturating_sub(MAX_LAG)
+}
+
 /// The clock's own state; the counters that only a tick changes are in their registers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Clock {
@@ -95,18 +102,15 @@ impl Clock {
     /// bits wrap, and a counter that stands has no beacon ahead.
     pub(super) fn well_formed(&self, now: u64) -> bool {
         let counters = (u64::from(u16::MAX) + 1) * TICK;
-        let near = |time: u64, ahead: u64| {
-            time <= microseconds_at(now) + ahead && master_time(time) >= now.saturating_sub(MAX_LAG)
-        };
         self.free_at <= microseconds_at(now) + counters
             && match self.running {
                 Some(running) => {
-                    near(running.tick_at, 2 * TICK)
+                    near(running.tick_at, now, 2 * TICK)
                         && running
                             .tick_at
                             .wrapping_add(running.offset)
                             .is_multiple_of(TICK)
-                        && self.pre_beacon_at.is_none_or(|at| near(at, counters))
+                        && self.pre_beacon_at.is_none_or(|at| near(at, now, counters))
                 }
                 None => self.pre_beacon_at.is_none(),
             }
@@ -150,7 +154,7 @@ impl Wireless {
                 self.set_count(count, now);
             }
             W_US_COMPARE => self.clock.blocked = value & COMPARE_BLOCK != 0,
-            W_US_COMPARECNT if value & COMPARE_FORCE != 0 => self.beacon(),
+            W_US_COMPARECNT if value & COMPARE_FORCE != 0 => self.beacon(microseconds_at(now)),
             W_BEACON_COUNT | W_PRE_BEACON => self.plan_pre_beacon(microseconds_at(now)),
             _ => {}
         }
@@ -200,11 +204,14 @@ impl Wireless {
 
     /// The interrupt before the beacon.
     pub(super) fn pre_beacon(&mut self) {
-        self.clock.pre_beacon_at = None;
+        let Some(time) = self.clock.pre_beacon_at.take() else {
+            return;
+        };
         if self.get(W_US_COMPARECNT) & COMPARE_ON != 0 {
             self.raise(IRQ_PRE_BEACON);
             if self.get(W_POWER_TX) & WAKE_BEFORE != 0 {
                 self.wake();
+                self.send_next(time);
             }
         }
     }
@@ -233,7 +240,7 @@ impl Wireless {
             // The next beacon may be so near that its warning belongs to this very tick.
             self.plan_pre_beacon(time);
             if compare_on && !self.clock.blocked {
-                self.beacon();
+                self.beacon(time);
             }
         }
     }
@@ -245,9 +252,8 @@ impl Wireless {
         left == 1
     }
 
-    /// What the hardware does at a beacon time.
-    // TODO(phase9): the beacon slot is sent here once the block transmits.
-    fn beacon(&mut self) {
+    /// What the hardware does at a beacon time, at microsecond `time`.
+    fn beacon(&mut self, time: u64) {
         self.raise(IRQ_BEACON);
         self.set(W_POST_BEACON, u16::MAX);
         self.set(W_TXREQ_READ, self.get(W_TXREQ_READ) & !BEACON_CLEARS);
@@ -258,6 +264,7 @@ impl Wireless {
         // An interval of 0 wraps the 8-bit counter.
         // TODO(hw-unverified): what a listen interval of 0 does (`wireless.md`, "Unverified").
         self.set(W_LISTENCOUNT, listens.wrapping_sub(1) & 0xFF);
+        self.beacon_due(time);
     }
 }
 

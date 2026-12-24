@@ -11,6 +11,7 @@ mod chips;
 mod clock;
 mod power;
 mod registers;
+mod transmit;
 
 /// Offset of the register block and of the RAM as programs use them.
 const REGS: u32 = 0x8000;

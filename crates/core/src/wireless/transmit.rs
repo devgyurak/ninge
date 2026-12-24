@@ -61,6 +61,9 @@ const STAT_BEACON: u16 = 0x0301;
 /// Longer than any phase of a transmission: the data of the longest frame at 1 Mbit/s.
 const LONGEST_PHASE: u64 = 8 * (LENGTH_MASK as u64 + 1);
 
+/// Where a beacon's timestamp is: at the start of its body, behind the 802.11 header.
+const TIMESTAMP: usize = 24;
+
 /// W_RF_STATUS and W_RF_PINS while a frame goes out.
 const RF_SENDING: u16 = 3;
 const PINS_SENDING: u16 = 0x0046;
@@ -295,6 +298,13 @@ impl Wireless {
         }
     }
 
+    /// The frame on the air, for a test.
+    #[cfg(test)]
+    pub(super) fn sent_for_test(&self) -> Option<Vec<u8>> {
+        let sending = self.transmitter.sending?;
+        Some(self.frame_on_the_air(sending))
+    }
+
     /// The frame as others hear it, without its check sequence. The RAM keeps the program's bytes: that it
     /// is another try, and a beacon's timestamp, are only in what goes out.
     fn frame_on_the_air(&self, sending: Sending) -> Vec<u8> {
@@ -308,6 +318,14 @@ impl Wireless {
             && let Some(flags) = frame.get_mut(1)
         {
             *flags |= RETRY;
+        }
+        if sending.source == Source::Beacon
+            && let Some(timestamp) = frame.get_mut(TIMESTAMP..TIMESTAMP + 8)
+        {
+            // TODO(hw-unverified): which moment's count it is (`wireless.md`, "Unverified").
+            let left = u64::from(length) - TIMESTAMP as u64;
+            let time = sending.until - left * byte_time(self.is_fast(sending.source));
+            timestamp.copy_from_slice(&self.count_at(time).to_le_bytes());
         }
         frame
     }
@@ -339,6 +357,8 @@ impl Wireless {
         self.transmitter.sending = None;
         self.listen();
         if source != Source::Beacon {
+            // TODO(hw-unverified): after the acknowledgement, not before (`wireless.md`,
+            // "Unverified").
             self.raise(IRQ_SENT);
         }
         if !received && self.try_again(source) {

@@ -230,6 +230,7 @@ fn crc16_from_zero(bytes: &[u8]) -> u16 {
 }
 
 /// The first slot names our own network: open, with every address by DHCP, which are zeros.
+// TODO(hw-unverified): what the bytes at 0F0h mean, zero here (`firmware.md`, "Unverified").
 fn write_access_point(image: &mut [u8]) {
     let slot = &mut image[SLOTS_OFFSET..][..SLOT_LEN];
     slot.fill(0);

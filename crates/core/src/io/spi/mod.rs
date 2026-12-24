@@ -18,7 +18,10 @@ use crate::io::device::{
     Checked, Cx, Device, Effect, Fired, StateTimes, Width, read_bytes, write_bytes,
 };
 use crate::io::irq::{Requests, SPI_IRQ};
-use crate::spi::{FIRMWARE_LEN, FirmwareSettings, PowerManagement, Tsc, build};
+use crate::spi::{
+    FIRMWARE_LEN, FirmwareSettings, NetworkSettingsError, PowerManagement, Tsc, build,
+    set_network_settings,
+};
 use serde::{Deserialize, Serialize};
 
 /// SPICNT, at `0400_01C0h`; the device's register space starts here.
@@ -104,9 +107,7 @@ impl Spi {
             data: 0,
             done_at: 0,
             irq_due: None,
-            firmware: SaveChip::new(SaveType::Flash256K, build(settings)).expect(
-                "the builder always makes a FIRMWARE_LEN image, the length of a 256K flash",
-            ),
+            firmware: Self::flash(build(settings)),
             power: PowerManagement::new(),
             touch: Tsc::new(),
         }
@@ -166,6 +167,28 @@ impl Spi {
     /// The firmware flash, for the debugger.
     pub fn firmware(&self) -> &SaveChip {
         &self.firmware
+    }
+
+    /// Fits a firmware flash that holds `settings` in place of its network settings.
+    pub(crate) fn set_network_settings(
+        &mut self,
+        settings: &[u8],
+    ) -> Result<(), NetworkSettingsError> {
+        let mut image = self.firmware.data().to_vec();
+        set_network_settings(&mut image, settings)?;
+        self.firmware = Self::flash(image);
+        Ok(())
+    }
+
+    /// Sets the firmware's change counter, which the machine keeps rising across a savestate load.
+    pub(crate) fn set_firmware_generation(&mut self, generation: u64) {
+        self.firmware.set_generation(generation);
+    }
+
+    /// The firmware chip with `image`, which is a whole one.
+    fn flash(image: Vec<u8>) -> SaveChip {
+        SaveChip::new(SaveType::Flash256K, image)
+            .expect("the builder always makes a FIRMWARE_LEN image, the length of a 256K flash")
     }
 
     /// The power-management device, for the debugger.

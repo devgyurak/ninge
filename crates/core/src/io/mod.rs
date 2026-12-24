@@ -91,7 +91,7 @@ registry! {
         /// The ARM7's HALTCNT (`interrupts.md`, "HALTCNT").
         power: Power = Power::new() => [Port::Power],
         /// The ARM7's SPI bus and the firmware chip on it (`spi.md`).
-        spi: Spi = Spi::new() => [Port::Spi],
+        spi / spi_mut: Spi = Spi::new() => [Port::Spi],
         /// The ARM7's RTCCNT and the clock chip on its pins (`rtc.md`).
         rtc: Rtc = Rtc::new() => [Port::Rtc],
         /// The ARM7's sound and capture registers (`sound-registers.md`).
@@ -160,13 +160,14 @@ impl Io {
     }
 
     /// What a load does to the devices once the state has been checked: each device rebuilds what it
-    /// derives ([`Checked::restore`]), and the save chip's generation goes one past `previous`, the
-    /// count the machine held before the load, since the save memory may differ from what a host last
-    /// wrote (`docs/hw/auxspi-saves.md`, "Save files").
-    pub(crate) fn after_load(&mut self, previous_generation: u64, now: u64) {
+    /// derives ([`Checked::restore`]), and the generations of the save chip and the firmware go one past
+    /// `save` and `firmware`, the counts the machine held before the load, since the memories may
+    /// differ from what a host last wrote (`docs/hw/auxspi-saves.md`, "Save files").
+    pub(crate) fn after_load(&mut self, save: u64, firmware: u64, now: u64) {
         self.restore(now);
-        self.cart_mut()
-            .set_save_generation(previous_generation.wrapping_add(1));
+        self.cart_mut().set_save_generation(save.wrapping_add(1));
+        self.spi_mut()
+            .set_firmware_generation(firmware.wrapping_add(1));
     }
 
     /// The wires between devices as they stand now (`device::Lines`).

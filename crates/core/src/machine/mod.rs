@@ -11,6 +11,7 @@ use crate::input::Input;
 use crate::io::Io;
 use crate::io::timing::MAX_FRAME_LINES;
 use crate::scheduler::{EventKind, LINE_CYCLES, LineEvent, Round, Scheduler};
+use crate::spi::{NetworkSettingsError, network_settings};
 use crate::spu::OUTPUT_SAMPLE_CYCLES;
 use serde::{Deserialize, Serialize};
 
@@ -373,6 +374,27 @@ impl Machine {
     /// that resets the machine takes a new baseline after it fits the save.
     pub fn save_generation(&self) -> u64 {
         self.io.cart().save().generation()
+    }
+
+    /// Puts network settings a host kept from an earlier run into the firmware: the console's MAC
+    /// address and the access points a program saved (`docs/hw/firmware.md`, "Network settings").
+    ///
+    /// Call it after [`Machine::load_rom`], which builds the firmware again, and before the first
+    /// frame.
+    pub fn insert_network_settings(&mut self, settings: &[u8]) -> Result<(), NetworkSettingsError> {
+        self.io.spi_mut().set_network_settings(settings)
+    }
+
+    /// The network settings in the firmware, [`NETWORK_SETTINGS_LEN`](crate::spi::NETWORK_SETTINGS_LEN)
+    /// bytes, for a host to keep.
+    pub fn network_settings(&self) -> Vec<u8> {
+        network_settings(self.io.spi().firmware().data())
+    }
+
+    /// Counts the changes to the firmware flash, as [`Machine::save_generation`] counts the save
+    /// memory's.
+    pub fn firmware_generation(&self) -> u64 {
+        self.io.spi().firmware().generation()
     }
 
     /// Returns the loaded ROM image; empty until [`Machine::load_rom`] is called.

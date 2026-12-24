@@ -20,7 +20,7 @@ use crate::{Buttons, Input, Machine, Screen, StopReason, StopSet};
 
 /// Length and FNV-1a 64 of a power-on machine's savestate: pins the layout (see the test).
 const PINNED_LEN: usize = 5_582_952;
-const PINNED_HASH: u64 = 0x360c_8daf_73c5_a3bc;
+const PINNED_HASH: u64 = 0xdd1f_6807_7fa0_95f8;
 /// The same pin for `counter_rom` after 2 frames: a non-`None` header, non-zero registers and RAM,
 /// so a reordered `Header` or `Cpu` field changes it (the power-on pin cannot see those). The hash
 /// moved when direct boot began setting WRAMCNT = 3 (one register byte and the shared-WRAM
@@ -136,8 +136,9 @@ const PINNED_HASH: u64 = 0x360c_8daf_73c5_a3bc;
 /// one byte. Version 66: its clock, four zero bytes, and its two event slots' floors.
 /// Version 67: its transmitter, three zero bytes, and one floor. Version 68: its receiver, one zero byte,
 /// and one floor. Version 69: no access point, one zero byte, and one floor.
+/// The hashes changed once more with the same layout: the firmware's first access-point slot and W_POWER_TX.
 const PINNED_BOOTED_LEN: usize = 6_172_876;
-const PINNED_BOOTED_HASH: u64 = 0x015b_02b6_e0b7_677f;
+const PINNED_BOOTED_HASH: u64 = 0x44ce_db46_686a_2087;
 /// Bytes before the encoded machine.
 const HEADER_LEN: usize = 28;
 /// The main-RAM word the counter program increments (outside the 0x100-byte ARM9 binary).

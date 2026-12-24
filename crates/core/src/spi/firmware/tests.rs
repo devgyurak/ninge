@@ -116,8 +116,9 @@ fn given_the_wifi_block_when_the_mac_is_read_then_it_is_a_locally_administered_u
 #[test]
 fn given_the_wifi_block_when_its_fields_are_read_then_each_has_the_value_of_the_note() {
     let image = image();
-    let rows: [(usize, &[u8]); 8] = [
+    let rows: [(usize, &[u8]); 9] = [
         (0x2E, &[0, 0]),
+        (0x5C, &[3, 0]),
         (0x3C, &[0xFE, 0x3F]),
         (0x3E, &[0xFF, 0xFF]),
         (0x40, &[0x02, 0x18, 0x0C, 0x01]),
@@ -377,8 +378,89 @@ fn given_the_areas_when_compared_then_only_the_counter_differs_because_the_crc_e
 #[test]
 fn given_the_image_when_the_regions_outside_the_fields_are_read_then_they_are_erased_flash() {
     let image = image();
-    let not_erased: Vec<usize> = (0x200..0x3_FE00).filter(|&i| image[i] != 0xFF).collect();
+    let not_erased: Vec<usize> = (0x200..0x3_FA00)
+        .chain(0x3_FB00..0x3_FE00)
+        .filter(|&i| image[i] != 0xFF)
+        .collect();
     assert_eq!(not_erased, Vec::<usize>::new());
+}
+
+#[test]
+fn given_the_first_access_point_slot_when_it_is_read_then_it_names_our_open_network() {
+    let image = image();
+    let slot = &image[0x3_FA00..0x3_FB00];
+    let mut want = [0; 0x100];
+    want[0x40..0x45].copy_from_slice(b"ninge");
+    want[0xEF] = 1;
+    let crc = want[..0xFE].iter().fold(0, |crc, &b| crc16_update(crc, b));
+    want[0xFE..].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(slot, want);
+}
+
+/// Network settings with an address of their own and slots that count.
+fn some_network_settings() -> Vec<u8> {
+    let mut settings = vec![0x06, 1, 2, 3, 4, 5];
+    settings.extend((0..0x400).map(|i| i as u8));
+    settings
+}
+
+#[test]
+fn given_network_settings_when_they_are_put_in_then_only_the_mac_its_crc_and_the_slots_change() {
+    let mut changed = image();
+    let result = set_network_settings(&mut changed, &some_network_settings());
+    let original = image();
+    let outside: Vec<usize> = (0..FIRMWARE_LEN)
+        .filter(|&i| changed[i] != original[i])
+        .filter(|i| !(0x2A..0x3C).contains(i) && !(0x3_FA00..0x3_FE00).contains(i))
+        .collect();
+    let crc = changed[0x2C..0x164]
+        .iter()
+        .fold(0, |crc, &b| crc16_update(crc, b));
+    assert_eq!((result, outside), (Ok(()), vec![]));
+    assert_eq!(network_settings(&changed), some_network_settings());
+    assert_eq!(
+        (&changed[0x36..0x3C], u16_at(&changed, 0x2A)),
+        (&[6, 1, 2, 3, 4, 5][..], crc)
+    );
+}
+
+/// Puts in network settings with `len` bytes whose address starts with `first`; the error, and
+/// whether the image stayed as it was.
+fn refusal(len: usize, first: u8) -> (Option<NetworkSettingsError>, bool) {
+    let mut settings = some_network_settings();
+    settings[0] = first;
+    settings.resize(len, 0);
+    let mut changed = image();
+    let result = set_network_settings(&mut changed, &settings);
+    (result.err(), changed == image())
+}
+
+#[test]
+fn given_network_settings_that_cannot_be_when_they_are_put_in_then_they_are_refused() {
+    let seen = [
+        refusal(1029, 0x02),
+        refusal(1031, 0x02),
+        refusal(0, 0x02),
+        // A vendor's address, a group's, and a local group's.
+        refusal(1030, 0x00),
+        refusal(1030, 0x01),
+        refusal(1030, 0x03),
+        refusal(1030, 0xFE),
+    ];
+    let length = |len| (Some(NetworkSettingsError::BadLength(len)), true);
+    let address = (Some(NetworkSettingsError::BadAddress), true);
+    assert_eq!(
+        seen,
+        [
+            length(1029),
+            length(1031),
+            length(0),
+            address,
+            address,
+            address,
+            (None, false)
+        ]
+    );
 }
 
 proptest! {

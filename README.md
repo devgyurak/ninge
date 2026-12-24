@@ -69,13 +69,21 @@ support needs the libudev headers to build and the sound output needs the ALSA h
 Open Ghostty or kitty, then:
 
 ```sh
-ninge path/to/program.nds   # run a ROM
-ninge                       # no ROM: show a test pattern
+ninge                       # the start screen
+ninge path/to/program.nds   # run a ROM at once
 ninge --no-audio program.nds   # run without opening a sound device
 ninge --volume 60 program.nds   # start at 60% volume
 ninge --focus-pause program.nds   # pause while the terminal is not focused
 ninge --3d-threads 2 program.nds   # draw the 3D scanlines on 2 threads
 ```
+
+On the start screen, drop a ROM on the window and press Enter. You also set the save file and chip,
+the volume, the network with its DNS server, and the options below there. A dropped `.sav` file
+becomes the save; without one, the save is the `.sav` file beside the ROM.
+
+ninge remembers these settings and the last programs in `ninge/start.conf`, in
+`~/Library/Application Support` (macOS) or `~/.config` (Linux). They count for the start screen only:
+`ninge program.nds` does just what its options say.
 
 Sound plays through the default output device, and the device's clock keeps the speed. With
 `--no-audio`, or when no device can be opened, ninge keeps the machine's own frame rate (about

@@ -27,7 +27,7 @@ impl std::error::Error for UsageError {}
 /// What the command line asks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
-    /// The ROM to run; none shows the dummy pattern.
+    /// The ROM to run; none shows the start screen.
     pub rom: Option<PathBuf>,
     /// The save file; the default is the ROM's path with the extension `.sav`.
     pub save: Option<PathBuf>,
@@ -54,7 +54,7 @@ pub struct Options {
     pub network_settings: Option<PathBuf>,
 }
 
-/// Parses the arguments after the program name: none shows the dummy pattern, one path is the ROM,
+/// Parses the arguments after the program name: none shows the start screen, one path is the ROM,
 /// `--save PATH` and `--save-type TYPE` (which need a ROM) name the save file and chip,
 /// `--record PATH` (which needs a ROM) records the input log,
 /// `--no-audio` (with or without a ROM) opens no sound device, `--volume PERCENT` (likewise) sets how loud the run

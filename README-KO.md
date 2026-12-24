@@ -68,9 +68,17 @@ macOS(Apple Silicon 우선)와 Linux를 지원하고, Windows는 지원 예정�
 Ghostty나 kitty를 열고:
 
 ```sh
-ninge path/to/program.nds   # ROM 실행
-ninge                       # ROM 없음: 테스트 패턴 표시
+ninge                       # 시작 화면
+ninge path/to/program.nds   # ROM 바로 실행
 ```
+
+시작 화면에서는 ROM을 창에 끌어다 놓고 Enter를 누르면 실행됩니다. 세이브 파일과 세이브 칩, 음량,
+네트워크와 DNS 서버, 아래 옵션들도 여기서 정합니다. `.sav` 파일을 끌어다 놓으면 세이브로 쓰고,
+따로 정하지 않으면 ROM 옆의 `.sav` 파일을 씁니다.
+
+이 설정과 최근에 실행한 프로그램은 `~/Library/Application Support`(macOS) 또는 `~/.config`(Linux)
+아래의 `ninge/start.conf`에 저장됩니다. 시작 화면에만 적용되며, `ninge program.nds`는 옵션에 적은
+대로만 실행합니다.
 
 `--volume 60`은 음량을 60%로 시작합니다.
 

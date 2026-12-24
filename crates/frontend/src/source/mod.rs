@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 /// What produces each frame.
 pub enum Source {
-    /// The moving dummy pattern, shown when no ROM is given.
+    /// The moving dummy pattern, which exercises the output path without a ROM.
     Pattern,
     /// A machine that has loaded a ROM; every tick runs one frame of it.
     Machine(Box<Machine>),
@@ -187,6 +187,35 @@ pub fn open_recording(options: &Options, source: &Source) -> Result<Option<Recor
         }
         _ => Ok(None),
     }
+}
+
+/// A program ready to run, with everything its options ask for.
+pub struct Opened {
+    /// Where the frames come from.
+    pub source: Source,
+    /// The file of the machine's save chip.
+    pub save: Option<SaveFile>,
+    /// What is behind the machine's access point.
+    pub network: Option<Online>,
+    /// The input log being written.
+    pub recorder: Option<Recorder>,
+}
+
+/// Opens what `options` ask to run. Nothing here touches the terminal's mode.
+///
+/// # Errors
+/// The first file that could not be used.
+pub fn open(options: &Options) -> Result<Opened, StartError> {
+    let (mut source, save) = start(options)?;
+    // Before the recording: the log's header has the network settings.
+    let network = open_network(options, &mut source)?;
+    let recorder = open_recording(options, &source)?;
+    Ok(Opened {
+        source,
+        save,
+        network,
+        recorder,
+    })
 }
 
 #[cfg(test)]

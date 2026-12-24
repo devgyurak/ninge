@@ -271,3 +271,24 @@ fn given_no_place_for_the_settings_when_the_error_is_shown_then_it_names_the_opt
     assert_eq!(error.exit_code(), 1);
     assert!(error.to_string().contains("--network-settings"));
 }
+
+#[test]
+fn given_a_rom_and_a_record_path_when_everything_is_opened_then_the_run_has_both_and_no_network() {
+    let path = std::env::temp_dir().join(format!("ninge-source-{}-all.ninput", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let options = Options {
+        rom: Some(smoke_rom()),
+        ..record_to(&path)
+    };
+    let opened = open(&options).expect("the ROM is fine");
+    let _ = std::fs::remove_file(&path);
+    assert!(matches!(opened.source, Source::Machine(_)));
+    assert_eq!(
+        [
+            opened.save.is_some(),
+            opened.recorder.is_some(),
+            opened.network.is_some()
+        ],
+        [true, true, false]
+    );
+}

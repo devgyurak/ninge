@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the start screen shows, in terminals of several sizes.
+
+use super::super::logo;
+use super::*;
+
+/// The screen as text on `width` by `height` cells.
+fn shown(screen: &StartScreen, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test backend");
+    terminal
+        .draw(|frame| super::super::view::draw(screen, frame))
+        .expect("drawn");
+    terminal.backend().to_string()
+}
+
+/// Which of `texts` are on the screen.
+fn has<const N: usize>(shown: &str, texts: [&str; N]) -> [bool; N] {
+    texts.map(|text| shown.contains(text))
+}
+
+#[test]
+fn given_terminals_of_several_sizes_when_drawn_then_each_has_the_logo_that_fits() {
+    let logos = [logo::WORD[4], logo::MARK[3], logo::SMALL_WORD[3]];
+    let sizes = [(120, 45), (100, 30), (80, 24), (60, 14)];
+    let seen = sizes.map(|(width, height)| has(&shown(&fresh(), width, height), logos));
+    let full = [true, true, false];
+    assert_eq!(seen, [full, full, [false, false, true], [false; 3]]);
+}
+
+#[test]
+fn given_each_row_when_one_is_on_it_then_it_is_on_the_screen_of_a_small_terminal() {
+    let mut screen = with_two();
+    let missing: Vec<Field> = screen
+        .fields()
+        .into_iter()
+        .filter(|field| {
+            screen.focus = *field;
+            let text = shown(&screen, 60, 12);
+            !text.contains('›') || (*field == Field::Start && !text.contains("Start"))
+        })
+        .collect();
+    assert_eq!(missing, []);
+}
+
+#[test]
+fn given_a_terminal_too_small_when_drawn_then_it_says_so() {
+    assert!(shown(&fresh(), 20, 10).contains("terminal too small"));
+    assert!(shown(&fresh(), 60, 3).contains("terminal too small"));
+}
+
+#[test]
+fn given_a_fresh_screen_when_drawn_then_every_setting_shows_what_ninge_does_by_itself() {
+    let text = shown(&fresh(), 120, 45);
+    let expected = [
+        "drop a file on this window",
+        "beside the ROM",
+        "‹ auto ›",
+        "programs you start show up here",
+        "100%",
+        "○ off",
+        "the system's",
+        "your own",
+        "press Enter to type its path",
+    ];
+    assert_eq!(has(&text, expected), [true; 9]);
+}
+
+#[test]
+fn given_chosen_settings_when_drawn_then_they_are_shown() {
+    let mut screen = with_two();
+    screen.pick(0);
+    screen.options.network = true;
+    screen.options.dns = Some(Ipv4Addr::new(192, 0, 2, 53));
+    screen.options.volume = Volume::new(0);
+    screen.options.record = path("/home/a/run.log");
+    let expected = [
+        "/roms/one.nds  2 KiB",
+        "/roms/other.sav  2 KiB",
+        "● on",
+        "192.0.2.53",
+        "muted",
+        "~/run.log",
+        "two.nds  /roms",
+    ];
+    assert_eq!(has(&shown(&screen, 120, 45), expected), [true; 7]);
+}
+
+#[test]
+fn given_files_that_are_not_there_when_drawn_then_the_rom_is_missing_and_the_save_is_new() {
+    let mut screen = with(&Remembered {
+        recent: vec![recent("/gone/a.nds", None)],
+        ..Remembered::default()
+    });
+    screen.pick(0);
+    let expected = ["/gone/a.nds  not there", "a.sav  new"];
+    assert_eq!(has(&shown(&screen, 120, 45), expected), [true; 2]);
+}
+
+#[test]
+fn given_sizes_and_a_folder_for_a_save_when_drawn_then_each_is_said() {
+    let mut screen = with_two();
+    screen.pick(0);
+    screen.rom_found = Found::File(3 << 20);
+    screen.save_found = Found::Folder;
+    let large = has(
+        &shown(&screen, 120, 45),
+        ["one.nds  3 MiB", "other.sav  a folder"],
+    );
+    screen.rom_found = Found::File(12);
+    assert_eq!(large, [true; 2]);
+    assert!(shown(&screen, 120, 45).contains("one.nds  12 B"));
+}
+
+#[test]
+fn given_a_run_without_sound_when_drawn_then_the_volume_says_why() {
+    let options = Options {
+        no_audio: true,
+        ..Options::default()
+    };
+    let screen = StartScreen::new(options, &Remembered::default(), None, disk);
+    assert!(shown(&screen, 120, 45).contains("off, by --no-audio"));
+}
+
+#[test]
+fn given_a_long_path_of_wide_letters_when_drawn_then_its_end_is_kept_inside_the_panel() {
+    let mut screen = fresh();
+    let long = format!("/roms/{}/end.nds", "\u{AC00}".repeat(60));
+    paste(&mut screen, &long);
+    let text = shown(&screen, 100, 30);
+    let row = text
+        .lines()
+        .find(|line| line.contains("ROM  "))
+        .expect("the ROM's row");
+    assert!(row.contains("…") && row.contains("end.nds  2 KiB"), "{row}");
+    assert_eq!(row.matches('│').count(), 4, "{row}");
+}
+
+#[test]
+fn given_text_being_typed_when_drawn_then_the_end_before_the_cursor_and_the_typing_keys_show() {
+    let mut screen = fresh();
+    screen.handle(&key(KeyCode::Enter));
+    paste_typed(&mut screen, &format!("/{}/last", "x".repeat(80)));
+    let text = shown(&screen, 100, 30);
+    assert_eq!(has(&text, ["xx/last", "Esc", "Ctrl-U"]), [true; 3]);
+    press(&mut screen, &[KeyCode::Home]);
+    assert!(shown(&screen, 100, 30).contains(" /xxx"));
+}
+
+/// Types `text` letter by letter.
+fn paste_typed(screen: &mut StartScreen, text: &str) {
+    text.chars().for_each(|c| {
+        screen.handle(&key(KeyCode::Char(c)));
+    });
+}
+
+#[test]
+fn given_a_message_when_drawn_then_it_takes_the_hints_place() {
+    let mut screen = fresh();
+    screen.refuse("this is no program".to_string());
+    let text = shown(&screen, 100, 30);
+    assert_eq!(
+        has(&text, ["this is no program", "press Enter to type"]),
+        [true, false]
+    );
+}

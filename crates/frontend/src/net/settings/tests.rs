@@ -162,7 +162,7 @@ fn folder_of(os: &str, set: &[(&str, &str)]) -> Option<String> {
         let found = set.iter().find(|(set, _)| *set == name);
         found.map(|(_, value)| OsString::from(value))
     };
-    data_folder(os, variable).map(|path| path.display().to_string())
+    folders::data(os, variable).map(|path| path.display().to_string())
 }
 
 #[cfg(unix)]

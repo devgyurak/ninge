@@ -8,6 +8,7 @@
 //! with the network on; without it a machine keeps the settings it is built with, the same for
 //! everyone.
 
+use crate::folders;
 use crate::savefile::{SaveFlusher, read_optional, write_atomic};
 use crate::source::StartError;
 use ninge_core::Machine;
@@ -135,24 +136,7 @@ fn new_address(random: u64) -> [u8; MAC_LEN] {
 /// Where the settings are when no option says: `ninge/network.bin` in the folder the system has for a
 /// user's data. `variable` reads the environment; `None` when it names no folder.
 pub fn default_path(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    data_folder(std::env::consts::OS, variable).map(|folder| folder.join("ninge/network.bin"))
-}
-
-/// The folder for a user's data on `os`, a name of [`std::env::consts::OS`].
-fn data_folder(os: &str, variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    // An empty variable is as good as none, and a relative one would depend on where ninge starts.
-    let folder = |name: &str| {
-        variable(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    match os {
-        "macos" => folder("HOME").map(|home| home.join("Library/Application Support")),
-        "windows" => folder("APPDATA"),
-        _ => {
-            folder("XDG_DATA_HOME").or_else(|| folder("HOME").map(|home| home.join(".local/share")))
-        }
-    }
+    folders::data(std::env::consts::OS, variable).map(|folder| folder.join("ninge/network.bin"))
 }
 
 #[cfg(test)]

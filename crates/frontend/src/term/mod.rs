@@ -18,6 +18,7 @@ use crate::app::App;
 use crate::audio::device::{Device, use_audio};
 use crate::audio::paced;
 use crate::audio::volume::Volume;
+use crate::cli::Options;
 use crate::executor::FrameExecutor;
 use crate::gamepad::Gamepads;
 use crate::handoff::Handoff;
@@ -28,7 +29,8 @@ use crate::pen::Unit;
 use crate::record::Recorder;
 use crate::render::{Renderer, Snapshot};
 use crate::savefile::SaveFile;
-use crate::source::Source;
+use crate::source::{Opened, Source, StartError};
+use crate::start::StartScreen;
 use crate::threads::{
     INPUT_GRACE, Pace, StopGuard, TerminalInput, finishes_within, run_emu_and_save, run_input,
     run_render,
@@ -37,8 +39,8 @@ use crate::transfer::{ShmSink, Transfer};
 use anyhow::Context as _;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    self, DisableFocusChange, EnableFocusChange, Event, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
+    Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, window_size,
@@ -46,9 +48,9 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, Write};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 #[cfg(unix)]
@@ -86,7 +88,13 @@ fn restore() {
         let _ = crossterm::execute!(out, PopKeyboardEnhancementFlags);
     }
     let _ = out.write_all(kitty::mouse_disable());
-    let _ = crossterm::execute!(out, DisableFocusChange, Show, LeaveAlternateScreen);
+    let _ = crossterm::execute!(
+        out,
+        DisableBracketedPaste,
+        DisableFocusChange,
+        Show,
+        LeaveAlternateScreen
+    );
     let _ = disable_raw_mode();
 }
 
@@ -94,6 +102,38 @@ impl Drop for Restore {
     fn drop(&mut self) {
         restore();
     }
+}
+
+/// Has a panic restore the terminal before it prints, however often this is called.
+fn restore_on_panic() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            restore();
+            previous(info);
+        }));
+    });
+}
+
+/// Shows the start screen until the user starts a program, which `open` opens, or leaves (`None`).
+/// The terminal is as it was before when this returns.
+pub fn start_screen(
+    screen: &mut StartScreen,
+    open: impl FnMut(&Options) -> Result<Opened, StartError>,
+) -> anyhow::Result<Option<Opened>> {
+    restore_on_panic();
+    enable_raw_mode().context("enabling raw mode")?;
+    let _restore = Restore;
+    // A file dropped on the window comes as a paste, whole and told apart from typing.
+    crossterm::execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        Hide,
+        EnableBracketedPaste
+    )?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    crate::start::run(screen, &mut terminal, &mut Tty, open)
 }
 
 /// Reads `fd` until the DA1 answer arrives, `timeout` passes, or the other end closes,
@@ -215,8 +255,16 @@ pub struct Run {
     pub executor: FrameExecutor,
 }
 
-/// Runs the TUI until the user quits, and returns what to tell them then.
-pub fn run(run: Run) -> anyhow::Result<Option<String>> {
+/// How a run ended.
+pub struct Ended {
+    /// What to tell the user.
+    pub note: Option<String>,
+    /// How loud it played last.
+    pub volume: Volume,
+}
+
+/// Runs the TUI until the user quits.
+pub fn run(run: Run) -> anyhow::Result<Ended> {
     let Run {
         source,
         save,
@@ -233,11 +281,7 @@ pub fn run(run: Run) -> anyhow::Result<Option<String>> {
     let device = use_audio(audio, matches!(source, Source::Machine(_)), || {
         Device::open().inspect_err(|error| refused = Some(error.to_string()))
     });
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore();
-        previous(info);
-    }));
+    restore_on_panic();
     enable_raw_mode().context("enabling raw mode")?;
     let _restore = Restore;
     let found = negotiate();
@@ -295,6 +339,10 @@ pub fn run(run: Run) -> anyhow::Result<Option<String>> {
             app.recording_note(),
         ),
     )
+    .map(|note| Ended {
+        note,
+        volume: app.volume(),
+    })
 }
 
 /// What to tell the user about the sound once the terminal is restored: why no device was used, or

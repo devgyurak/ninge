@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ninge: the terminal frontend.
 //!
-//! `ninge [<rom>]` runs a ROM and shows both of the machine's screens; without a ROM it
-//! shows a dummy pattern that exercises the output path.
+//! `ninge [<rom>]` runs a ROM and shows both of the machine's screens; without a ROM it shows the
+//! start screen ([`start`]), where one is chosen.
 //!
 //! The original vertical layout; other layout modes are #62 and adaptive output rate #63. Three
 //! threads (#218): emu runs the machine, render writes the frames and draws, input reads the
@@ -19,6 +19,7 @@ pub mod cursor;
 pub mod debugger;
 mod diacritics;
 pub mod executor;
+pub mod folders;
 pub mod gamepad;
 pub mod handoff;
 pub mod input;
@@ -30,11 +31,13 @@ pub mod pattern;
 pub mod pen;
 pub mod placeholder;
 pub mod record;
+pub mod remembered;
 pub mod render;
 pub mod savefile;
 #[cfg(unix)]
 pub mod shm;
 pub mod source;
+pub mod start;
 pub mod term;
 pub mod threads;
 pub mod transfer;

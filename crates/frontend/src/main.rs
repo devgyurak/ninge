@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `ninge` binary.
 
+use ninge::cli::Options;
 use ninge::executor::FrameExecutor;
-use ninge::source::{StartError, open_network, open_recording, start as start_source};
-use ninge::term::Run;
+use ninge::remembered::{Remembered, default_path};
+use ninge::source::{Opened, StartError, open};
+use ninge::start::{Message, StartScreen, look};
+use ninge::term::{Ended, Run};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -16,30 +20,96 @@ fn main() -> ExitCode {
     }
 }
 
-/// Reads and checks the ROM before the terminal changes mode, so a refusal prints on the
-/// normal screen.
+/// Runs the ROM of the command line, or shows the start screen when there is none.
 fn start() -> Result<(), StartError> {
     let options = ninge::cli::parse_args(std::env::args_os().skip(1)).map_err(StartError::Usage)?;
-    let (mut source, save) = start_source(&options)?;
-    // Before the recording: the log's header has the network settings.
-    let network = open_network(&options, &mut source)?;
-    let recorder = open_recording(&options, &source)?;
+    if options.rom.is_none() {
+        return from_start_screen(options);
+    }
+    // Read and checked before the terminal changes mode, so a refusal prints on the normal screen.
+    let opened = open(&options)?;
+    run(opened, &options).map(|_| ())
+}
+
+/// Shows the start screen, runs what is chosen there, and remembers it.
+fn from_start_screen(options: Options) -> Result<(), StartError> {
+    let file = default_path(|name| std::env::var_os(name));
+    let (before, message) = match file.as_deref().map(Remembered::load) {
+        Some(Ok(before)) => (before, None),
+        Some(Err(why)) => {
+            let why =
+                format!("the last settings could not be read, so changes will not be kept: {why}");
+            (Remembered::default(), Some(Message::Error(why)))
+        }
+        None => (Remembered::default(), None),
+    };
+    // A file that could not be read is left alone.
+    let file = file.filter(|_| message.is_none());
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+    let mut screen =
+        StartScreen::new(options, &before, home.map(PathBuf::from), look).with_message(message);
+    let opened = ninge::term::start_screen(&mut screen, open).map_err(failed)?;
+    let mut remembered = screen.remember();
+    let Some(opened) = opened else {
+        store(&remembered, &before, file.as_ref());
+        return Ok(());
+    };
+    remembered.ran(screen.options());
+    // Before the run, which may not end well.
+    store(&remembered, &before, file.as_ref());
+    let ended = run(opened, screen.options())?;
+    if let Some(file) = file.filter(|_| ended.volume != remembered.volume) {
+        // Read again: another ninge may have written it during the run.
+        match Remembered::load(&file) {
+            Ok(stored) => {
+                let louder = Remembered {
+                    volume: ended.volume,
+                    ..stored.clone()
+                };
+                store(&louder, &stored, Some(&file));
+            }
+            Err(why) => eprintln!(
+                "ninge: the volume was not kept in {}: {why}",
+                file.display()
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// Writes what is remembered when it is not what the file has. A failure is told, and stops nothing.
+fn store(remembered: &Remembered, stored: &Remembered, file: Option<&PathBuf>) {
+    if let Some(file) = file.filter(|_| remembered != stored)
+        && let Err(why) = remembered.store(file)
+    {
+        eprintln!(
+            "ninge: the settings were not kept in {}: {why}",
+            file.display()
+        );
+    }
+}
+
+fn run(opened: Opened, options: &Options) -> Result<Ended, StartError> {
     let executor = FrameExecutor::from_option(options.threads_3d)
         .map_err(|e| StartError::Run(format!("starting the 3D thread pool: {e}")))?;
-    let note = ninge::term::run(Run {
-        source,
-        save,
-        network,
-        recorder,
+    let ended = ninge::term::run(Run {
+        source: opened.source,
+        save: opened.save,
+        network: opened.network,
+        recorder: opened.recorder,
         audio: !options.no_audio,
         volume: options.volume.unwrap_or_default(),
         focus_pause: options.focus_pause,
         executor,
     })
-    .map_err(|e| StartError::Run(format!("{e:#}")))?;
+    .map_err(failed)?;
     // After the terminal is restored, so a wrong detection is visible to the user.
-    if let Some(note) = note {
+    if let Some(note) = &ended.note {
         eprintln!("ninge: {note}");
     }
-    Ok(())
+    Ok(ended)
+}
+
+fn failed(error: anyhow::Error) -> StartError {
+    StartError::Run(format!("{error:#}"))
 }

@@ -11,7 +11,7 @@ use crate::audio::volume::Volume;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Widget, Wrap};
 use std::path::Path;
@@ -68,6 +68,15 @@ fn logo_for(width: u16, above: u16, form: u16) -> &'static [&'static str] {
     let fits =
         |logo: &&&[&str]| width >= text_width(logo) + SIDES && spare >= lines(logo.len()) + 2;
     LOGOS.iter().find(fits).unwrap_or(&LOGOS[3])
+}
+
+/// A line of the logo as it is printed: what the block characters lack is a lower block in reverse video.
+pub(super) fn logo_line(line: &'static str) -> Line<'static> {
+    let spans = line.chars().map(|shape| match logo::reversed(shape) {
+        Some(block) => Span::raw(block.to_string()).reversed(),
+        None => Span::raw(shape.to_string()),
+    });
+    spans.collect()
 }
 
 /// The columns of the widest line.
@@ -127,7 +136,7 @@ pub fn draw(screen: &StartScreen, frame: &mut Frame) {
 
     let mut page = Buffer::empty(Rect::new(0, 0, width, page_height));
     let logo_width = text_width(logo).min(width);
-    Paragraph::new(logo.iter().map(|line| Line::raw(*line)).collect::<Vec<_>>()).render(
+    Paragraph::new(logo.iter().map(|line| logo_line(line)).collect::<Vec<_>>()).render(
         Rect::new(
             (width - logo_width) / 2,
             clear,

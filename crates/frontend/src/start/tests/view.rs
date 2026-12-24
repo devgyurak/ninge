@@ -20,7 +20,7 @@ fn has<const N: usize>(shown: &str, texts: [&str; N]) -> [bool; N] {
 
 #[test]
 fn given_terminals_of_several_sizes_when_drawn_then_each_has_the_logo_that_fits() {
-    let logos = [logo::LARGE[7], logo::FULL[5], logo::SMALL[3]];
+    let logos = [logo::LARGE[9], logo::FULL[3], logo::SMALL[2]];
     let sizes = [(140, 50), (120, 45), (100, 30), (80, 24), (60, 14)];
     let seen = sizes.map(|(width, height)| has(&shown(&fresh(), width, height), logos));
     let [large, full, small] = [
@@ -186,7 +186,7 @@ fn given_a_long_reason_when_drawn_then_its_end_is_on_the_screen() {
 
 #[test]
 fn given_a_wide_logo_when_the_terminal_leaves_its_sides_no_room_then_a_smaller_one_is_drawn() {
-    let logos = [logo::LARGE[7], logo::FULL[5], logo::SMALL[3]];
+    let logos = [logo::LARGE[9], logo::FULL[3], logo::SMALL[2]];
     let seen = [128, 127, 92, 73].map(|width| has(&shown(&fresh(), width, 60), logos));
     let [large, full, small] = [
         [true, false, false],
@@ -196,17 +196,40 @@ fn given_a_wide_logo_when_the_terminal_leaves_its_sides_no_room_then_a_smaller_o
     assert_eq!(seen, [large, full, small, [false; 3]]);
 }
 
-/// The characters of the logo's lines that do not take one column each.
-fn uneven_lines() -> Vec<&'static str> {
-    let all = logo::LARGE.iter().chain(&logo::FULL).chain(&logo::SMALL);
-    all.filter(|line| ratatui::text::Line::raw(**line).width() != line.chars().count())
-        .copied()
+/// The characters of the largest logo as they are drawn that not every font has, by the logo's size.
+fn rare_characters(width: u16) -> Vec<char> {
+    shown(&fresh(), width, 60)
+        .lines()
+        .take_while(|line| !line.contains('\u{256D}'))
+        .flat_map(str::chars)
+        .filter(|shape| !matches!(shape, ' ' | '"' | '\u{2580}'..='\u{259F}'))
         .collect()
 }
 
 #[test]
-fn given_the_logos_characters_when_measured_then_each_takes_one_column() {
-    assert_eq!(uneven_lines(), Vec::<&str>::new());
+fn given_each_logo_when_it_is_drawn_then_it_has_only_block_characters_that_every_font_has() {
+    assert_eq!(
+        [140, 110, 80].map(rare_characters),
+        [const { Vec::new() }; 3]
+    );
+}
+
+#[test]
+fn given_a_shape_the_blocks_lack_when_it_is_drawn_then_it_is_the_rest_of_the_cell_in_reverse() {
+    use ratatui::style::Modifier;
+    let line = super::super::view::logo_line("\u{1FB82}\u{2584}\u{1FB85}");
+    let drawn = line
+        .spans
+        .iter()
+        .map(|span| (span.content.as_ref(), span.style.add_modifier))
+        .collect::<Vec<_>>();
+    let reversed = Modifier::REVERSED;
+    let expected = [
+        ("\u{2586}", reversed),
+        ("\u{2584}", Modifier::empty()),
+        ("\u{2582}", reversed),
+    ];
+    assert_eq!(drawn, expected);
 }
 
 /// The heights and counts of programs at which the button is not on the screen though every panel is.

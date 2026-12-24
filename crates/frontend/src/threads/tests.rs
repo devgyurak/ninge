@@ -1509,51 +1509,81 @@ impl Pacer for Eager {
     }
 }
 
-/// A sink that has missed 10 ms more sound at every look.
-#[derive(Default)]
-struct DrySink(std::cell::Cell<u32>);
+/// A sink that has missed as much sound as it is told.
+struct DrySink<'a>(&'a Cell<Duration>);
 
-impl AudioSink for DrySink {
+impl AudioSink for DrySink<'_> {
     fn missed(&self) -> Duration {
-        self.0.set(self.0.get() + 1);
-        Duration::from_millis(10) * self.0.get()
+        self.0.get()
     }
 
     fn push(&mut self, _samples: &[i16]) {}
 }
 
-#[test]
-fn given_a_host_at_half_speed_when_a_second_has_run_then_the_snapshot_reports_it() {
+/// The last report of a run of `turns` turns whose host is half as fast as the machine: every look
+/// at the clock is a machine's frame after the last, and a frame takes two. The device misses 10 ms
+/// of sound in each. `events` come after their turn; a turn that is paused lasts a minute, in which
+/// the device gets nothing.
+fn half_speed_run(turns: u32, events: &[(u32, Action)]) -> Option<crate::speed::Report> {
     let (tx, rx) = channel();
-    let started = Instant::now();
-    // Two looks at the clock a frame, 16.715 ms apart: each frame takes two of the machine's.
-    let looks = std::cell::Cell::new(0);
-    let now = || {
-        looks.set(looks.get() + 1);
-        started + crate::pacing::FRAME_TIME * looks.get()
-    };
+    let clock = Cell::new(Instant::now());
+    let missed = Cell::new(Duration::ZERO);
     let handoff = Handoff::new(Snapshot::default);
-    let mut turns = 0;
+    let mut turn = 0;
     run_emu(
-        &mut smoke_app(),
+        &mut smoke_app().with_focus_pause(true),
         &rx,
         &handoff,
         &mut Pace {
             pacer: &mut Eager,
-            sink: &mut DrySink::default(),
+            sink: &mut DrySink(&missed),
         },
         &AtomicBool::new(false),
-        now,
-        |_| {
-            turns += 1;
-            let _ = (turns == 32).then(|| tx.send(HostEvent::Action(Action::Quit)));
+        || {
+            clock.set(clock.get() + crate::pacing::FRAME_TIME);
+            clock.get()
+        },
+        |wait| {
+            turn += 1;
+            let paused = wait == PAUSED_POLL;
+            let minute = Duration::from_secs(60);
+            clock.set(clock.get() + if paused { minute } else { Duration::ZERO });
+            missed.set(
+                missed.get()
+                    + if paused {
+                        minute
+                    } else {
+                        Duration::from_millis(10)
+                    },
+            );
+            events
+                .iter()
+                .chain(&[(turns, Action::Quit)])
+                .filter(|(after, _)| *after == turn)
+                .for_each(|(_, action)| tx.send(HostEvent::Action(*action)).expect("receiver"));
         },
     );
-    let report = handoff.take(Duration::ZERO, |s| s.speed).flatten();
-    let expected = crate::speed::Report {
+    handoff.take(Duration::ZERO, |s| s.speed).flatten()
+}
+
+/// Half speed, with this much silence.
+fn half_speed(silence: u64) -> Option<crate::speed::Report> {
+    Some(crate::speed::Report {
         percent: 50,
         slowest: crate::pacing::FRAME_TIME,
-        silence: Some(Duration::from_millis(300)),
-    };
-    assert_eq!(report, Some(expected));
+        silence: Some(Duration::from_millis(silence)),
+    })
+}
+
+#[test]
+fn given_a_host_at_half_speed_when_a_second_has_run_then_the_snapshot_reports_it() {
+    // The 32nd snapshot has the 30 gaps between the 31 frames before it.
+    assert_eq!(half_speed_run(32, &[]), half_speed(300));
+}
+
+#[test]
+fn given_a_pause_of_two_minutes_when_a_second_has_run_after_it_then_the_report_leaves_it_out() {
+    let pause = [(10, Action::FocusLost), (12, Action::FocusGained)];
+    // Nine gaps before the pause and 30 after it.
+    assert_eq!(half_speed_run(44, &pause), half_speed(390));
 }

@@ -16,7 +16,7 @@ pub struct Report {
     /// frame's 16.7 ms the picture or the sound may stutter.
     pub slowest: Duration,
     /// The sound the device asked for and did not get since the run started, pauses apart. `None`
-    /// without a device.
+    /// without a device; once a device has failed it stays at what it was then.
     pub silence: Option<Duration>,
 }
 
@@ -43,7 +43,8 @@ impl Meter {
             return;
         };
         let took = now.saturating_duration_since(began);
-        if took >= WINDOW {
+        // A machine that lets no time pass has no speed.
+        if took >= WINDOW && !self.emulated.is_zero() {
             let percent =
                 (self.emulated.as_micros() * 100 + took.as_micros() / 2) / took.as_micros();
             self.window = Some((u32::try_from(percent).unwrap_or(u32::MAX), self.slowest));
@@ -58,11 +59,11 @@ impl Meter {
     pub fn frame_ran(&mut self, emulated: Duration, took: Duration, missed: Option<Duration>) {
         self.emulated += emulated;
         self.slowest = self.slowest.max(took);
-        self.silence = missed.map(|now| {
+        if let Some(now) = missed {
             // The first count is from before the run, or from the pause it comes after.
             let more = now.saturating_sub(self.missed.unwrap_or(now));
-            self.silence.unwrap_or_default() + more
-        });
+            self.silence = Some(self.silence.unwrap_or_default() + more);
+        }
         self.missed = missed;
     }
 

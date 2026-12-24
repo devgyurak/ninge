@@ -90,3 +90,21 @@ fn given_a_sink_that_misses_sound_when_frames_run_then_what_it_missed_before_or_
         Some(ms(7))
     );
 }
+
+#[test]
+fn given_a_device_that_fails_when_frames_run_on_then_the_silence_until_then_is_still_told() {
+    let mut meter = Meter::default();
+    [Some(ms(30)), Some(ms(35)), None, None]
+        .into_iter()
+        .for_each(|missed| meter.frame_ran(ms(10), ms(1), missed));
+    assert_eq!(meter.silence, Some(ms(5)));
+}
+
+#[test]
+fn given_a_machine_that_is_shut_down_when_a_second_is_over_then_there_is_no_report() {
+    let mut meter = Meter::default();
+    let start = Instant::now();
+    meter.frame_started(start);
+    meter.frame_started(start + ms(1500));
+    assert_eq!(meter.report(), None);
+}

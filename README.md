@@ -100,7 +100,7 @@ picture is the same for every count.
 
 The panel beside the screens says how well the run keeps up over the last second: its speed, the time
 the slowest frame took to make (over about 16.7 ms it may stutter), the sound the device went without
-since the start, and the number of 3D threads.
+since the start (pauses apart, and only with a sound device), and the number of 3D threads.
 
 ### Network
 

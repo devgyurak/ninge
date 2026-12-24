@@ -76,18 +76,18 @@ fn network_text(network: Option<Status>) -> String {
     }
 }
 
-/// The panel's lines on how well the run keeps up; empty while that is not known. They fit the
-/// width of the registers.
+/// The panel's lines on how well the run keeps up; empty while that is not known. They are
+/// about as wide as the registers.
 fn speed_text(speed: Option<Report>, threads: usize) -> String {
     let Some(speed) = speed else {
         return String::new();
     };
     let sound = match speed.silence {
-        Some(silence) => format!("sound gaps {} ms, ", silence.as_millis()),
+        Some(silence) => format!("sound gaps {}ms, ", silence.as_millis()),
         None => String::new(),
     };
     format!(
-        "\nspeed {}%, {:.1} ms max\n{sound}3D x{threads}",
+        "\nspeed {}%, {:.1}ms max\n{sound}3D x{threads}",
         speed.percent,
         speed.slowest.as_secs_f64() * 1000.0
     )

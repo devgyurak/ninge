@@ -325,12 +325,59 @@ fn given_the_rows_of_choices_when_left_and_right_are_pressed_then_the_values_cha
             threads(&[Right, Left]),
             threads(&[Left])
         ],
-        [Some(2), None, None]
+        [None; 3]
     );
     assert_eq!(
         [chip(&[Right]), chip(&[Right, Left]), chip(&[Left])],
         [Some("none"), None, Some("fram-32k")]
     );
+}
+
+/// The 3D threads chosen after `codes` when 3 are recommended, and what the row says of them.
+fn threads_after(codes: &[KeyCode]) -> (Option<usize>, String) {
+    let mut screen = fresh();
+    screen.recommend(3);
+    screen.focus = Field::Threads;
+    codes.iter().for_each(|code| {
+        press(&mut screen, &[*code]);
+    });
+    let row = view::shown(&screen, 120, 45)
+        .lines()
+        .find_map(|line| line.split_once("3D threads"))
+        .map(|(_, value)| value.trim_matches([' ', '"', '\u{2502}']).to_string());
+    (screen.options().threads_3d, row.expect("the row"))
+}
+
+#[test]
+fn given_3_recommended_threads_when_they_are_changed_then_the_row_shows_both_counts() {
+    use KeyCode::{Backspace, Left, Right};
+    let rows = [
+        threads_after(&[]),
+        threads_after(&[Right]),
+        threads_after(&[Left, Left, Left]),
+        threads_after(&[Right, Left]),
+        threads_after(&[Right, Right, Backspace]),
+    ];
+    let row = |chosen, text: &str| (chosen, text.to_string());
+    let own = row(None, "\u{2039} 3 \u{203a}  recommended");
+    assert_eq!(
+        rows,
+        [
+            own.clone(),
+            row(Some(4), "\u{2039} 4 \u{203a}  3 recommended"),
+            row(Some(1), "\u{2039} 1 \u{203a}  3 recommended"),
+            own.clone(),
+            own,
+        ]
+    );
+}
+
+#[test]
+fn given_a_measurement_that_is_done_when_the_loop_runs_then_the_screen_has_its_count() {
+    let mut screen = fresh();
+    let before = view::shown(&screen, 120, 45).contains("measuring");
+    run_over(&mut screen, vec![ctrl('q')]).expect("left");
+    assert_eq!((before, screen.recommended), (true, Some(3)));
 }
 
 #[test]
@@ -550,6 +597,7 @@ fn run_over(screen: &mut StartScreen, events: Vec<Event>) -> anyhow::Result<Opti
         screen,
         &mut terminal,
         &mut Script(events.into()),
+        || Some(3),
         |options| {
             let rom = options.rom.clone().expect("a start has a program");
             if rom.ends_with("bad.nds") {

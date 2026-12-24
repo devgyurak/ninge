@@ -5,7 +5,7 @@ use super::super::logo;
 use super::*;
 
 /// The screen as text on `width` by `height` cells.
-fn shown(screen: &StartScreen, width: u16, height: u16) -> String {
+pub(super) fn shown(screen: &StartScreen, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test backend");
     terminal
         .draw(|frame| super::super::view::draw(screen, frame))

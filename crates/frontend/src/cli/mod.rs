@@ -42,7 +42,7 @@ pub struct Options {
     /// `--focus-pause`: pause the run, sound included, while the terminal is not focused.
     pub focus_pause: bool,
     /// `--3d-threads N`: draw the 3D scanlines on N threads; 1 draws them on the emu thread, and
-    /// leaving it out picks a count from the host's cores.
+    /// leaving it out takes the count that is best on the host now (`executor::recommend`).
     pub threads_3d: Option<usize>,
     /// `--network`: put the Internet behind the machine's virtual access point. Off unless asked
     /// for.

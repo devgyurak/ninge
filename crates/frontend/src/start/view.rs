@@ -288,7 +288,7 @@ fn value_spans(screen: &StartScreen, field: Field, room: usize) -> Vec<Span<'sta
         Field::Dns => or(options.dns.map(|dns| dns.to_string()), "the system's"),
         Field::NetworkSettings => or(options.network_settings.as_deref().map(path), "your own"),
         Field::FocusPause => toggle(options.focus_pause),
-        Field::Threads => choice(options.threads_3d.map(|threads| threads.to_string())),
+        Field::Threads => threads(options.threads_3d, screen.recommended),
         Field::Recent(_) | Field::Start => Vec::new(),
     };
     // They count only with the network on.
@@ -338,6 +338,19 @@ fn toggle(on: bool) -> Vec<Span<'static>> {
         true => vec![Span::styled("● ", accent()), Span::raw("on")],
         false => vec![Span::styled("○ off", dim())],
     }
+}
+
+/// The count of 3D threads, `chosen` or else the recommended one, which is said beside it.
+fn threads(chosen: Option<usize>, recommended: Option<usize>) -> Vec<Span<'static>> {
+    let (value, note) = match (chosen, recommended) {
+        (Some(chosen), Some(count)) => (chosen.to_string(), format!("  {count} recommended")),
+        (Some(chosen), None) => (chosen.to_string(), String::new()),
+        (None, Some(count)) => (count.to_string(), "  recommended".to_string()),
+        (None, None) => ("measuring".to_string(), String::new()),
+    };
+    let mut spans = choice(Some(value));
+    spans.push(Span::styled(note, dim()));
+    spans
 }
 
 /// A value one goes through with left and right; none is ninge's own choice.
@@ -524,7 +537,9 @@ fn hint(field: Field) -> &'static str {
         Field::FocusPause => {
             "Pauses the program, sound included, while another window has the focus."
         }
-        Field::Threads => "How many threads draw 3D. The picture is the same for every count.",
+        Field::Threads => {
+            "How many threads draw 3D. Backspace goes back to the count that is timed as best on this computer."
+        }
         Field::Start => "Enter starts the program. Ctrl-Q ends it.",
     }
 }

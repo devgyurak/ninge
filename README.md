@@ -92,10 +92,11 @@ Sound plays through the default output device, and the device's clock keeps the 
 With `--focus-pause`, ninge pauses, sound included, while its terminal is not focused, and goes
 on when the focus comes back.
 
-The 3D scanlines are drawn on a pool of threads: by default the cores of the machine less four
-(the emulator, the drawing, the input and the sound each use one), and at least one. With
-`--3d-threads N` you choose the count (1 to 64); `1` draws them on the emulation thread alone. The picture
-is the same for every count.
+The 3D scanlines are drawn on a pool of threads. ninge times a few counts when it starts, for about
+half a second, and recommends the one that is steady on your computer as busy as it is then: often
+few, or one, while other programs use the cores. It takes that count unless you choose another (1 to
+64), on the start screen, which shows the recommended one, or with `--3d-threads N`; `1` draws them on the emulation thread alone. The
+picture is the same for every count.
 
 ### Network
 

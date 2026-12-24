@@ -5,15 +5,17 @@
 //! because `rayon` is on core's forbidden list (decided in #322, `docs/contributing/device-kinds.md`).
 //! Each line reads an immutable snapshot and writes only its own slot, so the result does not
 //! depend on the schedule: the output is the same for every thread count, which a test over our 3D
-//! test ROMs pins (`tests.rs`). The executor is chosen at startup (`--3d-threads`) and handed to
+//! test ROMs pins (`tests.rs`). The executor is chosen at startup (`--3d-threads`, or [`recommend`]) and handed to
 //! each frame ([`ninge_core::Machine::run_frame_with`]); it is not part of the machine's state.
 
 use ninge_core::gpu3d::{ScanlineExecutor, SequentialExecutor};
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
+pub mod recommend;
+
 /// The threads the frontend uses for itself: emu, render, input, and the sound device's callback.
-/// The default pool is the cores left over (`default_threads`).
+/// The largest pool ninge picks by itself is the cores left over (`default_threads`).
 pub const FRONTEND_THREADS: usize = 4;
 
 /// The fewest lines a pool task takes. A line is a few microseconds of work, so one task per line
@@ -22,8 +24,8 @@ pub const FRONTEND_THREADS: usize = 4;
 /// (about 1 ms of an 18 ms frame, #52), so this is a middle value, not a tuned one.
 const MIN_LINES_PER_TASK: usize = 8;
 
-/// The pool size when the user does not say: the cores the host has, less [`FRONTEND_THREADS`],
-/// and at least 1. One thread means no pool at all ([`FrameExecutor::with_threads`]).
+/// The most threads to pick when the user does not say, and the count if none could be timed
+/// ([`recommend`]): the cores the host has, less [`FRONTEND_THREADS`], and at least 1. One thread means no pool at all ([`FrameExecutor::with_threads`]).
 pub fn default_threads(available: usize) -> usize {
     available.saturating_sub(FRONTEND_THREADS).max(1)
 }
@@ -83,15 +85,6 @@ impl FrameExecutor {
         } else {
             RayonExecutor::new(threads).map(Self::Parallel)
         }
-    }
-
-    /// The executor for `--3d-threads`: the number asked for, or [`default_threads`] of the cores
-    /// the host has when it was not.
-    pub fn from_option(threads: Option<usize>) -> Result<Self, rayon::ThreadPoolBuildError> {
-        let threads = threads.unwrap_or_else(|| {
-            default_threads(std::thread::available_parallelism().map_or(1, usize::from))
-        });
-        Self::with_threads(threads)
     }
 }
 

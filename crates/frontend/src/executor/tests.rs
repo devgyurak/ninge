@@ -83,12 +83,6 @@ fn given_a_frame_executor_for_each_thread_count_when_built_then_one_thread_is_se
 }
 
 #[test]
-fn given_the_thread_count_is_one_when_the_option_is_applied_then_no_pool_is_started() {
-    let executor = FrameExecutor::from_option(Some(1)).expect("an executor");
-    assert!(matches!(executor, FrameExecutor::Sequential(_)));
-}
-
-#[test]
 fn given_a_parallel_frame_executor_when_192_lines_are_drawn_then_each_is_visited_once() {
     let executor = FrameExecutor::with_threads(2).expect("an executor");
     assert_eq!(visit_mismatches(&executor, 192), vec![]);

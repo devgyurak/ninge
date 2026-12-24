@@ -27,7 +27,7 @@ per call to the function that draws the frame, not as a type parameter of `Machi
 #322): `Machine::run_frame_with` and `run_until_with` take it, and `run_frame` and `run_until`
 pass the sequential one. Each scanline reads only an immutable snapshot and writes only
 its own line, so scheduling cannot change the result. The frontend's `RayonExecutor` runs on a
-dedicated pool (`--3d-threads N`; 1 is the sequential executor, and the default is the host's cores
-less the frontend's four threads, at least 1), and a test in the frontend (where the executor lives;
+dedicated pool (`--3d-threads N`; 1 is the sequential executor, and the default is the count that a
+short timing at startup finds steady, at most the host's cores less the frontend's four threads), and a test in the frontend (where the executor lives;
 the runner stays sequential) pins parallel output = sequential output: the frames and the
 savestate bytes of our 3D test ROMs on a pool of 2 and of 5 threads against the sequential run (#52).

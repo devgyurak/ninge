@@ -97,8 +97,10 @@ ninge --network --dns 192.0.2.53 program.nds   # ask this name server instead of
 
 The network is off unless you ask for it. With `--network` the console finds an access point named
 `ninge` that its settings already know, and ninge passes the program's traffic on through ordinary
-sockets, without administrator rights. A program reaches public addresses only: not your computer,
-and not the other devices of your network. IPv4 only, and a `ping` gets no answer.
+sockets, without administrator rights. A program reaches the Internet and the other devices of your
+network, a home server for example, so run only programs you trust with it. It does not reach the
+computer ninge runs on, nor addresses that start with `10.0.0.`, which the console's own network
+uses. IPv4 only, and a `ping` gets no answer.
 
 The console's network settings, with a hardware address made for you, are kept in one file for all
 programs: `ninge/network.bin` in `~/Library/Application Support` (macOS) or `~/.local/share`

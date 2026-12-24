@@ -158,6 +158,8 @@ impl Wireless {
                 let bytes = incoming.frame.len() as u64 + u64::from(CHECK_BYTES);
                 (Phase::Data, bytes * byte)
             }
+            // TODO(hw-unverified): the frame is written here, at its end, and W_RXTX_ADDR does not
+            // follow it (`wireless.md`, "Unverified").
             Phase::Data if self.keep(&incoming.frame, incoming.fast) => {
                 self.set(W_RF_STATUS, RF_ACKNOWLEDGING);
                 self.set(W_RF_PINS, PINS_ACKNOWLEDGING);

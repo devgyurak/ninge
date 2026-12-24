@@ -133,15 +133,42 @@ GBATEK calls internal or unknown are stored under their mask and do nothing.
 | `220h` | W_RAM_DISABLE | `FFFFh` | 0 | bits 0-1: the RAM does not answer the CPU |
 | `268h` | W_RXTX_ADDR | read-only | 5 | halfword the radio is at |
 
-`120h`-`154h` are settings for the radio that the program copies from the firmware; the model stores
-them under the masks GBATEK gives.
+The registers below are stored and nothing else in the model, except where a later section names one.
+GBATEK gives their masks and reset values, and knows no meaning or only a guess for most. `120h`-`154h` are
+settings for the radio that the program copies from the firmware.
+
+| Offsets | Mask | Reset |
+|---|---|---|
+| `00Ah` `032h` `0C0h` `0C4h` `118h` `124h` `128h` `140h` `190h` `1A4h` `1AAh` `1AEh` `1B2h` `1B6h` `1BCh` `1BEh` `1D2h`-`1DEh` `238h` `244h` `248h` `2A0h` `2F0h`-`2F6h` | `FFFFh` | 0 |
+| `1B0h` `1B4h` `1B8h` `1BAh` | `00FFh` | 0 |
+| `1D0h` | `FF00h` | 0 |
+| `048h` `1F0h` | `0003h` | 0 |
+| `02Eh` `2C0h` | `0001h` | 0 |
+| `198h` / `1A0h` / `2B4h` | `000Fh` / `0933h` / `0103h` | 0 |
+| `09Ch` | `FFFFh` | `0050h` |
+| `0D4h` `1A2h` | `0003h` | 1 |
+| `0D8h` / `0ECh` / `0EEh` | `0FFFh` / `3F1Fh` / `0001h` | `0004h` / `3F03h` / `0001h` |
+| `120h` / `122h` | `81FFh` / `FFFFh` | `0048h` / `4840h` |
+| `130h` / `132h` | `0FFFh` / `8FFFh` | `0142h` / `8064h` |
+| `142h` / `144h` | `FFFFh` / `00FFh` | `2443h` / `0042h` |
+| `146h` `148h` `14Ah` | `00FFh` | `0016h` |
+| `14Ch` / `150h` / `154h` | `FFFFh` / `FF3Fh` / `7A7Fh` | `162Ch` / `0204h` / `0058h` |
+| `160h` / `184h` | `4100h` / `413Fh` | `0100h` / `0018h` |
+| `17Ch` / `17Eh` | `FFFFh` | `0800h` / `C008h` |
+| `224h` / `230h` / `234h` / `278h` | `0003h` / `00FFh` / `0EFFh` / `FFFFh` | `0003h` / `0047h` / `0EFFh` / `000Fh` |
+| `126h` / `12Ah` / `15Ch` | read-only | `0080h` / `1000h` / `00B5h` |
+| `16Ah` `274h` / `27Ch` `2C4h` | read-only | `0001h` / `000Ah` |
+| `260h` / `2A2h` / `2ACh` | read-only | `0FEFh` / `7FFFh` / `0038h` |
+| `034h` `0BAh` `0C8h` `100h`-`106h` `15Eh` `170h`-`176h` `180h` `204h` `208h` `23Ch` `24Ch` `24Eh` `250h` `258h` `25Ch` `264h` `270h` `2A4h` `2B8h` `2C8h` `2CCh` | read-only | 0 |
+
+**W_TXBUF_RESET** takes the frame from a slot by bit: 0 LOC1, 1 CMD, 2 LOC2, 3 LOC3, 6 REPLY2, 7 REPLY1.
 
 ### Resets in W_MODE_RST
 
 - Bit 0 from 0 to 1: W_RF_PINS becomes `0046h` and W_RF_STATUS 9 (idle).
 - Writing bit 13: clears W_RXBUF_WR_ADDR and the two multiplayer time registers.
-- Writing bit 14: puts `006h`-`00Ah`, W_MACADDR, W_BSSID, both AIDs, the retry limit, W_RXBUF_BEGIN and
-  END, W_TXBUF_TIM, W_PREAMBLE, both receive filters, `0D4h`, `0ECh`, `194h`, `198h`, `1A2h`, `224h`
+- Writing bit 14: puts `006h`-`00Ah`, W_MACADDR, W_BSSID, both AIDs, the retry limit, `02Eh`,
+  W_RXBUF_BEGIN and END, W_TXBUF_TIM, W_PREAMBLE, both receive filters, `0D4h`, `0ECh`, `194h`, `198h`, `1A2h`, `224h`
   and `230h` back to their reset values.
 
 ## Interrupts
@@ -202,7 +229,7 @@ W_POWER_US bit 0 clear and W_MODE_RST bit 0 set, bit 9 clears and IRQ 11 is rais
 earlier waits for those two. W_POWERFORCE = `8001h` turns the radio off at once: bit 9 is set,
 W_TXREQ_READ is 0, W_RF_PINS `0046h`, W_RF_STATUS 9.
 
-W_RF_STATUS while it runs: 1 waiting to receive, 3 sending, 6 receiving, 9 idle. W_RF_PINS follows it.
+W_RF_STATUS while it runs: 1 waiting to receive, 3 sending, 6 receiving, 9 idle. W_RF_PINS follows it: `0084h` waiting, `0087h` receiving, `0046h` sending, acknowledging or idle.
 
 ## Baseband and RF chips
 
@@ -254,7 +281,8 @@ and if the low byte of W_TX_RETRYLIMIT is not 0 it goes down by one and the fram
 same sequence number and the retry bit (802.11 bit 11) set. At 0 the frame has failed: the
 status is 3 and W_TXSTAT has bit 1 as well as bit 0.
 
-**The beacon slot** is sent at each beacon time. Its body's first 8 bytes go out as W_US_COUNT. It
+**The beacon slot** is sent at each beacon time. Its body's first 8 bytes go out as W_US_COUNT; the
+RAM keeps the program's bytes. **Model:** the count is the one at the moment the first of them goes out. It
 raises IRQ 7, and IRQ 1 with W_TXSTAT `0301h` only if W_TXSTATCNT bit 15 is set. Bit 15 of the slot stays.
 
 The register window at `068h`-`076h` writes the RAM a halfword at a time: a write to `070h` stores at
@@ -313,6 +341,8 @@ each event are state. Event times are kept, so a load queues the events where th
 
 ## Unverified
 
+- **The RAM at power-on** is 0; on hardware it holds anything. — `wireless/mod.rs`
+- **Which moment's count a beacon's timestamp is.** — `wireless/transmit.rs`
 - **The microsecond clock derived from the master clock.** — `wireless/clock.rs` — a model choice; the
   real oscillator is independent.
 - **What the block does with POWCNT2 bit 1 clear** (reads 0, drops writes, keeps its state; a frame on

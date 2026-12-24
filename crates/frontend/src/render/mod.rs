@@ -62,6 +62,8 @@ pub struct Snapshot {
     pub threads_3d: usize,
     /// How fast the user has the machine run.
     pub game_speed: GameSpeed,
+    /// Whether another Esc leaves for the start screen.
+    pub leave_asked: bool,
     /// What the debugger panels show, filled on the emu thread from `Inspect`.
     pub debug: DebugView,
 }
@@ -243,8 +245,15 @@ impl<S: ShmSink> Renderer<S> {
 
     /// Draws the screens and panels.
     pub fn draw(&self, snapshot: &Snapshot, frame: &mut Frame) {
+        // Above all else, so that no other line pushes it out of the panel.
+        let leave_note = if snapshot.leave_asked {
+            "Esc again to leave\n"
+        } else {
+            ""
+        };
         let Some(areas) = snapshot.areas else {
-            frame.render_widget(Paragraph::new("terminal too small"), frame.area());
+            let text = format!("{leave_note}terminal too small");
+            frame.render_widget(Paragraph::new(text), frame.area());
             return;
         };
         frame.render_widget(
@@ -304,7 +313,7 @@ impl<S: ShmSink> Renderer<S> {
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "{}{speed_note}{note}{keys_note}{cursor_note}{pad_note}{network_note}{volume_note}{game_speed_note}{paused_note}{broken_note}\n{}",
+                "{leave_note}{}{speed_note}{note}{keys_note}{cursor_note}{pad_note}{network_note}{volume_note}{game_speed_note}{paused_note}{broken_note}\n{}",
                 self.transfer.label(),
                 registers_text(debug)
             ))

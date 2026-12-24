@@ -660,3 +660,47 @@ fn given_paths_on_the_disk_when_looked_at_then_a_file_a_folder_and_nothing_diffe
     assert_eq!(seen, [Found::File(3), Found::Folder]);
     assert_eq!(look(&file), Found::Nothing);
 }
+
+// ------------------------------------------------------------------------------- after a run
+
+#[test]
+fn given_a_run_that_was_left_when_the_screen_is_back_then_enter_starts_the_same_program_again() {
+    let mut screen = with_two();
+    press(&mut screen, &[KeyCode::Down, KeyCode::Enter]);
+    screen.options.record = path("/roms/run.log");
+    screen.back(Volume::new(30).expect("a volume"));
+    let options = screen.options().clone();
+    assert_eq!(options.rom, path("/roms/two.nds"));
+    // The log exists now, and a run refuses to write over one.
+    assert_eq!(options.record, None);
+    assert_eq!(options.volume, Volume::new(30));
+    assert_eq!(press(&mut screen, &[KeyCode::Enter]), Next::Start);
+}
+
+#[test]
+fn given_a_run_that_was_left_when_the_screen_is_back_then_its_program_is_the_first_that_ran() {
+    let mut screen = with_two();
+    press(&mut screen, &[KeyCode::Down, KeyCode::Enter]);
+    screen.back(Volume::FULL);
+    let two_then_one = vec![
+        recent("/roms/two.nds", None),
+        recent("/roms/one.nds", Some("/roms/other.sav")),
+    ];
+    assert_eq!(screen.remember().recent, two_then_one);
+}
+
+#[test]
+fn given_a_program_of_the_command_line_when_it_was_left_then_its_paths_are_whole_and_its_save_its_own()
+ {
+    let options = Options {
+        rom: path("one.nds"),
+        save: path("mine.sav"),
+        ..Options::default()
+    };
+    let mut screen = StartScreen::new(options, &Remembered::default(), None, disk);
+    screen.back(Volume::FULL);
+    let left = screen.options().clone();
+    let whole = [&left.rom, &left.save].map(|path| path.as_ref().is_some_and(|p| p.is_absolute()));
+    paste(&mut screen, "/roms/two.nds");
+    assert_eq!((whole, screen.options().save.clone()), ([true; 2], None));
+}

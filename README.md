@@ -136,7 +136,8 @@ close from a switch. To make a close silent at once, either:
 - keep undo elsewhere and give ninge a Ghostty instance of its own:
   `open -na Ghostty.app --args --undo-timeout=0 -e "$(command -v ninge)" /path/to/program.nds`
 
-Quit with `Ctrl-C` or `Ctrl-Q`. ninge runs programs you have the right to run, such as
+Press `Esc` twice to leave the program for the start screen, and `Ctrl-C` or `Ctrl-Q` to quit ninge.
+Either way the save is written first. ninge runs programs you have the right to run, such as
 homebrew you built yourself; it ships no ROMs and never needs a BIOS or firmware file.
 
 | Console | Keyboard | Gamepad |
@@ -151,6 +152,7 @@ homebrew you built yourself; it ships no ROMs and never needs a BIOS or firmware
 | Volume | `-` and `=`, 5% a press | |
 | Lid | `` ` `` closes and opens it | |
 | Game speed | `[` slower, `]` faster: 0.5x to 4x. `\` goes back to normal, and to the last speed again | |
+| Leave for the start screen | `Esc`, twice within about three seconds | |
 
 These are the defaults. To change them, run `ninge` without a ROM and press Enter on **Controls**:
 each control can have another key and another gamepad button, the microphone, the lid and the speed

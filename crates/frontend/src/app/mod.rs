@@ -76,8 +76,10 @@ use ninge_core::{Input, Machine, Screen};
 pub enum Action {
     /// Nothing to do.
     None,
-    /// Leave the program.
+    /// Leave ninge.
     Quit,
+    /// Leave the program for the start screen, once it was asked for twice.
+    Leave,
     /// The terminal changed size; the input thread re-queries it and sends the new size, which
     /// the emu thread gives to [`App::resize`].
     Resized,
@@ -108,11 +110,22 @@ pub enum Action {
 }
 
 /// Whether `event` is the press of a quit key: Ctrl-C or Ctrl-Q (raw mode delivers them as keys).
-/// Neither `q` nor Esc quits: `q` is the L button, and Esc is too easy to hit in a game.
+/// Neither `q` nor Esc quits: `q` is the L button, and Esc is too easy to hit in a game, so it leaves
+/// for the start screen only when it is pressed twice ([`leave_action`]).
 fn is_quit(event: &KeyEvent) -> bool {
     let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
     let letter = |c: char| matches!(event.code, KeyCode::Char(k) if k.eq_ignore_ascii_case(&c));
     event.kind == KeyEventKind::Press && ctrl && (letter('c') || letter('q'))
+}
+
+/// Esc (no console key) leaves for the start screen. Only its press counts, so that holding it is not
+/// pressing it twice.
+fn leave_action(event: &KeyEvent) -> Option<Action> {
+    let chord = event
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+    let pressed = event.code == KeyCode::Esc && event.kind == KeyEventKind::Press;
+    (pressed && !chord).then_some(Action::Leave)
 }
 
 /// Lines a PageUp or PageDown scrolls the debugger's list by.
@@ -155,7 +168,7 @@ fn volume_action(event: &KeyEvent) -> Option<Action> {
     }
 }
 
-/// Maps a terminal event to an [`Action`]: Ctrl-C and Ctrl-Q quit, the volume's keys and the debugger's keys
+/// Maps a terminal event to an [`Action`]: Ctrl-C and Ctrl-Q quit, Esc leaves, the volume's keys and the debugger's keys
 /// ([`debugger_action`]) are theirs, a resize and a change of focus have their own actions,
 /// and every other key goes to the console's keys.
 pub fn map_event(event: &Event) -> Action {
@@ -163,6 +176,7 @@ pub fn map_event(event: &Event) -> Action {
         Event::Key(key) if is_quit(key) => Action::Quit,
         Event::Key(key) => debugger_action(key)
             .or_else(|| volume_action(key))
+            .or_else(|| leave_action(key))
             .unwrap_or(Action::Key(*key)),
         Event::Mouse(mouse) => Action::Mouse(*mouse),
         Event::Resize(..) => Action::Resized,
@@ -174,6 +188,9 @@ pub fn map_event(event: &Event) -> Action {
 
 /// Frames at the normal speed the panel shows the volume for after a change: about two seconds.
 pub const VOLUME_SHOWN_FRAMES: u32 = 120;
+
+/// Frames at the normal speed in which a second Esc leaves after the first: about three seconds.
+pub const LEAVE_ASKED_FRAMES: u32 = 180;
 
 /// Fills `dst` with the pixels of a screen as shown: `src` unchanged while its backlight is on,
 /// all black while it is off. The core's frame buffers are not dimmed; what an unlit screen looks
@@ -203,6 +220,10 @@ pub struct App {
     /// What is behind the machine's virtual access point; `None` while the network is off.
     network: Option<Online>,
     quit: bool,
+    /// Whether it ends for the start screen.
+    to_start: bool,
+    /// Frames in which another Esc still leaves for it.
+    leave_asked: u32,
     /// Whether the terminal has the focus, as it last reported; true until it says otherwise.
     focused: bool,
     /// Whether the run pauses while the terminal is not focused (`--focus-pause`).
@@ -252,6 +273,8 @@ impl App {
             recorder: None,
             network: None,
             quit: false,
+            to_start: false,
+            leave_asked: 0,
             focused: true,
             focus_pause: false,
             clock: local_wall_time,
@@ -451,7 +474,17 @@ impl App {
     /// Applies an [`Action`]; `Resized` is handled by the caller through [`App::resize`].
     pub fn apply(&mut self, action: Action) {
         match action {
-            Action::Quit => self.quit = true,
+            Action::Quit => {
+                self.quit = true;
+                self.to_start = false;
+            }
+            Action::Leave if self.leave_asked > 0 => {
+                self.quit = true;
+                self.to_start = true;
+            }
+            Action::Leave => {
+                self.leave_asked = LEAVE_ASKED_FRAMES * self.speed.percent() / 100;
+            }
             Action::Key(key) => {
                 let pressed = self.keys.handle(&key);
                 self.change_speed(pressed);
@@ -505,6 +538,11 @@ impl App {
     /// Whether the user asked to quit.
     pub fn should_quit(&self) -> bool {
         self.quit
+    }
+
+    /// Whether the run ends for the start screen, and not to leave ninge.
+    pub fn to_start_screen(&self) -> bool {
+        self.to_start
     }
 
     /// Whether the run is paused: it was asked to pause without the focus
@@ -583,6 +621,7 @@ impl App {
         self.keys.end_frame();
         self.cursor.end_frame();
         self.volume_shown = self.volume_shown.saturating_sub(1);
+        self.leave_asked = self.leave_asked.saturating_sub(1);
         self.frame_no += 1;
     }
 
@@ -616,6 +655,7 @@ impl App {
         snapshot.network = self.network_status();
         snapshot.threads_3d = self.executor.threads();
         snapshot.game_speed = self.speed;
+        snapshot.leave_asked = self.leave_asked > 0;
         snapshot.volume = (self.volume_shown > 0).then_some(self.volume);
         let shown = Shown::of(self.areas.is_some(), self.panel);
         snapshot

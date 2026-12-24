@@ -277,9 +277,12 @@ pub struct Ended {
     pub note: Option<String>,
     /// How loud it played last.
     pub volume: Volume,
+    /// Whether the user left for the start screen, and not ninge.
+    pub to_start_screen: bool,
 }
 
-/// Runs the TUI until the user quits.
+/// Runs the TUI until the user quits or leaves for the start screen. The terminal is as it was before
+/// when this returns.
 pub fn run(run: Run) -> anyhow::Result<Ended> {
     let Run {
         source,
@@ -360,6 +363,7 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
     .map(|note| Ended {
         note,
         volume: app.volume(),
+        to_start_screen: app.to_start_screen(),
     })
 }
 
@@ -488,7 +492,8 @@ impl TerminalInput for Tty {
 ///
 /// The input thread is not a scoped one, and is waited for only [`INPUT_GRACE`]: the event
 /// reader can be handed a terminal that hung up between the loop's check and its read, and then
-/// never returns. Such a thread is left behind; the process ends right after the run. Leaving it
+/// never returns. Such a thread is left behind; the process ends right after the run, or the start
+/// screen finds the terminal gone. Leaving it
 /// is not a failure of the run: what ended the run is in the other two threads' results (a
 /// failed write, when the terminal went away).
 fn run_threads<S: ShmSink + Send>(

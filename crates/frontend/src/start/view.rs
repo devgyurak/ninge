@@ -576,6 +576,8 @@ fn hint(field: Field) -> &'static str {
         Field::Controls => {
             "Press Enter to choose the keys and gamepad buttons. Backspace goes back to the default ones."
         }
-        Field::Start => "Enter starts the program. Ctrl-Q ends it.",
+        Field::Start => {
+            "Enter starts the program. While it runs, Esc twice comes back here and Ctrl-Q leaves ninge."
+        }
     }
 }

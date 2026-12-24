@@ -50,7 +50,7 @@ fn given_a_shifted_ctrl_q_when_mapping_then_quit() {
 }
 
 #[test]
-fn given_q_or_esc_when_mapping_then_they_are_keys_and_do_not_quit() {
+fn given_q_or_esc_when_mapping_then_neither_quits() {
     let (q, esc) = (
         key(KeyCode::Char('q'), KeyModifiers::NONE, KeyEventKind::Press),
         key(KeyCode::Esc, KeyModifiers::NONE, KeyEventKind::Press),
@@ -59,7 +59,7 @@ fn given_q_or_esc_when_mapping_then_they_are_keys_and_do_not_quit() {
         (map_event(&q), map_event(&esc)),
         (
             Action::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
-            Action::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            Action::Leave
         )
     );
 }
@@ -1290,4 +1290,69 @@ fn frames_volume_is_shown(keys: &str) -> usize {
 fn given_a_speed_when_the_volume_changes_then_the_panel_says_it_for_as_long_as_at_the_normal_one() {
     let frames = ["", "\\", "["].map(frames_volume_is_shown);
     assert_eq!(frames, [120, 240, 60]);
+}
+
+// -------------------------------------------------------------------------------- leaving
+
+/// Whether an app has ended, and whether for the start screen, after `actions`.
+fn ended_after(actions: &[Action]) -> (bool, bool) {
+    let mut app = App::new(size());
+    actions.iter().for_each(|action| app.apply(*action));
+    (app.should_quit(), app.to_start_screen())
+}
+
+#[test]
+fn given_a_run_when_esc_is_pressed_once_or_twice_then_only_the_second_leaves_for_the_start_screen()
+{
+    let once = ended_after(&[Action::Leave]);
+    let twice = ended_after(&[Action::Leave, Action::Leave]);
+    assert_eq!((once, twice), ((false, false), (true, true)));
+}
+
+#[test]
+fn given_a_quit_key_when_esc_came_before_it_then_ninge_ends_and_does_not_go_to_the_start_screen() {
+    let asked = ended_after(&[Action::Leave, Action::Quit]);
+    let left = ended_after(&[Action::Leave, Action::Leave, Action::Quit]);
+    assert_eq!((asked, left), ((true, false), (true, false)));
+}
+
+#[test]
+fn given_esc_held_or_let_go_or_in_a_chord_when_mapping_then_it_does_not_leave() {
+    let events = [
+        key(KeyCode::Esc, KeyModifiers::NONE, KeyEventKind::Repeat),
+        key(KeyCode::Esc, KeyModifiers::NONE, KeyEventKind::Release),
+        key(KeyCode::Esc, KeyModifiers::ALT, KeyEventKind::Press),
+    ];
+    let leaves = events.map(|event| map_event(&event) == Action::Leave);
+    assert_eq!(leaves, [false; 3]);
+}
+
+/// How many frames an app goes on asking for the second Esc once `keys` were pressed.
+fn frames_leaving_is_asked(keys: &str) -> usize {
+    let mut app = App::new(size()).with_key_release(true);
+    speeds_after(&mut app, keys);
+    app.apply(Action::Leave);
+    let mut snapshot = Snapshot::default();
+    (0..1_000)
+        .take_while(|_| {
+            app.fill(&mut snapshot);
+            app.step();
+            snapshot.leave_asked
+        })
+        .count()
+}
+
+#[test]
+fn given_a_speed_when_esc_is_pressed_then_the_second_is_asked_for_as_long_as_at_the_normal_one() {
+    let frames = ["", "\\", "["].map(frames_leaving_is_asked);
+    assert_eq!(frames, [180, 360, 90]);
+}
+
+#[test]
+fn given_an_esc_long_ago_when_it_is_pressed_again_then_it_only_asks_again() {
+    let mut app = App::new(size());
+    app.apply(Action::Leave);
+    run_frames(&mut app, LEAVE_ASKED_FRAMES);
+    app.apply(Action::Leave);
+    assert!(!app.should_quit());
 }

@@ -180,6 +180,24 @@ impl StartScreen {
         screen
     }
 
+    /// Shows the screen again after a run of its options, which ended at `volume`. It is on the same
+    /// program, so that Enter starts it again. No input log is written the next time unless one is
+    /// chosen: the last one exists, and is not written over.
+    pub fn back(&mut self, volume: Volume) {
+        // The command line's paths may be relative, and are remembered from here on.
+        let full = |path: PathBuf| std::path::absolute(&path).unwrap_or(path);
+        self.options.rom = self.options.rom.take().map(full);
+        self.options.save = self.options.save.take().map(full);
+        self.options.volume = Some(volume);
+        self.options.record = None;
+        let mut remembered = self.remember();
+        remembered.ran(&self.options);
+        self.recent = remembered.recent;
+        self.focus = Field::Start;
+        self.message = None;
+        self.look_again();
+    }
+
     /// The screen with a line for the user.
     #[must_use]
     pub fn with_message(mut self, message: Option<Message>) -> Self {

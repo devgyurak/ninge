@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `ninge` binary.
 
+use ninge::audio::volume::Volume;
 use ninge::cli::Options;
 use ninge::controls::{self, Controls};
 use ninge::executor::FrameExecutor;
@@ -22,11 +23,12 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs the ROM of the command line, or shows the start screen when there is none.
+/// Runs the ROM of the command line, or shows the start screen when there is none or the user leaves
+/// the ROM for it.
 fn start() -> Result<(), StartError> {
     let options = ninge::cli::parse_args(std::env::args_os().skip(1)).map_err(StartError::Usage)?;
     if options.rom.is_none() {
-        return from_start_screen(options);
+        return from_start_screen(options, None);
     }
     // Read and checked before the terminal changes mode, so a refusal prints on the normal screen.
     let opened = open(&options)?;
@@ -38,7 +40,14 @@ fn start() -> Result<(), StartError> {
         }
         None => Controls::default(),
     };
-    run(opened, &options, controls, Measuring::start).map(|_| ())
+    let threads = options
+        .threads_3d
+        .unwrap_or_else(|| Measuring::start().wait());
+    let ended = run(opened, &options, controls, threads)?;
+    if ended.to_start_screen {
+        return from_start_screen(options, Some(ended.volume));
+    }
+    Ok(())
 }
 
 /// Where the user's keys and gamepad buttons are kept.
@@ -46,10 +55,11 @@ fn controls_file() -> Option<PathBuf> {
     controls::default_path(|name| std::env::var_os(name))
 }
 
-/// Shows the start screen, runs what is chosen there, and remembers it.
-fn from_start_screen(options: Options) -> Result<(), StartError> {
+/// Shows the start screen, runs what is chosen there, and remembers it, until the user leaves ninge.
+/// `back` is the volume that a run of `options` ended with, if one did.
+fn from_start_screen(options: Options, back: Option<Volume>) -> Result<(), StartError> {
     let file = default_path(|name| std::env::var_os(name));
-    let (before, message) = match file.as_deref().map(Remembered::load) {
+    let (mut before, message) = match file.as_deref().map(Remembered::load) {
         Some(Ok(before)) => (before, None),
         Some(Err(why)) => {
             let why =
@@ -60,7 +70,7 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
     };
     // A file that could not be read is left alone.
     let file = file.filter(|_| message.is_none());
-    let (keys, keys_file, message) = match controls_file() {
+    let (mut keys, keys_file, message) = match controls_file() {
         Some(file) => match Controls::load(&file) {
             Ok(keys) => (keys, Some(file), message),
             Err(why) => {
@@ -77,45 +87,66 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
         None => (Controls::default(), None, message),
     };
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    let mut screen = StartScreen::new(options, &before, home.map(PathBuf::from), look)
-        .with_message(message)
-        .with_controls(keys);
-    let mut measuring = Measuring::start();
-    let opened = ninge::term::start_screen(&mut screen, &mut measuring, open).map_err(failed)?;
-    if let Some(file) = keys_file.filter(|_| screen.controls() != keys)
-        && let Err(why) = screen.controls().store(&file)
-    {
-        eprintln!(
-            "ninge: your keys were not kept in {}: {why}",
-            file.display()
-        );
+    let mut screen = StartScreen::new(options, &before, home.map(PathBuf::from), look);
+    if let Some(volume) = back {
+        screen.back(volume);
     }
-    let mut remembered = screen.remember();
-    let Some(opened) = opened else {
-        store(&remembered, &before, file.as_ref());
-        return Ok(());
-    };
-    remembered.ran(screen.options());
-    // Before the run, which may not end well.
-    store(&remembered, &before, file.as_ref());
-    let ended = run(opened, screen.options(), screen.controls(), || measuring)?;
-    if let Some(file) = file.filter(|_| ended.volume != remembered.volume) {
-        // Read again: another ninge may have written it during the run.
-        match Remembered::load(&file) {
-            Ok(stored) => {
-                let louder = Remembered {
-                    volume: ended.volume,
-                    ..stored.clone()
-                };
-                store(&louder, &stored, Some(&file));
-            }
-            Err(why) => eprintln!(
-                "ninge: the volume was not kept in {}: {why}",
+    let mut screen = screen.with_message(message).with_controls(keys);
+    let mut measured = None;
+    loop {
+        let mut measuring = measured.take().unwrap_or_else(Measuring::start);
+        let opened =
+            ninge::term::start_screen(&mut screen, &mut measuring, open).map_err(failed)?;
+        if let Some(file) = keys_file.as_ref().filter(|_| screen.controls() != keys)
+            && let Err(why) = screen.controls().store(file)
+        {
+            eprintln!(
+                "ninge: your keys were not kept in {}: {why}",
                 file.display()
-            ),
+            );
         }
+        keys = screen.controls();
+        let mut remembered = screen.remember();
+        let Some(opened) = opened else {
+            store(&remembered, &before, file.as_ref());
+            return Ok(());
+        };
+        remembered.ran(screen.options());
+        // Before the run, which may not end well.
+        store(&remembered, &before, file.as_ref());
+        let threads = screen.options().threads_3d;
+        let threads = threads.unwrap_or_else(|| measuring.wait());
+        // One that is not done ends here, so that it takes nothing from the run.
+        measured = measuring.poll().is_some().then_some(measuring);
+        let ended = run(opened, screen.options(), keys, threads)?;
+        if let Some(file) = file.as_ref().filter(|_| ended.volume != remembered.volume) {
+            keep_volume(ended.volume, file);
+        }
+        if !ended.to_start_screen {
+            return Ok(());
+        }
+        remembered.volume = ended.volume;
+        before = remembered;
+        screen.back(ended.volume);
     }
-    Ok(())
+}
+
+/// Writes the volume a run ended with to `file`.
+fn keep_volume(volume: Volume, file: &PathBuf) {
+    // Read again: another ninge may have written it during the run.
+    match Remembered::load(file) {
+        Ok(stored) => {
+            let louder = Remembered {
+                volume,
+                ..stored.clone()
+            };
+            store(&louder, &stored, Some(file));
+        }
+        Err(why) => eprintln!(
+            "ninge: the volume was not kept in {}: {why}",
+            file.display()
+        ),
+    }
 }
 
 /// Writes what is remembered when it is not what the file has. A failure is told, and stops nothing.
@@ -130,14 +161,13 @@ fn store(remembered: &Remembered, stored: &Remembered, file: Option<&PathBuf>) {
     }
 }
 
-/// Runs `opened`. `measuring` gives the count of 3D threads if `options` have none.
+/// Runs `opened`, with `threads` for 3D.
 fn run(
     opened: Opened,
     options: &Options,
     controls: Controls,
-    measuring: impl FnOnce() -> Measuring,
+    threads: usize,
 ) -> Result<Ended, StartError> {
-    let threads = options.threads_3d.unwrap_or_else(|| measuring().wait());
     let executor = FrameExecutor::with_threads(threads)
         .map_err(|e| StartError::Run(format!("starting the 3D thread pool: {e}")))?;
     let ended = ninge::term::run(Run {

@@ -12,6 +12,8 @@ pub(super) const W_MODE_RST: u16 = 0x004;
 pub(super) const W_IF: u16 = 0x010;
 pub(super) const W_IE: u16 = 0x012;
 pub(super) const W_TXSTATCNT: u16 = 0x008;
+pub(super) const W_MACADDR: u16 = 0x018;
+pub(super) const W_BSSID: u16 = 0x020;
 pub(super) const W_TX_RETRYLIMIT: u16 = 0x02C;
 pub(super) const W_RXCNT: u16 = 0x030;
 pub(super) const W_POWER_US: u16 = 0x036;
@@ -24,6 +26,7 @@ pub(super) const W_RXBUF_END: u16 = 0x052;
 pub(super) const W_RXBUF_WRCSR: u16 = 0x054;
 pub(super) const W_RXBUF_WR_ADDR: u16 = 0x056;
 pub(super) const W_RXBUF_RD_ADDR: u16 = 0x058;
+pub(super) const W_RXBUF_READCSR: u16 = 0x05A;
 pub(super) const W_RXBUF_COUNT: u16 = 0x05C;
 pub(super) const W_RXBUF_RD_DATA: u16 = 0x060;
 pub(super) const W_RXBUF_GAP: u16 = 0x062;
@@ -51,6 +54,8 @@ pub(super) const W_TXBUF_RESET: u16 = 0x0B4;
 pub(super) const W_TXBUSY: u16 = 0x0B6;
 pub(super) const W_TXSTAT: u16 = 0x0B8;
 pub(super) const W_PREAMBLE: u16 = 0x0BC;
+pub(super) const W_RXFILTER: u16 = 0x0D0;
+pub(super) const W_RX_LEN_CROP: u16 = 0x0DA;
 pub(super) const W_US_COUNTCNT: u16 = 0x0E8;
 pub(super) const W_US_COMPARECNT: u16 = 0x0EA;
 /// The first halfwords of the two 64-bit registers.
@@ -68,6 +73,9 @@ pub(super) const W_RF_DATA2: u16 = 0x17C;
 pub(super) const W_RF_DATA1: u16 = 0x17E;
 pub(super) const W_TX_HDR_CNT: u16 = 0x194;
 pub(super) const W_RF_PINS: u16 = 0x19C;
+pub(super) const W_RXSTAT_INC_IF: u16 = 0x1A8;
+pub(super) const W_RXSTAT_INC_IE: u16 = 0x1AA;
+pub(super) const W_RXSTAT_OVF_IE: u16 = 0x1AE;
 pub(super) const W_RXSTAT_OVF_IF: u16 = 0x1AC;
 /// The first and last halfwords of the receive statistics.
 pub(super) const W_RXSTAT: u16 = 0x1B0;
@@ -106,10 +114,10 @@ const SPECS: &[Spec] = &[
     rw(0x00A, 0xFFFF, 0),
     ro(W_IF, 0xFBFF, 0),
     rw(W_IE, 0xFFFF, 0),
-    rw(0x018, 0xFFFF, 0),
+    rw(W_MACADDR, 0xFFFF, 0),
     rw(0x01A, 0xFFFF, 0),
     rw(0x01C, 0xFFFF, 0),
-    rw(0x020, 0xFFFF, 0),
+    rw(W_BSSID, 0xFFFF, 0),
     rw(0x022, 0xFFFF, 0),
     rw(0x024, 0xFFFF, 0),
     rw(0x028, 0x000F, 0),
@@ -130,7 +138,7 @@ const SPECS: &[Spec] = &[
     ro(W_RXBUF_WRCSR, 0x0FFF, 0),
     rw(W_RXBUF_WR_ADDR, 0x0FFF, 0),
     rw(W_RXBUF_RD_ADDR, 0x1FFE, 0),
-    rw(0x05A, 0x0FFF, 0),
+    rw(W_RXBUF_READCSR, 0x0FFF, 0),
     rw(W_RXBUF_COUNT, 0x0FFF, 0),
     // The last halfword read through the port, which its mirrors show.
     ro(W_RXBUF_RD_DATA, 0xFFFF, 0),
@@ -161,10 +169,10 @@ const SPECS: &[Spec] = &[
     rw(0x0C0, 0xFFFF, 0),
     rw(0x0C4, 0xFFFF, 0),
     ro(0x0C8, 0, 0),
-    rw(0x0D0, 0x1FFF, 0x0401),
+    rw(W_RXFILTER, 0x1FFF, 0x0401),
     rw(0x0D4, 0x0003, 0x0001),
     rw(0x0D8, 0x0FFF, 0x0004),
-    rw(0x0DA, 0xFFFF, 0x0602),
+    rw(W_RX_LEN_CROP, 0xFFFF, 0x0602),
     rw(0x0E0, 0x000F, 0x0008),
     rw(W_US_COUNTCNT, 0x0001, 0),
     rw(W_US_COMPARECNT, 0x0001, 0),
@@ -224,11 +232,11 @@ const SPECS: &[Spec] = &[
     rw(0x1A0, 0x0933, 0),
     rw(0x1A2, 0x0003, 0x0001),
     rw(0x1A4, 0xFFFF, 0),
-    ro(0x1A8, 0x1FFF, 0),
-    rw(0x1AA, 0xFFFF, 0),
+    ro(W_RXSTAT_INC_IF, 0x1FFF, 0),
+    rw(W_RXSTAT_INC_IE, 0xFFFF, 0),
     // Read as bit 7 of each counter; nothing is stored.
     ro(W_RXSTAT_OVF_IF, 0, 0),
-    rw(0x1AE, 0xFFFF, 0),
+    rw(W_RXSTAT_OVF_IE, 0xFFFF, 0),
     rw(W_RXSTAT, 0x00FF, 0),
     rw(0x1B2, 0xFFFF, 0),
     (0x1B4, 0xFFFF, 0x00FF, 0),

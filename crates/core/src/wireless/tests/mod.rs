@@ -10,6 +10,7 @@ mod buffers;
 mod chips;
 mod clock;
 mod power;
+mod receive;
 mod registers;
 mod transmit;
 

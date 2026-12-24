@@ -5,13 +5,15 @@
 //! A plain device for one CPU (`AGENTS.md` §4, "Per-CPU devices"). Everything on its bus is a
 //! halfword, so an access is split into halfwords here and the modules below handle one register at a
 //! time: `registers` is the table of which exist, `buffers` the windows into the RAM, `power`
-//! the radio's power, `transmit` the frames sent, `clock` the microsecond counter and the beacon timers, `chips` the baseband and RF chips and `random` the random number.
+//! the radio's power, `transmit` and `receive` the frames (`frame`), `clock` the microsecond counter and the beacon timers, `chips` the baseband and RF chips and `random` the random number.
 
 mod buffers;
 mod chips;
 mod clock;
+mod frame;
 mod power;
 mod random;
+mod receive;
 mod registers;
 #[cfg(test)]
 mod tests;
@@ -21,10 +23,12 @@ use crate::io::device::{Checked, Cx, Device, Effect, Fired, SlotMask, StateTimes
 use crate::io::irq::{Requests, WIFI_IRQ};
 use chips::Chips;
 use clock::{Clock, master_time, microseconds_at};
+use receive::{IRQ_STATISTICS_HALF, Receiver};
 use registers::{
-    W_BB_CNT, W_BB_WRITE, W_IE, W_IF, W_IF_SET, W_MODE_RST, W_POWER_US, W_POWERFORCE, W_POWERSTATE,
-    W_PREAMBLE, W_RAM_DISABLE, W_RANDOM, W_RF_DATA2, W_RXBUF_RD_DATA, W_RXBUF_WR_ADDR,
-    W_RXBUF_WRCSR, W_RXCNT, W_TX_ERR_COUNT, W_TXBUF_CMD, W_TXBUF_LOC1, W_TXBUF_LOC2, W_TXBUF_LOC3,
+    W_BB_CNT, W_BB_WRITE, W_CMD_STAT, W_CMD_STAT_LAST, W_IE, W_IF, W_IF_SET, W_MODE_RST,
+    W_POWER_US, W_POWERFORCE, W_POWERSTATE, W_PREAMBLE, W_RAM_DISABLE, W_RANDOM, W_RF_DATA2,
+    W_RX_COUNT, W_RXBUF_RD_DATA, W_RXBUF_WR_ADDR, W_RXBUF_WRCSR, W_RXCNT, W_RXSTAT, W_RXSTAT_LAST,
+    W_RXSTAT_OVF_IF, W_TX_ERR_COUNT, W_TXBUF_CMD, W_TXBUF_LOC1, W_TXBUF_LOC2, W_TXBUF_LOC3,
     W_TXBUF_REPLY1, W_TXBUF_REPLY2, W_TXBUF_RESET, W_TXBUF_WR_DATA, W_TXBUSY, W_TXREQ_READ,
     W_TXREQ_RESET, W_TXREQ_SET, W_US_COUNTCNT, read_from, register,
 };
@@ -79,7 +83,8 @@ const RESET_SLOTS: [(u16, u16); 6] = [
 const SLOT_PRE_BEACON: u8 = 0;
 const SLOT_TICK: u8 = 1;
 const SLOT_TRANSMIT: u8 = 2;
-const SLOTS: u8 = 3;
+const SLOT_RECEIVE: u8 = 3;
+const SLOTS: u8 = 4;
 
 /// What a halfword of a window is.
 #[derive(Clone, Copy, Debug)]
@@ -108,6 +113,7 @@ pub struct Wireless {
     chips: Chips,
     clock: Clock,
     transmitter: Transmitter,
+    receiver: Receiver,
 }
 
 impl Default for Wireless {
@@ -127,6 +133,7 @@ impl Wireless {
             chips: Chips::new(),
             clock: Clock::default(),
             transmitter: Transmitter::default(),
+            receiver: Receiver::default(),
         }
     }
 
@@ -155,6 +162,7 @@ impl Wireless {
             self.clock.pre_beacon_due(),
             self.clock.tick_due(),
             self.transmitter.due().map(master_time),
+            self.receiver.due().map(master_time),
         ]
     }
 
@@ -201,6 +209,7 @@ impl Wireless {
     fn derived_register(&self, at: u16, now: u64) -> Option<u16> {
         match at {
             W_TXBUSY => Some(self.busy_slots()),
+            W_RXSTAT_OVF_IF => Some(self.statistics_at_half()),
             _ => self.timed_register(at, now),
         }
     }
@@ -219,7 +228,12 @@ impl Wireless {
                 self.set(W_RANDOM, random::random_at(now));
                 latched
             }
-            Place::Register(at @ W_TX_ERR_COUNT) => {
+            Place::Register(
+                at @ (W_TX_ERR_COUNT
+                | W_RX_COUNT
+                | W_RXSTAT..=W_RXSTAT_LAST
+                | W_CMD_STAT..=W_CMD_STAT_LAST),
+            ) => {
                 let count = self.get(at);
                 self.set(at, 0);
                 count
@@ -280,11 +294,9 @@ impl Wireless {
 
     /// The flags an acknowledge cannot clear: a counter that is at 80h or more holds its own up.
     fn held_flags(&self) -> u16 {
-        if self.get(W_TX_ERR_COUNT) >= HALF {
-            IRQ_ERRORS_HALF
-        } else {
-            0
-        }
+        let errors = self.get(W_TX_ERR_COUNT) >= HALF;
+        let statistics = self.statistics_at_half() != 0;
+        (u16::from(errors) * IRQ_ERRORS_HALF) | (u16::from(statistics) * IRQ_STATISTICS_HALF)
     }
 
     /// Takes the frame from each slot W_TXBUF_RESET names.
@@ -306,6 +318,7 @@ impl Checked for Wireless {
             && self.chips.well_formed()
             && self.clock.well_formed(times.now)
             && self.transmitter.well_formed(times.now)
+            && self.receiver.well_formed(times.now)
     }
 }
 
@@ -366,6 +379,7 @@ impl Device<false> for Wireless {
             SLOT_PRE_BEACON => w.pre_beacon(),
             SLOT_TICK => w.tick(),
             SLOT_TRANSMIT => w.transmit_step(),
+            SLOT_RECEIVE => _ = w.receive_step(),
             _ => {}
         });
         effect.reschedule |= 1 << slot;

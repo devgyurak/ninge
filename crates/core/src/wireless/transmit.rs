@@ -4,6 +4,7 @@
 
 use super::Wireless;
 use super::clock::near;
+use super::frame::{ACK_BYTES, ACK_GAP, LONG_PREAMBLE, SHORT_PREAMBLE, byte_time};
 use super::power::MODE_ON;
 use super::registers::{
     W_MODE_RST, W_RF_PINS, W_RF_STATUS, W_TX_ERR_COUNT, W_TX_HDR_CNT, W_TX_RETRYLIMIT, W_TX_SEQNO,
@@ -54,12 +55,6 @@ const STAT_FAILED: u16 = 1 << 1;
 const STAT_MARKED: u16 = 0x0700;
 const STAT_BEACON: u16 = 0x0301;
 
-/// Microseconds of the two preambles, and between a frame and its acknowledgement.
-const LONG_PREAMBLE: u64 = 192;
-const SHORT_PREAMBLE: u64 = 96;
-const ACK_GAP: u64 = 10;
-/// Bytes of an acknowledgement.
-const ACK_BYTES: u64 = 14;
 /// Longer than any phase of a transmission: the data of the longest frame at 1 Mbit/s.
 const LONGEST_PHASE: u64 = 8 * (LENGTH_MASK as u64 + 1);
 
@@ -144,6 +139,10 @@ impl Transmitter {
         self.sending.map(|sending| sending.until)
     }
 
+    pub(super) fn is_busy(&self) -> bool {
+        self.sending.is_some()
+    }
+
     pub(super) fn well_formed(&self, now: u64) -> bool {
         self.due()
             .is_none_or(|until| near(until, now, LONGEST_PHASE))
@@ -204,7 +203,8 @@ impl Wireless {
     // TODO(hw-unverified): at once; the hardware waits for a quiet channel and a random time
     // (`wireless.md`, "Unverified").
     pub(super) fn send_next(&mut self, time: u64) {
-        let free = self.transmitter.sending.is_none()
+        let free = !self.transmitter.is_busy()
+            && !self.receiver.is_busy()
             && self.radio_on()
             && self.get(W_MODE_RST) & MODE_ON != 0;
         if !free {
@@ -370,9 +370,4 @@ impl Wireless {
         self.set(W_TX_RETRYLIMIT, limit - u16::from(left));
         left
     }
-}
-
-/// Microseconds a byte takes on the air.
-pub(super) const fn byte_time(fast: bool) -> u64 {
-    if fast { 4 } else { 8 }
 }

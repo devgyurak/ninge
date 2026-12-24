@@ -58,7 +58,8 @@ What the access point does with a frame from the station:
 
 A frame to the access point's own address is acknowledged, whether or not it is understood. A frame
 with the retry bit and the sequence control of the one before it is acknowledged and not acted on.
-A frame too short for its type is acknowledged and dropped. Nothing a program sends can panic the core.
+A frame too short for its type, or with the encryption bit (bit 14) set, is acknowledged and dropped:
+the network has no key. Nothing a program sends can panic the core.
 
 Beacons and probe responses hold a timestamp, the beacon interval, the capability field (bit 0, ESS), the
 name, the rates and the channel. A beacon also has a TIM, whose bit for id 1 is set while frames wait
@@ -88,6 +89,9 @@ them (`wireless.md`, "Receive"). Answers to its requests and data share the queu
 - The queue holds 64 frames. A frame that finds it full is dropped, as a real network drops it.
 - The access point **does not go by the power-management bit**: GBATEK reports that the console's
   hardware tends to set it by itself. A sleeping radio does not hear, so its frames wait anyway.
+
+The access point waits 50 us after another frame before it sends, our stand-in for the gap 802.11 puts
+between two frames.
 
 A beacon is not queued. It is due every 102,400 us and is lost if the radio cannot hear it.
 

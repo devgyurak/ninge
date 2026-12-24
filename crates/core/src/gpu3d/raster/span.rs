@@ -357,6 +357,15 @@ fn write(pixel: Passed, site: Site, poly: &PolyDraw, state: &mut LineState, out:
         alpha: if blended { alpha.max(below) } else { alpha },
         depth: if write_depth { depth } else { out[x].depth },
         id: poly.id,
+        // Edges are those of opaque polygons, so a translucent pixel must not make one between two
+        // polygons of one ID that it covers in part (`render-effects.md`, "Edge marking").
+        // TODO(hw-unverified): that it leaves this ID, also when it writes its depth
+        // (`render-effects.md`, "Unverified").
+        opaque_id: if translucent {
+            out[x].opaque_id
+        } else {
+            poly.id
+        },
         // An opaque pixel on its polygon's outline is a possible edge, any other opaque pixel is
         // not; a translucent pixel leaves the flag of what it covers (`render-effects.md`, "Edge
         // marking"). TODO(hw-unverified): that keep and clear rule is the model's

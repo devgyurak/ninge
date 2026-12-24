@@ -16,8 +16,12 @@ pub(super) struct WorkPixel {
     pub(super) alpha: u8,
     /// The 24-bit depth.
     pub(super) depth: u32,
-    /// The polygon ID, 6 bits.
+    /// The polygon ID of what was drawn last, 6 bits: what the rules of translucent pixels and
+    /// shadows compare.
     pub(super) id: u8,
+    /// The polygon ID of the opaque pixel, or of the rear plane, which translucent ones leave: what
+    /// edge marking compares (`docs/hw/render-effects.md`, "Edge marking").
+    pub(super) opaque_id: u8,
     /// The pixel is a possible edge: an opaque polygon drew it on its outline with edge marking on
     /// (`docs/hw/render-effects.md`, "Edge marking").
     pub(super) edge: bool,

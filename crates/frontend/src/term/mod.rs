@@ -523,7 +523,7 @@ fn run_threads<S: ShmSink + Send>(
                 },
                 stop,
                 Instant::now,
-                thread::sleep,
+                |wait| crate::pacing::wait_in_steps(wait, Instant::now, thread::sleep),
             )
         });
         let render = scope.spawn(|| {

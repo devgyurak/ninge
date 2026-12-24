@@ -65,6 +65,10 @@ macro_rules! registry {
             /// The host's data, latched as a frame begins: stored once and handed to every device
             /// through the access's context (`device::Cx`).
             input: Input,
+            /// The earliest time each event slot's event was allowed when it was last queued, at
+            /// [`slot_index`]. The queue is not saved, so a load needs it to put an event that was
+            /// already due back where it was (`scheduler.md`, "Savestate checks").
+            floors: [u64; EVENT_SLOTS],
         }
 
         /// Event slots the registered devices have in all ([`Device::SLOTS`] summed): the
@@ -90,8 +94,7 @@ macro_rules! registry {
 
         impl DeviceId {
             /// Every device, in registration order.
-            #[cfg(test)]
-            pub(crate) const ALL: &[DeviceId] = &[
+            pub(crate) const ALL: &'static [DeviceId] = &[
                 $( Self::$st, )*
                 $( Self::$at, )*
                 $( Self::$bt, )*
@@ -122,7 +125,7 @@ macro_rules! registry {
             /// Whether both CPUs reach the one instance of the device. Its events do not belong to
             /// a CPU, so they are all queued as the ARM9's: whichever CPU's access changes a slot
             /// replaces the same event.
-            pub(crate) fn is_shared(self) -> bool {
+            pub(crate) const fn is_shared(self) -> bool {
                 match self {
                     $( Self::$st => true, )*
                     $( Self::$at => false, )*
@@ -131,9 +134,19 @@ macro_rules! registry {
                 }
             }
 
+            /// Whether each CPU has a copy of the device of its own, with event slots of its own.
+            const fn is_per_cpu(self) -> bool {
+                match self {
+                    $( Self::$st => false, )*
+                    $( Self::$at => false, )*
+                    $( Self::$bt => false, )*
+                    $( Self::$et => true, )*
+                }
+            }
+
             /// How many event slots the device has ([`Device::SLOTS`]); the same for both CPUs'
             /// copies of a per-CPU device.
-            pub(crate) fn slots(self) -> u8 {
+            pub(crate) const fn slots(self) -> u8 {
                 match self {
                     $( Self::$st => <$st as Device<true>>::SLOTS, )*
                     $( Self::$at => <$at as Device<true>>::SLOTS, )*
@@ -161,6 +174,7 @@ macro_rules! registry {
                     $( $bf: $bi, )*
                     $( $ef9: $ei, $ef7: $ei, )*
                     input: Input::default(),
+                    floors: [0; EVENT_SLOTS],
                 }
             }
 
@@ -210,8 +224,13 @@ macro_rules! registry {
 
             /// Whether every device holds only values that exist. A savestate that decodes to
             /// anything else is corrupt (`savestate`).
+            ///
+            /// A slot's floor is the clock of the access or the event that queued it, or the least an
+            /// ARM9 instruction takes after it began, so it is never further than that past `now`.
             pub(crate) fn is_well_formed(&self, times: $crate::io::device::StateTimes) -> bool {
-                true
+                self.floors
+                    .iter()
+                    .all(|floor| floor.saturating_sub(times.now) <= $crate::cpu::ARM9_INSTRUCTION_COST)
                     $( && Checked::well_formed(&self.$sf, times) )*
                     $( && Checked::well_formed(&self.$af, times) )*
                     $( && Checked::well_formed(&self.$bf, times) )*
@@ -246,17 +265,17 @@ macro_rules! registry {
                     $( .merge(if ARM9 { Device::<true>::held_requests(&self.$ef9) } else { Device::<false>::held_requests(&self.$ef7) }) )*
             }
 
-            /// Queues the event of every slot of every device, as at `now`. A load calls it on
+            /// Queues the event of every slot of every device, where it was. A load calls it on
             /// an empty queue to rebuild what the savestate does not hold (`scheduler.md`,
             /// "Savestate checks"). A device with no event slots queues nothing. Each entry is
             /// asked through its first port: every port of one device reaches the same slots.
-            pub(crate) fn schedule_all(&self, scheduler: &mut Scheduler, now: u64) {
-                $( self.schedule_slots::<true>(scheduler, $sp0, SlotMask::MAX, now); )*
-                $( self.schedule_slots::<true>(scheduler, $ap0, SlotMask::MAX, now); )*
-                $( self.schedule_slots::<false>(scheduler, $bp0, SlotMask::MAX, now); )*
+            pub(crate) fn schedule_all(&self, scheduler: &mut Scheduler) {
+                $( self.queue_slots::<true>(scheduler, $sp0, SlotMask::MAX); )*
+                $( self.queue_slots::<true>(scheduler, $ap0, SlotMask::MAX); )*
+                $( self.queue_slots::<false>(scheduler, $bp0, SlotMask::MAX); )*
                 $(
-                    self.schedule_slots::<true>(scheduler, $ep0, SlotMask::MAX, now);
-                    self.schedule_slots::<false>(scheduler, $ep0, SlotMask::MAX, now);
+                    self.queue_slots::<true>(scheduler, $ep0, SlotMask::MAX);
+                    self.queue_slots::<false>(scheduler, $ep0, SlotMask::MAX);
                 )*
             }
         }

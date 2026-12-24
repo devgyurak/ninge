@@ -108,6 +108,30 @@ registry! {
     }
 }
 
+/// Where each device's first event slot is in `Io::floors`, by registration order: the ARM9's copy of
+/// a per-CPU device comes before the ARM7's.
+const FIRST_SLOT: [usize; DeviceId::ALL.len()] = {
+    let mut first = [0; DeviceId::ALL.len()];
+    let mut i = 1;
+    while i < first.len() {
+        let before = DeviceId::ALL[i - 1];
+        let copies = if before.is_per_cpu() { 2 } else { 1 };
+        first[i] = first[i - 1] + before.slots() as usize * copies;
+        i += 1;
+    }
+    first
+};
+
+/// Which entry of `Io::floors` slot `slot` of `device` has, for the copy the CPU `arm9` sees.
+fn slot_index(device: DeviceId, arm9: bool, slot: u8) -> usize {
+    let copy = if device.is_per_cpu() && !arm9 {
+        usize::from(device.slots())
+    } else {
+        0
+    };
+    FIRST_SLOT[device as usize] + copy + usize::from(slot)
+}
+
 impl Io {
     /// Sets the latched input as it is, unclamped, to build a corrupt state in a test.
     #[cfg(test)]
@@ -301,13 +325,31 @@ impl Io {
     /// timer an ARM7 write started while it lagged the master clock can compute a time already
     /// past. The timer keeps its own tick grid, so only the IRQ is late (`timers.md`, "Model").
     /// A DMA channel's events are the exception: the channel keeps their time.
+    ///
+    /// The floor is kept with the slot, so that a load queues the event at the same time again.
     fn schedule_slots<const ARM9: bool>(
-        &self,
+        &mut self,
         scheduler: &mut Scheduler,
         port: Port,
         mask: SlotMask,
         floor: u64,
     ) {
+        let device = DeviceId::of(port);
+        // A DMA channel keeps the time of its own event, floored where the time was set: the end of
+        // its transfer, or the time its start was queued for. The end can lie before the floor of the
+        // access that asks (`dma.md`, "Model").
+        let floor = if matches!(port, Port::Dma) { 0 } else { floor };
+        (0..device.slots())
+            .filter(|slot| mask & (1 << slot) != 0)
+            .for_each(|slot| self.floors[slot_index(device, ARM9, slot)] = floor);
+        self.queue_slots::<ARM9>(scheduler, port, mask);
+    }
+
+    /// Replaces the event of each slot in `mask` with one at the time the slot is next due, or at
+    /// the floor it was last queued with if that is later. Alone, it is what a load does: an event
+    /// that was due before `now` in a round a stop interrupted goes back to its place among the
+    /// line events (`scheduler.md`, "Savestate checks").
+    fn queue_slots<const ARM9: bool>(&self, scheduler: &mut Scheduler, port: Port, mask: SlotMask) {
         let device = DeviceId::of(port);
         (0..device.slots())
             .filter(|slot| mask & (1 << slot) != 0)
@@ -319,12 +361,7 @@ impl Io {
                 };
                 scheduler.cancel(kind);
                 let due = device_call!(self, ARM9, port, ref, slot_due(slot), None);
-                // A DMA channel keeps the time of its own event, floored where the time was set:
-                // the end of its transfer, or the time its start was queued for. Both can lie
-                // before `now` in a round a stop interrupted, and a load must queue them where
-                // they were, or they change places with the line events between (`scheduler.md`,
-                // "Savestate checks").
-                let floor = if matches!(port, Port::Dma) { 0 } else { floor };
+                let floor = self.floors[slot_index(device, ARM9, slot)];
                 if let Some(time) = due {
                     scheduler.schedule(time.max(floor), kind);
                 }
@@ -441,6 +478,12 @@ impl Io {
             let moved = self.dma7.moved(transfer, end, now, cycles);
             self.schedule_slots::<false>(scheduler, Port::Dma, moved, now);
         }
+    }
+
+    /// Sets every event slot's floor, to build a corrupt state in a test.
+    #[cfg(test)]
+    pub(crate) fn set_floors_for_test(&mut self, floor: u64) {
+        self.floors = [floor; EVENT_SLOTS];
     }
 
     /// Replaces the SPI bus, to build a corrupt state in a test.

@@ -299,7 +299,6 @@ impl Machine {
     /// queue is not saved, so `new` and `load_state` both build it here (`scheduler.md`,
     /// "Savestate checks").
     pub(crate) fn schedule_events(&mut self) {
-        let now = self.scheduler.now();
         let from = self.events_from();
         self.scheduler.schedule(
             Scheduler::next_hblank_start(from),
@@ -311,7 +310,7 @@ impl Machine {
         );
         self.scheduler
             .schedule(Scheduler::next_sample_time(from), EventKind::Sample);
-        self.io.schedule_all(&mut self.scheduler, now);
+        self.io.schedule_all(&mut self.scheduler);
     }
 
     /// Hands the machine a ROM image, kept verbatim, and direct-boots it.

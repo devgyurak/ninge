@@ -159,16 +159,19 @@ pub(super) fn run_frames(m: &mut Machine, frames: u32) {
 
 /// The pending DMA start events as `(time, arm9, channel)`, in firing order.
 pub(super) fn dma_events(m: &Machine) -> Vec<(u64, bool, u8)> {
+    slot_events(m, DeviceId::Dma)
+}
+
+/// The events of `of`'s slots in the queue, in firing order: when, whose, and which slot.
+pub(super) fn slot_events(m: &Machine, of: DeviceId) -> Vec<(u64, bool, u8)> {
     m.inspect()
         .scheduler()
         .pending()
         .iter()
         .filter_map(|event| match event.kind {
-            EventKind::Slot {
-                device: DeviceId::Dma,
-                arm9,
-                slot: channel,
-            } => Some((event.time, arm9, channel)),
+            EventKind::Slot { device, arm9, slot } if device == of => {
+                Some((event.time, arm9, slot))
+            }
             _ => None,
         })
         .collect()

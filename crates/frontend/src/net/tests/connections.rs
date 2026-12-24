@@ -329,3 +329,42 @@ fn given_every_connection_in_use_when_one_more_is_dialed_then_it_is_reset() {
     assert_eq!(states.iter().filter(|s| **s == State::Closed).count(), 1);
     assert_eq!(console.nat.open(), (64, 0));
 }
+
+#[test]
+fn given_a_host_with_a_public_address_when_the_console_dials_it_then_it_is_reset() {
+    let mut console = Console::new();
+    console.world.get().own = Some(*FAR.ip());
+    let handle = console.dial(4000, FAR);
+    console.run(5);
+    assert_eq!(console.world.get().connecting.len(), 0);
+    assert_eq!(console.socket(handle).state(), State::Closed);
+}
+
+#[test]
+fn given_a_console_that_gave_up_when_the_host_connects_after_all_then_nothing_is_left_of_it() {
+    let mut console = Console::new();
+    let handle = console.dial(4000, FAR);
+    console.run(5);
+    // Without a word: the console answers the late acceptance with a reset.
+    console.sockets.remove(handle);
+    let pipe = console.accept();
+    console.run(3);
+    assert_eq!(console.nat.open(), (0, 0));
+    assert_eq!(Arc::strong_count(&pipe.0), 1);
+}
+
+#[test]
+fn given_a_reset_while_the_host_connects_when_the_console_dials_again_then_it_gets_the_new_one() {
+    let mut console = Console::new();
+    let given_up = console.dial(4000, FAR);
+    console.run(5);
+    console.socket(given_up).abort();
+    let handle = console.dial(4001, FAR);
+    console.run(5);
+    assert_eq!(console.nat.open(), (1, 0));
+    // The first attempt was dropped, so the one that is left is the second's.
+    console.world.get().connecting.remove(0);
+    let pipe = console.accept();
+    pipe.get().unread.extend(b"new");
+    assert_eq!(console.transfer(handle, b"", 3), b"new");
+}

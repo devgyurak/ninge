@@ -158,9 +158,11 @@ impl<S: Stream> Tcp<S> {
         opens: bool,
         now: Duration,
     ) {
+        self.forget_refused();
         let known = |connection: &Connection<S>| (connection.from, connection.to) == (from, to);
         let new = opens
             && is_public(*to.ip())
+            && !host.is_own(*to.ip())
             && self.connections.len() < MAX_CONNECTIONS
             && !self.connections.iter().any(known);
         let socket = new.then(|| self.listen(to)).flatten();
@@ -182,6 +184,20 @@ impl<S: Stream> Tcp<S> {
         }
     }
 
+    /// Drops the connections the console reset before they were open: smoltcp has their sockets listen
+    /// again instead of closing them. One that stayed would hold the host's connection, and would take
+    /// the console's next request to the same address for itself.
+    fn forget_refused(&mut self) {
+        self.connections.retain(|connection| {
+            let socket = self.sockets.get::<Socket>(connection.socket);
+            let listens = socket.state() == State::Listen;
+            if listens {
+                self.sockets.remove(connection.socket);
+            }
+            !listens
+        });
+    }
+
     /// A socket that waits for the console's request to `to` and holds its answer back.
     fn listen(&mut self, to: SocketAddrV4) -> Option<SocketHandle> {
         let buffer = || SocketBuffer::new(vec![0; BUFFER]);
@@ -198,6 +214,7 @@ impl<S: Stream> Tcp<S> {
 
     /// Moves the bytes of every connection, and adds the frames for the console to `arriving`.
     pub fn poll(&mut self, now: Duration, arriving: &mut Vec<Vec<u8>>) {
+        self.forget_refused();
         for connection in &mut self.connections {
             let socket = self.sockets.get_mut::<Socket>(connection.socket);
             advance(&mut connection.far, socket);

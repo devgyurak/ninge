@@ -30,6 +30,8 @@ struct Port<D> {
 /// The console's open ports.
 pub struct Udp<D> {
     ports: BTreeMap<u16, Port<D>>,
+    /// The port that is asked first what arrived, so that a busy one does not keep the others waiting.
+    first: u16,
     now: Duration,
 }
 
@@ -37,6 +39,7 @@ impl<D> Default for Udp<D> {
     fn default() -> Self {
         Self {
             ports: BTreeMap::new(),
+            first: 0,
             now: Duration::ZERO,
         }
     }
@@ -96,7 +99,15 @@ impl<D: Datagrams> Udp<D> {
         let mut left = MAX_ARRIVING;
         // One byte more than fits, so a longer datagram is seen to be too long, not cut.
         let mut buffer = [0; wire::MAX_DATA + 1];
-        for (&port, open) in &mut self.ports {
+        let (before, from_first) = (
+            self.ports.range(..self.first),
+            self.ports.range(self.first..),
+        );
+        let turns: Vec<u16> = from_first.chain(before).map(|(&port, _)| port).collect();
+        for port in turns {
+            let Some(open) = self.ports.get_mut(&port) else {
+                continue;
+            };
             while left > 0 {
                 let Ok((length, peer)) = open.socket.receive(&mut buffer) else {
                     break;
@@ -108,6 +119,10 @@ impl<D: Datagrams> Udp<D> {
                 open.used = now;
                 let to = SocketAddrV4::new(CONSOLE, port);
                 arriving.extend(wire::datagram(open.mac, known_as, to, &buffer[..length]));
+            }
+            if left == 0 {
+                self.first = port.wrapping_add(1);
+                break;
             }
         }
         self.ports.retain(|_, open| now - open.used < IDLE);

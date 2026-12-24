@@ -34,13 +34,13 @@ pub(super) struct Resolve {
 fn neighbour(work: &[WorkLine], cfg: &Resolve, x: usize, y: usize) -> (u8, u32) {
     work.get(y)
         .and_then(|line| line.get(x))
-        .map_or((cfg.rear_id, cfg.rear_depth), |p| (p.id, p.depth))
+        .map_or((cfg.rear_id, cfg.rear_depth), |p| (p.opaque_id, p.depth))
 }
 
 /// Whether the flagged pixel `pixel` at `(x, y)` is an edge: at least one of its four neighbours has
-/// another polygon ID and a greater depth (`render-effects.md`, "Edge marking").
-// TODO(hw-unverified): the neighbours' IDs and depths are those of the finished buffer, translucent
-// pixels included (`render-effects.md`, "Unverified").
+/// another opaque polygon's ID and a greater depth (`render-effects.md`, "Edge marking").
+// TODO(hw-unverified): the depths are those of the finished buffer, translucent pixels included,
+// and the IDs those of the opaque pixels (`render-effects.md`, "Unverified").
 fn is_edge(work: &[WorkLine], cfg: &Resolve, pixel: &WorkPixel, x: usize, y: usize) -> bool {
     // A coordinate below 0 wraps to a huge one, which no line or column has: the border case.
     [
@@ -52,7 +52,7 @@ fn is_edge(work: &[WorkLine], cfg: &Resolve, pixel: &WorkPixel, x: usize, y: usi
     .iter()
     .any(|&(nx, ny)| {
         let (id, depth) = neighbour(work, cfg, nx, ny);
-        id != pixel.id && pixel.depth < depth
+        id != pixel.opaque_id && pixel.depth < depth
     })
 }
 
@@ -61,12 +61,12 @@ fn is_edge(work: &[WorkLine], cfg: &Resolve, pixel: &WorkPixel, x: usize, y: usi
 // TODO(hw-unverified): the exact value (`render-effects.md`, "Unverified").
 const EDGE_ALPHA: u8 = 16;
 
-/// Paints the marked edge pixel `shown` with the colour of its polygon ID. It keeps its alpha, but
+/// Paints the marked edge pixel `shown` with the colour of its opaque polygon's ID. It keeps its alpha, but
 /// with anti-aliasing on it is translucent: it lies over what the pixel held before its polygon.
 // TODO(hw-unverified): an edge pixel keeps its alpha without anti-aliasing (`render-effects.md`,
 // "Unverified").
 fn mark(shown: &mut WorkPixel, cfg: &Resolve) {
-    let edge = cfg.edge_color[usize::from(shown.id >> 3)];
+    let edge = cfg.edge_color[usize::from(shown.opaque_id >> 3)];
     (shown.color6, shown.alpha) = match (cfg.antialias, cfg.blend && shown.under_alpha != 0) {
         (false, _) => (edge, shown.alpha),
         (true, false) => (edge, EDGE_ALPHA),

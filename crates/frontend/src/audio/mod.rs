@@ -18,7 +18,7 @@ use ring::AudioRing;
 use sink::{AudioSink, NoAudio, RingSink};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use volume::Volume;
 
 /// Frames of audio the ring is kept at: one for the emu thread's jitter, one for the device's
@@ -69,6 +69,13 @@ impl AudioSink for Sink {
         match self {
             Self::Ring(sink) => sink.set_volume(volume),
             Self::None(sink) => sink.set_volume(volume),
+        }
+    }
+
+    fn missed(&self) -> Duration {
+        match self {
+            Self::Ring(sink) => sink.missed(),
+            Self::None(sink) => sink.missed(),
         }
     }
 

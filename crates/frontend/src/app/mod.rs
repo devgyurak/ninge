@@ -572,6 +572,7 @@ impl App {
         snapshot.pads_connected = self.pads_connected;
         snapshot.paused = self.paused();
         snapshot.network = self.network_status();
+        snapshot.threads_3d = self.executor.threads();
         snapshot.volume = (self.volume_shown > 0).then_some(self.volume);
         let shown = Shown::of(self.areas.is_some(), self.panel);
         snapshot

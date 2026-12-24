@@ -79,7 +79,7 @@ pub trait Pacer {
 }
 
 /// The time of `cycles` master cycles on the machine.
-fn machine_time(cycles: u64) -> Duration {
+pub fn machine_time(cycles: u64) -> Duration {
     let nanos = u128::from(cycles) * 1_000_000_000 / u128::from(MASTER_CLOCK_HZ);
     Duration::from_nanos(nanos as u64)
 }

@@ -73,6 +73,14 @@ pub enum FrameExecutor {
 }
 
 impl FrameExecutor {
+    /// How many threads draw.
+    pub fn threads(&self) -> usize {
+        match self {
+            Self::Sequential(_) => 1,
+            Self::Parallel(executor) => executor.pool.current_num_threads(),
+        }
+    }
+
     /// The sequential executor: the default of an [`crate::app::App`].
     pub fn sequential() -> Self {
         Self::Sequential(SequentialExecutor)

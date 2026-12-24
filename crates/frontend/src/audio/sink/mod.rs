@@ -6,6 +6,7 @@ use super::resample::{Resampler, trim_for_fill};
 use super::ring::AudioRing;
 use super::volume::Volume;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Takes the audio of one machine frame: interleaved stereo `i16` at the machine's output rate.
 pub trait AudioSink {
@@ -19,6 +20,11 @@ pub trait AudioSink {
 
     /// Plays what is pushed from now on at `volume`.
     fn set_volume(&mut self, _volume: Volume) {}
+
+    /// How much sound the device has asked for and not got, pauses included. It only grows.
+    fn missed(&self) -> Duration {
+        Duration::ZERO
+    }
 
     /// Handles one frame's samples. Never called with an empty slice.
     fn push(&mut self, samples: &[i16]);
@@ -39,6 +45,7 @@ impl AudioSink for NoAudio {
 #[derive(Debug)]
 pub struct RingSink {
     ring: Arc<AudioRing>,
+    device_hz: u32,
     resampler: Resampler,
     target: usize,
     /// The ring's fill when the frame started; the target before the first.
@@ -52,6 +59,7 @@ impl RingSink {
     pub fn new(ring: Arc<AudioRing>, device_hz: u32, target: usize) -> Self {
         Self {
             ring,
+            device_hz,
             resampler: Resampler::for_machine(device_hz),
             target,
             level: target,
@@ -78,6 +86,11 @@ impl AudioSink for RingSink {
 
     fn set_volume(&mut self, volume: Volume) {
         self.volume = volume;
+    }
+
+    fn missed(&self) -> Duration {
+        let nanos = u128::from(self.ring.underruns()) * 1_000_000_000;
+        Duration::from_nanos((nanos / u128::from(self.device_hz)) as u64)
     }
 
     fn push(&mut self, samples: &[i16]) {

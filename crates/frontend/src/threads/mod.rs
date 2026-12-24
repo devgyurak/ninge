@@ -18,8 +18,9 @@ use crate::audio::sink::AudioSink;
 use crate::gamepad::PadEvent;
 use crate::handoff::Handoff;
 use crate::layout::TermSize;
-use crate::pacing::{FRAME_TIME, Pacer};
+use crate::pacing::{FRAME_TIME, Pacer, machine_time};
 use crate::render::{Renderer, Snapshot};
+use crate::speed::Meter;
 use crate::transfer::ShmSink;
 use anyhow::Context as _;
 use crossterm::event::Event;
@@ -122,6 +123,8 @@ pub struct Pace<'a, P, S> {
 /// ([`App::finish`]), since no frame will come to do it and the terminal may end the program
 /// before the focus is back. The first turn after the pause tells the sink
 /// ([`AudioSink::resumed`]).
+///
+/// A [`Meter`] measures the frames, and each snapshot carries its report.
 pub fn run_emu<P: Pacer, S: AudioSink>(
     app: &mut App,
     events: &Receiver<HostEvent>,
@@ -132,9 +135,15 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
     mut sleep: impl FnMut(Duration),
 ) {
     let mut was_stopped = false;
+    let mut meter = Meter::default();
+    let fill = |app: &App, meter: &Meter, snapshot: &mut Snapshot| {
+        app.fill(snapshot);
+        snapshot.speed = meter.report();
+    };
     loop {
+        let mut began = now();
         if !app.stopped() {
-            pace.pacer.frame_started(now());
+            pace.pacer.frame_started(began);
             pace.sink.frame_started();
         }
         // A closed channel (the input thread is gone) ends nothing by itself: its guard has set
@@ -152,9 +161,10 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
                 // A failed write is not lost: the memory stays pending, and the flush at the
                 // end of the run tries again and reports it.
                 let _ = app.finish();
+                meter.paused();
             }
             if changed {
-                handoff.publish(|snapshot| app.fill(snapshot));
+                handoff.publish(|snapshot| fill(app, &meter, snapshot));
             }
             was_stopped = true;
             sleep(PAUSED_POLL);
@@ -164,9 +174,11 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             // Fills the ring again, before the pacer looks at how full it is.
             pace.sink.resumed();
             // This turn began paused, so its start was not announced above.
-            pace.pacer.frame_started(now());
+            began = now();
+            pace.pacer.frame_started(began);
             pace.sink.frame_started();
         }
+        meter.frame_started(began);
         app.step();
         if let Some(cycles) = app.frame_cycles() {
             pace.pacer.frame_ran(cycles);
@@ -175,8 +187,14 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             pace.sink.set_volume(app.volume());
             pace.sink.push(app.audio());
         }
-        handoff.publish(|snapshot| app.fill(snapshot));
-        sleep(pace.pacer.remaining(now()));
+        handoff.publish(|snapshot| fill(app, &meter, snapshot));
+        let made = now();
+        if let Some(cycles) = app.frame_cycles() {
+            let missed = pace.pacer.feeds_audio().then(|| pace.sink.missed());
+            let took = made.saturating_duration_since(began);
+            meter.frame_ran(machine_time(cycles), took, missed);
+        }
+        sleep(pace.pacer.remaining(made));
     }
 }
 

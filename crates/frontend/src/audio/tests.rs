@@ -108,3 +108,12 @@ fn given_no_device_sink_when_resumed_through_the_enum_then_it_is_still_the_dropp
     sink.resumed();
     assert!(matches!(sink, Sink::None(_)));
 }
+
+#[test]
+fn given_a_device_that_ran_dry_when_the_sink_is_asked_then_it_tells_how_much_sound_is_missing() {
+    let ring = Arc::new(AudioRing::new(1024));
+    let sink = Sink::Ring(RingSink::new(Arc::clone(&ring), 48_000, 256));
+    ring.pop_into(&mut [0; 960]);
+    assert_eq!(sink.missed(), Duration::from_millis(10));
+    assert_eq!(Sink::None(NoAudio).missed(), Duration::ZERO);
+}

@@ -37,6 +37,7 @@ pub mod savefile;
 #[cfg(unix)]
 pub mod shm;
 pub mod source;
+pub mod speed;
 pub mod start;
 pub mod term;
 pub mod threads;

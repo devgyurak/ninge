@@ -7,6 +7,7 @@ use crate::layout::TermSize;
 use crate::source::Source;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
+use std::time::Duration;
 
 fn size() -> TermSize {
     TermSize {
@@ -595,4 +596,43 @@ fn given_a_volume_key_when_drawing_then_the_panel_shows_the_volume_for_a_while()
     let later = panel_text(&mut app, &mut direct());
     let shown = [before, changed, later].map(|text| text.contains("volume 70%"));
     assert_eq!(shown, [false, true, false]);
+}
+
+/// The panel's two lines on the speed, for a run with this much silence.
+fn speed_lines(silence: Option<Duration>) -> String {
+    let report = Report {
+        percent: 87,
+        slowest: Duration::from_micros(21_340),
+        silence,
+    };
+    speed_text(Some(report), 3)
+}
+
+#[test]
+fn given_a_report_when_the_panel_is_written_then_it_says_the_speed_the_slowest_frame_and_the_gaps()
+{
+    assert_eq!(speed_lines(None), "\nspeed 87%, 21.3ms max\n3D x3");
+    assert_eq!(
+        speed_lines(Some(Duration::from_millis(120))),
+        "\nspeed 87%, 21.3ms max\nsound gaps 120ms, 3D x3"
+    );
+    assert_eq!(speed_text(None, 3), "");
+}
+
+#[test]
+fn given_a_snapshot_with_a_report_when_it_is_drawn_then_the_panel_has_the_speed_and_the_threads() {
+    let executor = crate::executor::FrameExecutor::with_threads(2).expect("a pool");
+    let mut snapshot = snapshot_of(&mut App::new(size()).with_executor(executor));
+    snapshot.speed = Some(Report {
+        percent: 87,
+        slowest: Duration::from_micros(21_340),
+        silence: None,
+    });
+    let mut terminal = Terminal::new(TestBackend::new(120, 50)).expect("test backend");
+    direct()
+        .present(&snapshot, &mut terminal, &mut Vec::new())
+        .expect("drawn");
+    let text = terminal.backend().to_string();
+    let lines = ["speed 87%, 21.3ms max", "3D x2"];
+    assert_eq!(lines.map(|line| text.contains(line)), [true; 2], "{text}");
 }

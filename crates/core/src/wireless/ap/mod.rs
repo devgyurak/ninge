@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 /// The network's name, the access point's address and the channel its frames name.
 pub(crate) const SSID: &[u8] = b"ninge";
 pub(crate) const BSSID: Address = [0x02, 0, 0, 0, 0, 0xFE];
+// TODO(hw-unverified): whether a program insists on another channel, or needs more of the TIM and
+// PS-Poll than this (`access-point.md`, "Unverified").
 const CHANNEL: u8 = 1;
 /// From one beacon to the next, in units of 1024 microseconds.
 const BEACON_UNITS: u16 = 100;
@@ -30,7 +32,8 @@ const HOST_FRAMES: usize = 256;
 const TRY_AGAIN: u64 = 1024;
 /// How often it is sent again.
 const TRIES_AGAIN: u8 = 7;
-/// Microseconds the access point waits after another frame before it sends.
+/// Microseconds the access point waits after another frame before it sends (`access-point.md`, "What
+/// waits for the station").
 const GAP: u64 = 50;
 /// The sequence number is 12 bits.
 const SEQUENCE_MASK: u16 = 0x0FFF;

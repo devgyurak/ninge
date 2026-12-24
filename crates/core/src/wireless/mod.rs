@@ -72,7 +72,7 @@ const MAY_SEND: [u16; 8] = [
     W_TXBUF_LOC2,
     W_TXBUF_LOC3,
 ];
-/// The slots W_TXBUF_RESET takes the frame from, by bit.
+/// The slots W_TXBUF_RESET takes the frame from, by bit (`wireless.md`, "Registers").
 const RESET_SLOTS: [(u16, u16); 6] = [
     (0, W_TXBUF_LOC1),
     (1, W_TXBUF_CMD),

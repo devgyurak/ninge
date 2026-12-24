@@ -339,6 +339,8 @@ impl Wireless {
         self.transmitter.sending = None;
         self.listen();
         if source != Source::Beacon {
+            // TODO(hw-unverified): after the acknowledgement, not before (`wireless.md`,
+            // "Unverified").
             self.raise(IRQ_SENT);
         }
         if !received && self.try_again(source) {

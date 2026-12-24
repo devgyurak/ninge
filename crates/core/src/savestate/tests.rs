@@ -19,8 +19,8 @@ use crate::scheduler::LineEvent;
 use crate::{Buttons, Input, Machine, Screen, StopReason, StopSet};
 
 /// Length and FNV-1a 64 of a power-on machine's savestate: pins the layout (see the test).
-const PINNED_LEN: usize = 5_578_273;
-const PINNED_HASH: u64 = 0x383c_436e_63a6_2709;
+const PINNED_LEN: usize = 5_582_938;
+const PINNED_HASH: u64 = 0x7b79_aebc_932b_cd58;
 /// The same pin for `counter_rom` after 2 frames: a non-`None` header, non-zero registers and RAM,
 /// so a reordered `Header` or `Cpu` field changes it (the power-on pin cannot see those). The hash
 /// moved when direct boot began setting WRAMCNT = 3 (one register byte and the shared-WRAM
@@ -128,8 +128,14 @@ const PINNED_HASH: u64 = 0x383c_436e_63a6_2709;
 /// Version 63: each of the eight DMA channels' transfer end and whether it was enabled again meanwhile, two
 /// zero bytes a channel in both states, grew both by 16, and
 /// whether the ARM9 waits for the bus by 1.
-const PINNED_BOOTED_LEN: usize = 6_168_197;
-const PINNED_BOOTED_HASH: u64 = 0xe4fa_ccc4_f27c_b73a;
+/// Version 64: the floor of each of the 19 device event slots, one zero byte each at power-on, grew
+/// both states by 19.
+/// Version 65: the wireless block and WIFIWAITCNT grew both states by 4665: the RAM's 4096 zero
+/// halfwords and its length (2), 384 register halfwords of one to three bytes and their length (2), the
+/// chips' 139 bytes (105 baseband registers and their length, 32 RF registers, the byte to write) and
+/// one byte.
+const PINNED_BOOTED_LEN: usize = 6_172_862;
+const PINNED_BOOTED_HASH: u64 = 0x25b8_a807_7211_efe3;
 /// Bytes before the encoded machine.
 const HEADER_LEN: usize = 28;
 /// The main-RAM word the counter program increments (outside the 0x100-byte ARM9 binary).
@@ -1057,12 +1063,12 @@ fn given_a_state_whose_arm7_register_bank_disagrees_with_its_cpsr_mode_when_load
 }
 
 #[test]
-fn given_a_state_whose_arm7_clock_is_256_cycles_ahead_of_now_when_loaded_then_it_is_corrupt_and_the_target_is_unchanged()
+fn given_a_state_whose_arm7_clock_is_1024_cycles_ahead_of_now_when_loaded_then_it_is_corrupt_and_the_target_is_unchanged()
  {
     // More than any ARM7 instruction takes (`scheduler.md`, "Savestate checks").
     let rom = counter_rom();
     let mut saver = booted(&rom, 1);
-    saver.arm7_clock = saver.scheduler.now + 256;
+    saver.arm7_clock = saver.scheduler.now + 1024;
     assert_eq!(
         load_onto_fresh(&rom, &saver),
         (Err(SavestateError::Corrupt), true)

@@ -137,7 +137,7 @@ change the data written, which is Phase 6. The data, the writes and the bugs are
 | Bits | Meaning |
 |---|---|
 | 0 | Internal speakers: 0 = off, 1 = on (initial setting 1). Headphones are not affected |
-| 1 | Wi-Fi: 0 = off, 1 = on (initial setting 0). Off disables the Wi-Fi registers |
+| 1 | Wi-Fi: 0 = off, 1 = on (initial setting 0). Off disables the Wi-Fi registers (`wireless.md`, "Power and wait states") |
 | 2-31 | Not used |
 
 Readable mask `0003h`. The register is 2 bytes wide in GBATEK's listing, next to POWCNT1 (ARM9) at

@@ -211,6 +211,9 @@ pub(crate) struct Lines {
     /// POWCNT1 bit 2 powers the rendering engine: with it clear its registers (`0400_0320h`-
     /// `0400_03BFh`) are read-only.
     pub(crate) rendering_powered: bool,
+    /// POWCNT2 bit 1 powers the wireless block: with it clear neither its registers and RAM nor
+    /// WIFIWAITCNT answer the ARM7 (`wireless.md`, "Power and wait states").
+    pub(crate) wireless_powered: bool,
 }
 
 /// The wires at power-on: the touch controller starts in power-down mode 0, so the pen output is
@@ -221,6 +224,7 @@ impl Default for Lines {
             pen_irq_enabled: true,
             geometry_powered: true,
             rendering_powered: true,
+            wireless_powered: true,
         }
     }
 }

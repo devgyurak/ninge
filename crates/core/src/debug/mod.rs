@@ -48,6 +48,7 @@ pub use crate::io::timing::Timing;
 pub use crate::rtc::{Chip, Register, Session};
 pub use crate::scheduler::{Event, EventKind, LineEvent, Scheduler};
 pub use crate::spu::{Capture, Channel, Spu};
+pub use crate::wireless::Wireless;
 
 /// One disassembled instruction: Copy and allocation-free, formatted by `Display` when drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +276,12 @@ impl<'a> Inspect<'a> {
     // No panel shows them yet: the debugger panels (the Parallel track) will add a sound panel.
     pub fn spu(&self) -> &'a Spu {
         self.machine.io.spu()
+    }
+
+    /// The ARM7's 802.11 hardware.
+    // The network panel, the last step of #386, will show it.
+    pub fn wireless(&self) -> &'a Wireless {
+        self.machine.io.wireless()
     }
 
     /// The 3D engine: DISP3DCNT, the geometry engine (its FIFO, matrices and stacks, the polygon

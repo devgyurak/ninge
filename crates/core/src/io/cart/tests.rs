@@ -9,7 +9,9 @@ use super::{
 };
 use crate::cart::protocol::chip_id;
 use crate::io::device::StateTimes;
-use crate::io::device::{Checked, Device, Effect, Fired, Signal, Signals, Width, cx_with_rom};
+use crate::io::device::{
+    Checked, Cx, Device, Effect, Fired, Lines, Signal, Signals, Width, cx_at, cx_with_rom,
+};
 use crate::io::irq::{CARD_TRANSFER_IRQ, Requests};
 
 const RESB: u32 = ROMCTRL_RESB;
@@ -369,6 +371,30 @@ fn given_an_arm7_write_when_exmemcnt_is_read_then_only_its_own_low_bits_change()
     write::<false>(&mut cart, EXMEMCNT_OFFSET, Width::Half, 0xFFFF);
     let (nine, seven) = (cart.exmemcnt9(), cart.exmemcnt7());
     assert_eq!((nine, seven), (0x0801, 0x087F));
+}
+
+/// EXMEMSTAT's word for CPU `ARM9` while the wireless block has power or not.
+fn exmem_word<const ARM9: bool>(cart: &Cart, wireless_powered: bool) -> u32 {
+    let lines = Lines {
+        wireless_powered,
+        ..Lines::default()
+    };
+    let cx = Cx { lines, ..cx_at(0) };
+    Device::<ARM9>::peek(cart, EXMEMCNT_OFFSET, Width::Word, cx)
+}
+
+#[test]
+fn given_wifiwaitcnt_when_each_cpu_reads_its_word_then_only_the_powered_arm7_sees_it() {
+    let mut cart = Cart::new();
+    let start = exmem_word::<false>(&cart, true) >> 16;
+    write::<false>(&mut cart, EXMEMCNT_OFFSET + 2, Width::Half, 0xFFFF);
+    write::<true>(&mut cart, EXMEMCNT_OFFSET + 2, Width::Half, 0);
+    let seen = [
+        exmem_word::<false>(&cart, true) >> 16,
+        exmem_word::<false>(&cart, false) >> 16,
+        exmem_word::<true>(&cart, true) >> 16,
+    ];
+    assert_eq!((start, seen), (0x30, [0x3F, 0, 0]));
 }
 
 #[test]

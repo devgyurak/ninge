@@ -37,6 +37,7 @@ use crate::gpu3d::Gpu3d;
 use crate::input::{Input, Touch};
 use crate::scheduler::{EventKind, Scheduler};
 use crate::spu::Spu;
+use crate::wireless::Wireless;
 use cart::Cart;
 use device::{
     Checked, Cx, Device, Effect, Fired, Lines, Signal, Signals, SlotMask, Width, Written,
@@ -95,6 +96,8 @@ registry! {
         rtc: Rtc = Rtc::new() => [Port::Rtc],
         /// The ARM7's sound and capture registers (`sound-registers.md`).
         spu / spu_mut: Spu = Spu::new() => [Port::Spu],
+        /// The ARM7's 802.11 hardware (`wireless.md`).
+        wireless: Wireless = Wireless::new() => [Port::Wireless],
     }
     each {
         /// Each CPU's interrupt controller: the same addresses, separate state (`interrupts.md`).
@@ -172,6 +175,7 @@ impl Io {
             pen_irq_enabled: self.spi.pen_irq_enabled(),
             geometry_powered: self.gpu2d.geometry_engine_on(),
             rendering_powered: self.gpu2d.rendering_engine_on(),
+            wireless_powered: self.power.wireless_on(),
         }
     }
 

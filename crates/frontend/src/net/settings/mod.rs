@@ -24,6 +24,9 @@ const MAC_LEN: usize = 6;
 #[derive(Debug)]
 pub struct SettingsFile {
     path: PathBuf,
+    /// The console's address, which stays what it was: a program can write over the one in the
+    /// firmware, and a machine refuses one that is not of the right kind.
+    address: [u8; MAC_LEN],
     flusher: SaveFlusher,
 }
 
@@ -62,6 +65,7 @@ impl SettingsFile {
             })?;
         Ok(Self {
             path,
+            address: address_in(machine),
             flusher: SaveFlusher::new(machine.firmware_generation()),
         })
     }
@@ -71,6 +75,7 @@ impl SettingsFile {
     pub(crate) fn behind(path: PathBuf, machine: &Machine) -> Self {
         Self {
             path,
+            address: address_in(machine),
             flusher: SaveFlusher::new(machine.firmware_generation().wrapping_sub(1)),
         }
     }
@@ -93,7 +98,9 @@ impl SettingsFile {
     }
 
     fn write(&mut self, machine: &Machine) -> io::Result<()> {
-        match write_atomic(&self.path, &machine.network_settings()) {
+        let mut settings = machine.network_settings();
+        settings[..MAC_LEN].copy_from_slice(&self.address);
+        match write_atomic(&self.path, &settings) {
             Ok(()) => {
                 self.flusher.wrote(machine.firmware_generation());
                 Ok(())
@@ -104,6 +111,12 @@ impl SettingsFile {
             }
         }
     }
+}
+
+/// The hardware address in the machine's firmware.
+fn address_in(machine: &Machine) -> [u8; MAC_LEN] {
+    let settings = machine.network_settings();
+    std::array::from_fn(|i| settings[i])
 }
 
 /// A number that differs from run to run. The standard library seeds its hash maps with one, which

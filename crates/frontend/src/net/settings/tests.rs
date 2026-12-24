@@ -35,14 +35,22 @@ fn left(byte: u8) -> Vec<u8> {
     settings
 }
 
-/// A file whose machine has settings it does not hold.
+/// A file whose machine has settings it does not hold, another address included.
 fn changed(folder: &Folder) -> (SettingsFile, Machine) {
     let mut machine = Machine::new();
-    SettingsFile::open(folder.file(), &mut machine).expect("a new file");
+    let mut file = SettingsFile::open(folder.file(), &mut machine).expect("a new file");
     machine
         .insert_network_settings(&left(7))
         .expect("the settings are valid");
-    (SettingsFile::behind(folder.file(), &machine), machine)
+    // The counter counts what a program writes; this stands for one write.
+    file.flusher = SaveFlusher::new(machine.firmware_generation().wrapping_sub(1));
+    (file, machine)
+}
+
+/// The address and the slots the file in `folder` holds.
+fn held(folder: &Folder) -> (Vec<u8>, Vec<u8>) {
+    let kept = std::fs::read(folder.file()).expect("it was made");
+    (kept[..MAC_LEN].to_vec(), kept[MAC_LEN..].to_vec())
 }
 
 #[test]
@@ -98,9 +106,9 @@ fn given_changed_settings_when_the_firmware_is_still_for_a_second_then_the_file_
     let folder = Folder::new("change");
     let (mut file, machine) = changed(&folder);
     wait(&mut file, &machine, QUIET_FRAMES - 1);
-    assert_ne!(std::fs::read(folder.file()).expect("it was made"), left(7));
+    assert_ne!(held(&folder).1, left(7)[MAC_LEN..]);
     wait(&mut file, &machine, 2);
-    assert_eq!(std::fs::read(folder.file()).expect("it was made"), left(7));
+    assert_eq!(held(&folder).1, left(7)[MAC_LEN..]);
 }
 
 #[test]
@@ -108,7 +116,17 @@ fn given_changed_settings_when_the_run_ends_then_the_file_has_them() {
     let folder = Folder::new("end");
     let (mut file, machine) = changed(&folder);
     assert!(file.finish(&machine).is_ok());
-    assert_eq!(std::fs::read(folder.file()).expect("it was made"), left(7));
+    assert_eq!(held(&folder).1, left(7)[MAC_LEN..]);
+}
+
+#[test]
+fn given_an_address_a_program_wrote_over_when_the_file_is_written_then_it_keeps_its_own() {
+    let folder = Folder::new("address");
+    let (mut file, machine) = changed(&folder);
+    let own = held(&folder).0;
+    assert!(file.finish(&machine).is_ok());
+    assert_eq!(held(&folder).0, own);
+    assert_ne!(own, left(7)[..MAC_LEN]);
 }
 
 #[test]

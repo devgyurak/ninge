@@ -369,3 +369,50 @@ fn given_sleeps_that_end_late_when_a_wait_is_taken_in_steps_then_it_ends_within_
     assert!(sleeps < 10, "{sleeps}");
     assert_eq!(stepped(Duration::ZERO), (Duration::ZERO, 0));
 }
+
+/// How long after a frame's start the next is due at `speed`, with the pacer of `pacing`.
+fn wait_at_speed(mut pacing: impl Pacer, speed: GameSpeed) -> Duration {
+    let now = Instant::now();
+    pacing.frame_started(now);
+    pacing.set_speed(speed);
+    pacing.frame_ran(FRAME_CYCLES);
+    let first = pacing.remaining(now);
+    // The next frame is timed at that speed too, before it is known how long it is.
+    pacing.frame_started(now + first);
+    let second = pacing.remaining(now + first);
+    // The clock may count in steps of some nanoseconds.
+    assert!(
+        second.abs_diff(first) < Duration::from_micros(1),
+        "{second:?}"
+    );
+    first
+}
+
+#[test]
+fn given_a_speed_when_frames_are_paced_then_each_lasts_as_much_shorter_or_longer() {
+    let double = GameSpeed::DOUBLE;
+    let half = GameSpeed::NORMAL.slower();
+    let ring = ring(TARGET, 0);
+    let frame = |speed| wait_at_speed(FramePacer::new(Instant::now()), speed);
+    let audio = |speed| wait_at_speed(audio_pacer(&ring), speed);
+    // The clock may count in steps of some nanoseconds: 8.35 ms, and 33.43.
+    let close = |waits: [Duration; 2]| waits.map(|wait| wait.as_micros() / 10);
+    assert_eq!(close([double, half].map(frame)), [835, 3_343]);
+    assert_eq!(close([double, half].map(audio)), [835, 3_343]);
+}
+
+#[test]
+fn given_a_speed_when_the_device_fails_then_the_run_keeps_it() {
+    let ring = ring(TARGET, 0);
+    let failed = Arc::new(AtomicBool::new(false));
+    let now = Instant::now();
+    let mut pacing = Pacing::audio(audio_pacer(&ring), Arc::clone(&failed), now);
+    pacing.frame_started(now);
+    pacing.set_speed(GameSpeed::DOUBLE);
+    failed.store(true, Ordering::Release);
+    pacing.frame_started(now);
+    assert_eq!(
+        (pacing.feeds_audio(), pacing.remaining(now)),
+        (false, FRAME_TIME / 2)
+    );
+}

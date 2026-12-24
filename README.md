@@ -150,11 +150,17 @@ homebrew you built yourself; it ships no ROMs and never needs a BIOS or firmware
 | Microphone | `M`, held, is blowing into it | |
 | Volume | `-` and `=`, 5% a press | |
 | Lid | `` ` `` closes and opens it | |
+| Game speed | `[` slower, `]` faster: 0.5x to 4x. `\` goes back to normal, and to the last speed again | |
 
 These are the defaults. To change them, run `ninge` without a ROM and press Enter on **Controls**:
-each control can have another key and another gamepad button, the microphone and the lid too. They
+each control can have another key and another gamepad button, the microphone, the lid and the speed
+too. They
 are kept in `ninge/controls.conf` in `~/Library/Application Support` (macOS) or `~/.config`
 (Linux), as lines such as `key.a = X` and `pad.a = East`, and hold for every run.
+
+At another speed the sound is played faster or slower too, so its pitch changes. A computer that cannot
+reach the speed runs as fast as it can; the panel shows what it reaches. Online services may time
+out while a program runs faster than normal.
 
 A cartridge's save is kept in a file beside the ROM, with the extension `.sav`; `--save PATH`
 names another file, and `--save-type TYPE` names the save chip when detecting it gets it

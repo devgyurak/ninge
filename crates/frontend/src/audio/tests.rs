@@ -117,3 +117,56 @@ fn given_a_device_that_ran_dry_when_the_sink_is_asked_then_it_tells_how_much_sou
     assert_eq!(sink.missed(), Duration::from_millis(10));
     assert_eq!(Sink::None(NoAudio).missed(), Duration::ZERO);
 }
+
+/// Runs 600 frames at `speed` with a sink and a pacer on one ring, on a host that takes `cost` for
+/// each. The device takes 512 pairs at a time. Returns the pairs it missed, and how many times as
+/// fast as the real machine the run was, in percent.
+fn run_at(speed: GameSpeed, cost: Duration) -> (u64, u128) {
+    const LUMP: u32 = 512;
+    let output = device_output();
+    let ring = Arc::clone(&output.0);
+    prefill(&ring, target_pairs(48_000));
+    let start = Instant::now();
+    let (mut pacing, mut sink) = paced(Some(output), start);
+    let lump_time = Duration::from_secs(1) * LUMP / 48_000;
+    let (mut now, mut lumps) = (Duration::ZERO, 0);
+    for _ in 0..600 {
+        pacing.frame_started(start + now);
+        sink.frame_started();
+        pacing.set_speed(speed);
+        sink.set_speed(speed);
+        now += cost;
+        while lump_time * (lumps + 1) <= now {
+            lumps += 1;
+            ring.pop_into(&mut [0; LUMP as usize * 2]);
+        }
+        pacing.frame_ran(ninge_core::FRAME_CYCLES);
+        sink.push(&[0; 547 * 2]);
+        now += pacing.remaining(start + now);
+    }
+    let percent = (FRAME_TIME * 600).as_micros() * 100 / now.as_micros();
+    (ring.underruns(), percent)
+}
+
+#[test]
+fn given_a_host_that_is_fast_enough_when_a_speed_is_asked_for_then_it_is_kept_without_gaps() {
+    let speeds = [
+        GameSpeed::NORMAL.slower(),
+        GameSpeed::NORMAL,
+        GameSpeed::DOUBLE,
+    ];
+    let ran = speeds.map(|speed| run_at(speed, Duration::from_millis(4)));
+    let close = ran.map(|(_, percent)| percent);
+    assert_eq!(ran.map(|(missed, _)| missed), [0; 3]);
+    assert!((49..=51).contains(&close[0]), "{close:?}");
+    assert!((99..=101).contains(&close[1]), "{close:?}");
+    assert!((195..=205).contains(&close[2]), "{close:?}");
+}
+
+#[test]
+fn given_a_host_that_is_too_slow_for_the_speed_when_it_runs_then_the_sound_has_no_gaps() {
+    let fastest = GameSpeed::DOUBLE.faster().faster();
+    let (missed, percent) = run_at(fastest, Duration::from_millis(6));
+    // 16.7 ms of the machine in every 6 are 278%, all the host can do.
+    assert_eq!((missed, percent), (0, 278));
+}

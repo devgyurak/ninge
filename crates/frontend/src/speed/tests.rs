@@ -114,3 +114,38 @@ fn given_a_machine_that_is_shut_down_when_a_second_is_over_then_there_is_no_repo
     meter.frame_started(start + ms(1500));
     assert_eq!(meter.report(), None);
 }
+
+/// Each speed one comes to by `step` from `speed`, in percent, until it stays the same.
+fn steps(speed: GameSpeed, step: fn(GameSpeed) -> GameSpeed) -> Vec<u32> {
+    let next = |speed: &GameSpeed| Some(step(*speed)).filter(|next| next != speed);
+    std::iter::successors(Some(speed), next)
+        .map(GameSpeed::percent)
+        .collect()
+}
+
+#[test]
+fn given_the_normal_speed_when_changed_step_by_step_then_it_goes_to_the_ends_and_stays_there() {
+    assert_eq!(
+        steps(GameSpeed::NORMAL, GameSpeed::faster),
+        [100, 150, 200, 300, 400]
+    );
+    assert_eq!(steps(GameSpeed::NORMAL, GameSpeed::slower), [100, 50]);
+}
+
+#[test]
+fn given_speeds_when_shown_then_they_are_factors() {
+    let speeds = [
+        GameSpeed::NORMAL.slower(),
+        GameSpeed::NORMAL.faster(),
+        GameSpeed::DOUBLE,
+    ];
+    assert_eq!(
+        speeds.map(|speed| speed.to_string()),
+        ["0.5x", "1.5x", "2x"]
+    );
+    let frame = Duration::from_millis(12);
+    assert_eq!(
+        speeds.map(|speed| speed.lasts(frame).as_millis()),
+        [24, 8, 6]
+    );
+}

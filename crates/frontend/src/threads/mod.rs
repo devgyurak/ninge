@@ -105,6 +105,10 @@ pub struct Pace<'a, P, S> {
     pub sink: &'a mut S,
 }
 
+/// The shortest time between two pictures while the machine runs faster than normal: every second
+/// frame at twice the speed, every third at four times.
+const FAST_PICTURES: Duration = Duration::from_millis(10);
+
 /// Runs frames until the user quits, the program shuts the console down, or `stop` is set.
 ///
 /// At the start of each frame it applies every event queued since the last one, so input is never
@@ -124,6 +128,9 @@ pub struct Pace<'a, P, S> {
 /// before the focus is back. The first turn after the pause tells the sink
 /// ([`AudioSink::resumed`]).
 ///
+/// The machine runs at [`App::speed`]. Above the normal speed frames come faster than a terminal can
+/// show them, so only every so many are published ([`FAST_PICTURES`]).
+///
 /// A [`Meter`] measures the frames, and each snapshot carries its report.
 pub fn run_emu<P: Pacer, S: AudioSink>(
     app: &mut App,
@@ -136,6 +143,8 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
 ) {
     let mut was_stopped = false;
     let mut meter = Meter::default();
+    // When the last frame that was published started.
+    let mut published = None;
     let fill = |app: &App, meter: &Meter, snapshot: &mut Snapshot| {
         app.fill(snapshot);
         snapshot.speed = meter.report();
@@ -179,6 +188,9 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             pace.sink.frame_started();
         }
         meter.frame_started(began);
+        let speed = app.speed();
+        pace.pacer.set_speed(speed);
+        pace.sink.set_speed(speed);
         app.step();
         if let Some(cycles) = app.frame_cycles() {
             pace.pacer.frame_ran(cycles);
@@ -187,7 +199,11 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             pace.sink.set_volume(app.volume());
             pace.sink.push(app.audio());
         }
-        handoff.publish(|snapshot| fill(app, &meter, snapshot));
+        let recent = |shown: Instant| began.saturating_duration_since(shown) < FAST_PICTURES;
+        if speed.percent() <= 100 || !published.is_some_and(recent) {
+            published = Some(began);
+            handoff.publish(|snapshot| fill(app, &meter, snapshot));
+        }
         let made = now();
         if let Some(cycles) = app.frame_cycles() {
             let missed = pace.pacer.feeds_audio().then(|| pace.sink.missed());

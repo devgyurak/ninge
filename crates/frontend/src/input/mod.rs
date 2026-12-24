@@ -111,10 +111,9 @@ impl Keys {
     /// Takes a key event: a press holds the key (and a press of the lid key toggles the lid), a
     /// release lets it go. A repeat changes nothing; a legacy terminal sends its repeats as
     /// presses, which renew the hold. A key with Ctrl, Alt or Super is not the player's.
-    pub fn handle(&mut self, event: &KeyEvent) {
-        let Some(key) = self.bindings.control(plain(event.code)) else {
-            return;
-        };
+    /// Returns the control whose key went down.
+    pub fn handle(&mut self, event: &KeyEvent) -> Option<Control> {
+        let key = self.bindings.control(plain(event.code))?;
         match event.kind {
             // A release is honored whatever the modifiers are now: Ctrl may have gone down after
             // the key did, and the key must not stay held.
@@ -123,17 +122,20 @@ impl Keys {
             KeyEventKind::Press => {
                 let others = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER;
                 if event.modifiers.intersects(others) {
-                    return;
+                    return None;
                 }
                 // The lid toggles on the press that finds it up, so a key's repeats that come
                 // within the hold do not flip it back and forth. A hold that has run out before
                 // the first repeat (see the module doc) lets that repeat toggle it again.
-                if key == Control::Lid && self.held[key.index()] == Hold::Up {
+                let was_up = self.held[key.index()] == Hold::Up;
+                if key == Control::Lid && was_up {
                     self.toggle_lid();
                 }
                 self.held[key.index()] = Hold::pressed(self.release_reported);
+                return was_up.then_some(key);
             }
         }
+        None
     }
 
     /// Lets every key go, as when the terminal loses focus: the release of a key held while the

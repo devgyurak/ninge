@@ -1,8 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
-//! How well a run keeps up with the machine it emulates, for the debugger panel: its speed, the
-//! frame that took longest, and how much sound the device went without.
+//! How fast a run goes. [`GameSpeed`] is what the user asked for; [`Meter`] measures, for the debugger
+//! panel, what the run makes of it: its speed, the frame that took longest, and how much sound the
+//! device went without.
+
+use std::fmt;
 
 use std::time::{Duration, Instant};
+
+/// How fast the machine runs against the real one. It changes only when frames start and how their
+/// sound is played: what the machine computes is the same at every speed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameSpeed {
+    percent: u32,
+}
+
+/// The speeds one can go through, in percent.
+const SPEEDS: [u32; 6] = [50, 100, 150, 200, 300, 400];
+
+impl GameSpeed {
+    /// The machine's own speed.
+    pub const NORMAL: Self = Self { percent: 100 };
+    /// Twice that.
+    pub const DOUBLE: Self = Self { percent: 200 };
+
+    /// The speed in percent of the machine's own.
+    pub const fn percent(self) -> u32 {
+        self.percent
+    }
+
+    /// The next faster speed, or this one when it is the fastest.
+    #[must_use]
+    pub fn faster(self) -> Self {
+        let next = SPEEDS.into_iter().find(|percent| *percent > self.percent);
+        next.map_or(self, |percent| Self { percent })
+    }
+
+    /// The next slower speed, or this one when it is the slowest.
+    #[must_use]
+    pub fn slower(self) -> Self {
+        let mut below = SPEEDS.into_iter().rev();
+        let next = below.find(|percent| *percent < self.percent);
+        next.map_or(self, |percent| Self { percent })
+    }
+
+    /// How long `machine`, a time on the machine, lasts for the user.
+    #[must_use]
+    pub fn lasts(self, machine: Duration) -> Duration {
+        machine * 100 / self.percent
+    }
+}
+
+impl Default for GameSpeed {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
+
+/// As a factor: `2x`, `1.5x`.
+impl fmt::Display for GameSpeed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x", f64::from(self.percent) / 100.0)
+    }
+}
 
 /// How much of the run a report covers: long enough to read, short enough to show a bad moment.
 pub const WINDOW: Duration = Duration::from_secs(1);
@@ -13,7 +72,7 @@ pub struct Report {
     /// The machine's time over the host's in the last [`WINDOW`], in percent: 100 is full speed.
     pub percent: u32,
     /// The longest a frame of that window took to make, without the wait for the next. Over a
-    /// frame's 16.7 ms the picture or the sound may stutter.
+    /// frame's 16.7 ms (at the machine's own speed) the picture or the sound may stutter.
     pub slowest: Duration,
     /// The sound the device asked for and did not get since the run started, pauses apart. `None`
     /// without a device; once a device has failed it stays at what it was then.

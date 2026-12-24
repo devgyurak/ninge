@@ -1633,3 +1633,49 @@ fn given_a_pause_of_two_minutes_when_a_second_has_run_after_it_then_the_report_l
     // Nine gaps before the pause and 30 after it.
     assert_eq!(half_speed_run(44, &pause), half_speed(390));
 }
+
+/// What a run of 120 frames on a host that takes no time for them comes to when `keys` are pressed
+/// before it: how long it lasts in ms, and how many pictures it hands over.
+fn run_after(keys: &str) -> (u128, usize) {
+    let (tx, rx) = channel();
+    let start = Instant::now();
+    let clock = Cell::new(start);
+    let handoff = Handoff::new(Snapshot::default);
+    let mut app = smoke_app();
+    keys.chars().for_each(|c| {
+        apply_host_event(&mut app, key(KeyCode::Char(c), KeyEventKind::Press));
+        apply_host_event(&mut app, key(KeyCode::Char(c), KeyEventKind::Release));
+    });
+    let (mut turns, mut pictures) = (0, 0);
+    run_emu(
+        &mut app,
+        &rx,
+        &handoff,
+        &mut Pace {
+            pacer: &mut FramePacer::new(start),
+            sink: &mut NoAudio,
+        },
+        &AtomicBool::new(false),
+        || clock.get(),
+        |wait| {
+            clock.set(clock.get() + wait);
+            pictures += usize::from(handoff.take(Duration::ZERO, |_| ()).is_some());
+            turns += 1;
+            [Action::Quit]
+                .iter()
+                .filter(|_| turns == 120)
+                .for_each(|quit| tx.send(HostEvent::Action(*quit)).expect("receiver"));
+        },
+    );
+    ((clock.get() - start).as_millis(), pictures)
+}
+
+#[test]
+fn given_a_speed_when_frames_run_then_they_take_that_much_less_time_and_not_all_are_shown() {
+    // 120 frames of 16.7 ms are 2005 ms.
+    assert_eq!(run_after(""), (2005, 120));
+    assert_eq!(run_after("["), (4011, 120));
+    assert_eq!(run_after("]"), (1337, 120));
+    assert_eq!(run_after("]]"), (1002, 60));
+    assert_eq!(run_after("]]]]"), (501, 40));
+}

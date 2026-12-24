@@ -636,3 +636,22 @@ fn given_a_snapshot_with_a_report_when_it_is_drawn_then_the_panel_has_the_speed_
     let lines = ["speed 87%, 21.3ms max", "3D x2"];
     assert_eq!(lines.map(|line| text.contains(line)), [true; 2], "{text}");
 }
+
+#[test]
+fn given_a_speed_other_than_normal_when_drawn_then_the_panel_says_it() {
+    let mut app = App::new(size());
+    let normal = drawn(&snapshot_of(&mut app));
+    app.apply(Action::Key(KeyEvent::from(KeyCode::Char(']'))));
+    let faster = drawn(&snapshot_of(&mut app));
+    assert!(!normal.contains("running at"), "{normal}");
+    assert!(faster.contains("running at 1.5x"), "{faster}");
+}
+
+/// What a terminal shows of `snapshot`.
+fn drawn(snapshot: &Snapshot) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(120, 50)).expect("test backend");
+    direct()
+        .present(snapshot, &mut terminal, &mut Vec::new())
+        .expect("drawn");
+    terminal.backend().to_string()
+}

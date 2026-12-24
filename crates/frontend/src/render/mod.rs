@@ -12,7 +12,7 @@ use crate::kitty;
 use crate::layout::Areas;
 use crate::net::Status;
 use crate::placeholder::ScreenImage;
-use crate::speed::Report;
+use crate::speed::{GameSpeed, Report};
 use crate::transfer::{NoShm, ShmSink, Transfer};
 use crate::wireframe::Wireframe;
 use anyhow::anyhow;
@@ -60,6 +60,8 @@ pub struct Snapshot {
     pub speed: Option<Report>,
     /// How many threads draw 3D.
     pub threads_3d: usize,
+    /// How fast the user has the machine run.
+    pub game_speed: GameSpeed,
     /// What the debugger panels show, filled on the emu thread from `Inspect`.
     pub debug: DebugView,
 }
@@ -290,6 +292,10 @@ impl<S: ShmSink> Renderer<S> {
             Some(volume) => format!("\nvolume {volume}"),
             None => String::new(),
         };
+        let game_speed_note = match snapshot.game_speed {
+            GameSpeed::NORMAL => String::new(),
+            speed => format!("\nrunning at {speed}"),
+        };
         let debug = &snapshot.debug;
         let broken_note = if debug.broken { "\nBREAK" } else { "" };
         let title = |panel: Panel, name: &str| match debug.panel.panel == panel {
@@ -298,7 +304,7 @@ impl<S: ShmSink> Renderer<S> {
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "{}{speed_note}{note}{keys_note}{cursor_note}{pad_note}{network_note}{volume_note}{paused_note}{broken_note}\n{}",
+                "{}{speed_note}{note}{keys_note}{cursor_note}{pad_note}{network_note}{volume_note}{game_speed_note}{paused_note}{broken_note}\n{}",
                 self.transfer.label(),
                 registers_text(debug)
             ))

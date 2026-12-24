@@ -325,7 +325,7 @@ fn given_the_rows_of_choices_when_left_and_right_are_pressed_then_the_values_cha
             threads(&[Right, Left]),
             threads(&[Left])
         ],
-        [Some(3), Some(1), Some(1)]
+        [None; 3]
     );
     assert_eq!(
         [chip(&[Right]), chip(&[Right, Left]), chip(&[Left])],

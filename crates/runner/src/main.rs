@@ -69,7 +69,7 @@ fn exit_code(error: &RunnerError) -> u8 {
         RunnerError::Usage(_) => 2,
         RunnerError::Rom(_) => 3,
         RunnerError::Save(_) => 4,
-        RunnerError::Log(_) | RunnerError::LogMismatch(_) => 5,
+        RunnerError::Log(_) | RunnerError::LogMismatch(_) | RunnerError::NetworkSettings(_) => 5,
         RunnerError::Io { .. } | RunnerError::Write { .. } | RunnerError::Suite(_) => 1,
     }
 }

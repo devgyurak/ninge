@@ -13,6 +13,7 @@ use crate::io::timing::MAX_FRAME_LINES;
 use crate::scheduler::{EventKind, LINE_CYCLES, LineEvent, Round, Scheduler};
 use crate::spi::{NetworkSettingsError, network_settings};
 use crate::spu::OUTPUT_SAMPLE_CYCLES;
+use crate::wireless::Station;
 use serde::{Deserialize, Serialize};
 
 /// Width of each screen in pixels (`docs/hw/display.md`).
@@ -649,6 +650,11 @@ impl Machine {
         self.io.with_wireless(&mut self.scheduler, |wireless, now| {
             wireless.set_access_point(on, now);
         });
+    }
+
+    /// How far the program has joined the access point's network, or `None` when it is off.
+    pub fn station(&self) -> Option<Station> {
+        self.io.wireless().station()
     }
 
     /// The Ethernet frames, without check sequences, the program sent to the network in the last frame,

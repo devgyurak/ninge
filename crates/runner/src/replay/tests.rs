@@ -27,6 +27,7 @@ fn header_for(rom: &[u8]) -> LogHeader {
         rom_crc: rom_crc(rom),
         save_type: SaveType::None,
         save_hash: input_log::save_hash(&[]),
+        network: None,
     }
 }
 
@@ -36,7 +37,7 @@ fn log_text(rom: &[u8], inputs: &[Input]) -> String {
         .iter()
         .enumerate()
         .fold(encode_header(&header_for(rom)), |text, (index, input)| {
-            text + &encode_frame(index as u32 + 1, input)
+            text + &encode_frame(index as u32 + 1, input, &[])
         })
 }
 
@@ -179,7 +180,7 @@ fn given_a_log_recorded_for_another_rom_when_replayed_then_the_rom_is_named() {
         rom_crc: crc ^ 1,
         ..header_for(&rom)
     };
-    let text = encode_header(&header) + &encode_frame(1, &Input::new());
+    let text = encode_header(&header) + &encode_frame(1, &Input::new(), &[]);
     assert_eq!(
         mismatch_of(replay(rom, &text, None, None)),
         Some(MismatchError::Rom {
@@ -220,7 +221,7 @@ fn given_a_log_that_began_with_a_save_when_replayed_with_the_same_bytes_then_it_
         save_hash: input_log::save_hash(&blank),
         ..header_for(&rom)
     };
-    let text = encode_header(&header) + &encode_frame(1, &Input::new());
+    let text = encode_header(&header) + &encode_frame(1, &Input::new(), &[]);
     assert_eq!(
         replay(rom, &text, None, Some(blank)).unwrap().report.frames,
         1
@@ -396,4 +397,54 @@ fn given_a_rom_mismatch_when_displayed_then_the_message_has_no_save_hint() {
         .unwrap_err()
         .to_string();
     assert!(!message.contains("--save"));
+}
+
+// ---- A run that had a network ----
+
+/// A replay of `frames` empty frames of a run that had `settings`, and `net` in its second line.
+fn network_replay(settings: Vec<u8>, net: &[Vec<u8>]) -> Result<Replay, RunnerError> {
+    let rom = keypad_rom();
+    let header = LogHeader {
+        network: Some(settings),
+        ..header_for(&rom)
+    };
+    let text = encode_header(&header)
+        + &encode_frame(1, &Input::new(), &[])
+        + &encode_frame(2, &Input::new(), net);
+    Replay::begin(rom, &text, None)
+}
+
+fn network_settings(first: u8) -> Vec<u8> {
+    let mut settings = Machine::new().network_settings();
+    settings[0] = first;
+    settings[5] = 0x77;
+    settings
+}
+
+#[test]
+fn given_a_log_with_a_network_when_replayed_then_the_machine_has_its_settings_and_access_point() {
+    let mut replay = network_replay(network_settings(0x02), &[vec![0xFF; 60]]).expect("it fits");
+    replay.run(None);
+    let machine = replay.machine();
+    assert_eq!(machine.network_settings(), network_settings(0x02));
+    assert_eq!(machine.station(), Some(ninge_core::Station::Unknown));
+}
+
+#[test]
+fn given_a_log_with_no_network_when_replayed_then_the_access_point_is_off() {
+    assert_eq!(begin(&[Input::new()]).machine().station(), None);
+}
+
+#[test]
+fn given_a_log_with_settings_no_machine_takes_when_replayed_then_it_is_refused() {
+    let refused = network_replay(network_settings(0x01), &[])
+        .err()
+        .map(|error| error.to_string());
+    assert_eq!(
+        refused.as_deref(),
+        Some(
+            "the input log was refused: the MAC address in the network settings is not a locally \
+             administered one"
+        )
+    );
 }

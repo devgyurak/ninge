@@ -10,6 +10,7 @@
 use crate::cart::SaveType;
 use crate::input::{Buttons, Input, Touch};
 use crate::savestate::fnv1a64;
+use std::collections::BTreeMap;
 
 /// The format version this build reads and writes. A log of another version is refused.
 pub const FORMAT_VERSION: u32 = 1;
@@ -37,7 +38,7 @@ const BUTTON_NAMES: [(&str, Buttons); 12] = [
 ];
 
 /// What a log belongs to: the program and the save memory it started with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogHeader {
     /// The ROM's header CRC16 (`Header::crc`). Never the ROM's name, path, or bytes.
     pub rom_crc: u16,
@@ -45,7 +46,14 @@ pub struct LogHeader {
     pub save_type: SaveType,
     /// [`save_hash`] of the save memory as the machine held it before frame 1.
     pub save_hash: u64,
+    /// The network settings the run started with (`Machine::network_settings`) if the access point
+    /// was on, else `None`.
+    pub network: Option<Vec<u8>>,
 }
+
+/// The Ethernet frames that arrived from the network before each frame of a run, by the frame's number
+/// (1 for the first). A frame before which none arrived has no entry.
+pub type Arrivals = BTreeMap<u32, Vec<Vec<u8>>>;
 
 /// Why a log was refused. `line` is the 1-based line of the text, comments and blanks included.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -107,6 +115,9 @@ pub enum LogErrorKind {
     /// A frame line that does not start with `f=<n>`.
     #[error("a frame line starts with `f=<n>`")]
     MissingFrameNumber,
+    /// Frames arrived from the network in a run whose header says it had none.
+    #[error("a frame has `net=` but the header has not")]
+    NetworkOff,
     /// A frame number that is not the previous one plus one.
     #[error("frame number {found} where {expected} is next")]
     FrameOutOfOrder {
@@ -187,20 +198,28 @@ pub fn save_hash(save_data: &[u8]) -> u64 {
 
 /// The header line, newline included.
 pub fn encode_header(header: &LogHeader) -> String {
+    let network = header.network.iter().map(|settings| encode_bytes(settings));
+    let network: String = network.map(|digits| format!(" net={digits}")).collect();
     format!(
-        "{MAGIC} {FORMAT_VERSION} rom={:04x} save={}:{:016x}\n",
+        "{MAGIC} {FORMAT_VERSION} rom={:04x} save={}:{:016x}{network}\n",
         header.rom_crc,
         header.save_type.name(),
         header.save_hash
     )
 }
 
-/// The line for frame `number` (1 for the first), newline included. A field at its default is
+/// Bytes as lowercase hex digits.
+fn encode_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The line for frame `number` (1 for the first), newline included: the input it was run with, and the
+/// Ethernet frames that `arrived` from the network before it, in order. A field at its default is
 /// left out, so a frame with nothing happening is just `f=<n>`. A touch below the last row is
 /// written as the last row, so that whatever this writes the reader accepts (the format holds
 /// y 0-191). That is also what a machine latches for it ([`Touch::MAX_Y`]), so the live run and
 /// the replay of what this wrote agree for any host.
-pub fn encode_frame(number: u32, input: &Input) -> String {
+pub fn encode_frame(number: u32, input: &Input, arrived: &[Vec<u8>]) -> String {
     let mut line = format!("f={number}");
     if input.buttons.bits() != 0 {
         let names: Vec<&str> = BUTTON_NAMES
@@ -222,17 +241,21 @@ pub fn encode_frame(number: u32, input: &Input) -> String {
     if input.wall_time != 0 {
         line.push_str(&format!(" wall={}", input.wall_time));
     }
+    if !arrived.is_empty() {
+        let frames: Vec<String> = arrived.iter().map(|frame| encode_bytes(frame)).collect();
+        line.push_str(&format!(" net={}", frames.join(",")));
+    }
     line.push('\n');
     line
 }
 
 /// What one line of a log said.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogLine {
     /// The header.
     Header(LogHeader),
-    /// A frame's input.
-    Frame(Input),
+    /// A frame's input, and the Ethernet frames that arrived before it.
+    Frame(Input, Vec<Vec<u8>>),
 }
 
 /// A line-by-line reader: feed it the lines of a log in order. It keeps what the next line needs
@@ -241,6 +264,7 @@ pub enum LogLine {
 pub struct LogReader {
     line: usize,
     header_seen: bool,
+    network: bool,
     next_frame: u32,
 }
 
@@ -266,14 +290,16 @@ impl LogReader {
             kind,
         };
         if self.header_seen {
-            parse_frame(text, self.next_frame).map_err(at).map(|input| {
+            let frame = parse_frame(text, self.next_frame, self.network);
+            frame.map_err(at).map(|(input, arrived)| {
                 // A log of 2^32 frames is out of reach; saturating keeps the reader total.
                 self.next_frame = self.next_frame.saturating_add(1);
-                Some(LogLine::Frame(input))
+                Some(LogLine::Frame(input, arrived))
             })
         } else {
             parse_header(text).map_err(at).map(|header| {
                 self.header_seen = true;
+                self.network = header.network.is_some();
                 self.next_frame = 1;
                 Some(LogLine::Header(header))
             })
@@ -288,6 +314,8 @@ pub struct ParsedLog {
     pub header: LogHeader,
     /// The input of each frame, frame 1 first.
     pub frames: Vec<Input>,
+    /// What arrived from the network.
+    pub arrivals: Arrivals,
     /// Whether a last line with no newline was dropped (a log cut off mid-write).
     pub dropped_partial_line: bool,
 }
@@ -301,6 +329,7 @@ pub fn parse(text: &str) -> Result<ParsedLog, InputLogError> {
     let mut reader = LogReader::new();
     let mut header = None;
     let mut frames = Vec::new();
+    let mut arrivals = Arrivals::new();
     let mut dropped_partial_line = false;
     for raw in text.split_inclusive('\n') {
         if !raw.ends_with('\n') {
@@ -309,7 +338,13 @@ pub fn parse(text: &str) -> Result<ParsedLog, InputLogError> {
         }
         match reader.feed(raw)? {
             Some(LogLine::Header(h)) => header = Some(h),
-            Some(LogLine::Frame(input)) => frames.push(input),
+            Some(LogLine::Frame(input, arrived)) => {
+                frames.push(input);
+                if !arrived.is_empty() {
+                    // The reader's next number is one past this frame's.
+                    arrivals.insert(reader.next_frame - 1, arrived);
+                }
+            }
             None => {}
         }
     }
@@ -317,6 +352,7 @@ pub fn parse(text: &str) -> Result<ParsedLog, InputLogError> {
         .map(|header| ParsedLog {
             header,
             frames,
+            arrivals,
             dropped_partial_line,
         })
         .ok_or(InputLogError {
@@ -342,11 +378,13 @@ fn parse_header(text: &str) -> Result<LogHeader, LogErrorKind> {
         })?;
     let mut rom_crc = None;
     let mut save = None;
+    let mut network = None;
     for word in words {
         let (key, value) = split_field(word);
         match key {
             "rom" => set_once(&mut rom_crc, key, parse_rom(value)?)?,
             "save" => set_once(&mut save, key, parse_save(value)?)?,
+            "net" => set_once(&mut network, key, parse_bytes(value, value)?)?,
             _ => return Err(LogErrorKind::UnknownKey(key.to_string())),
         }
     }
@@ -356,7 +394,22 @@ fn parse_header(text: &str) -> Result<LogHeader, LogErrorKind> {
         rom_crc,
         save_type,
         save_hash,
+        network,
     })
+}
+
+/// The bytes written as `digits`, which are all or a part of `value`: two hex digits each, and at least
+/// one byte.
+fn parse_bytes(digits: Option<&str>, value: Option<&str>) -> Result<Vec<u8>, LogErrorKind> {
+    digits
+        .filter(|digits| !digits.is_empty() && digits.is_ascii())
+        .and_then(|digits| {
+            let pairs = (0..digits.len()).step_by(2);
+            pairs
+                .map(|at| hex(digits.get(at..at + 2)?, 2).map(|byte| byte as u8))
+                .collect()
+        })
+        .ok_or_else(|| bad("net", value))
 }
 
 fn parse_rom(value: Option<&str>) -> Result<u16, LogErrorKind> {
@@ -373,8 +426,13 @@ fn parse_save(value: Option<&str>) -> Result<(SaveType, u64), LogErrorKind> {
         .ok_or_else(|| bad("save", value))
 }
 
-/// A frame line; `expected` is the number its `f=` must carry.
-fn parse_frame(text: &str, expected: u32) -> Result<Input, LogErrorKind> {
+/// A frame line; `expected` is the number its `f=` must carry, and `network` whether the run had a
+/// network.
+fn parse_frame(
+    text: &str,
+    expected: u32,
+    network: bool,
+) -> Result<(Input, Vec<Vec<u8>>), LogErrorKind> {
     let mut words = text.split_whitespace();
     let (key, value) = split_field(words.next().unwrap_or_default());
     (key == "f")
@@ -389,6 +447,7 @@ fn parse_frame(text: &str, expected: u32) -> Result<Input, LogErrorKind> {
     let mut hinge = None;
     let mut mic = None;
     let mut wall = None;
+    let mut arrived = None;
     for word in words {
         let (key, value) = split_field(word);
         match key {
@@ -401,16 +460,27 @@ fn parse_frame(text: &str, expected: u32) -> Result<Input, LogErrorKind> {
                 "wall",
                 value.and_then(decimal).ok_or_else(|| bad("wall", value))?,
             )?,
+            "net" if !network => return Err(LogErrorKind::NetworkOff),
+            "net" => set_once(&mut arrived, "net", parse_arrived(value)?)?,
             "f" => return Err(LogErrorKind::DuplicateKey("f".to_string())),
             _ => return Err(LogErrorKind::UnknownKey(key.to_string())),
         }
     }
-    Ok(Input::new()
+    let input = Input::new()
         .with_buttons(buttons.unwrap_or_default())
         .with_touch(touch)
         .with_hinge_closed(hinge.is_some())
         .with_mic(mic.is_some())
-        .with_wall_time(wall.unwrap_or(0)))
+        .with_wall_time(wall.unwrap_or(0));
+    Ok((input, arrived.unwrap_or_default()))
+}
+
+fn parse_arrived(value: Option<&str>) -> Result<Vec<Vec<u8>>, LogErrorKind> {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .map(|digits| parse_bytes(Some(digits), value))
+        .collect()
 }
 
 fn parse_buttons(value: Option<&str>) -> Result<Buttons, LogErrorKind> {

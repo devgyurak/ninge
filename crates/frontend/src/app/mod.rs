@@ -454,7 +454,7 @@ impl App {
             self.frame_cycles = (took > 0).then_some(took);
             // The very input the frame ran with, so a replay of the log is this run.
             if let Some(recorder) = &mut self.recorder {
-                recorder.record(&input);
+                recorder.record(&input, &[]);
             }
             if let Some(save) = &mut self.save {
                 save.after_frame(machine);

@@ -13,6 +13,7 @@ fn header() -> LogHeader {
         rom_crc: 0x1a2b,
         save_type: SaveType::Flash512K,
         save_hash: 0x0011_2233_aabb_ccdd,
+        network: None,
     }
 }
 
@@ -198,7 +199,7 @@ fn given_only_comments_when_parsed_then_the_header_is_missing_after_the_last_lin
 
 #[test]
 fn given_a_frame_with_nothing_happening_when_encoded_then_only_its_number_is_written() {
-    assert_eq!(encode_frame(4, &Input::new()), "f=4\n");
+    assert_eq!(encode_frame(4, &Input::new(), &[]), "f=4\n");
 }
 
 #[test]
@@ -210,7 +211,7 @@ fn given_a_frame_with_every_field_when_encoded_then_the_fields_follow_in_the_doc
         .with_mic(true)
         .with_wall_time(789_012_345);
     assert_eq!(
-        encode_frame(2, &input),
+        encode_frame(2, &input, &[]),
         "f=2 b=A,START,Y t=128,96 hinge mic wall=789012345\n"
     );
 }
@@ -218,7 +219,7 @@ fn given_a_frame_with_every_field_when_encoded_then_the_fields_follow_in_the_doc
 #[test]
 fn given_a_wall_time_of_zero_when_encoded_then_the_wall_field_is_omitted() {
     assert_eq!(
-        encode_frame(1, &Input::new().with_buttons(Buttons::B)),
+        encode_frame(1, &Input::new().with_buttons(Buttons::B), &[]),
         "f=1 b=B\n"
     );
 }
@@ -479,8 +480,8 @@ fn given_lines_fed_one_at_a_time_when_read_then_each_gives_its_meaning() {
         [
             Ok(Some(LogLine::Header(header()))),
             Ok(None),
-            Ok(Some(LogLine::Frame(Input::new().with_mic(true)))),
-            Ok(Some(LogLine::Frame(Input::new()))),
+            Ok(Some(LogLine::Frame(Input::new().with_mic(true), vec![]))),
+            Ok(Some(LogLine::Frame(Input::new(), vec![]))),
         ]
     );
 }
@@ -492,7 +493,7 @@ fn given_a_refused_line_when_the_next_is_fed_then_the_reader_counts_on_from_the_
     let skipped = reader.feed("f=2\n").is_err();
     assert_eq!(
         (skipped, reader.feed("f=1\n").map_err(|e| e.line)),
-        (true, Ok(Some(LogLine::Frame(Input::new()))))
+        (true, Ok(Some(LogLine::Frame(Input::new(), vec![]))))
     );
 }
 
@@ -515,9 +516,9 @@ fn feed_as_frame(number: u32, input: &Input) -> Result<Option<LogLine>, InputLog
     let mut reader = LogReader::new();
     reader.feed(HEADER).unwrap();
     (1..number).for_each(|n| {
-        reader.feed(&encode_frame(n, &Input::new())).unwrap();
+        reader.feed(&encode_frame(n, &Input::new(), &[])).unwrap();
     });
-    reader.feed(&encode_frame(number, input))
+    reader.feed(&encode_frame(number, input, &[]))
 }
 
 fn any_input() -> impl Strategy<Value = Input> {
@@ -545,7 +546,7 @@ proptest! {
         number in 1u32..1000
     ) {
         let read = feed_as_frame(number, &input);
-        prop_assert_eq!(read, Ok(Some(LogLine::Frame(input))));
+        prop_assert_eq!(read, Ok(Some(LogLine::Frame(input, vec![]))));
     }
 
     #[test]
@@ -553,7 +554,7 @@ proptest! {
         inputs in proptest::collection::vec(any_input(), 0..20)
     ) {
         let text = inputs.iter().enumerate().fold(HEADER.to_string(), |mut text, (i, input)| {
-            text.push_str(&encode_frame(i as u32 + 1, input));
+            text.push_str(&encode_frame(i as u32 + 1, input, &[]));
             text
         });
         let parsed = parse(&text).unwrap();
@@ -570,7 +571,7 @@ proptest! {
 #[test]
 fn given_a_touch_below_the_last_row_when_encoded_then_the_reader_accepts_it_as_the_last_row() {
     let input = Input::new().with_touch(Some(Touch { x: 7, y: 200 }));
-    let text = log(&encode_frame(1, &input));
+    let text = log(&encode_frame(1, &input, &[]));
     let read = parse(&text).map(|parsed| parsed.frames.first().and_then(|frame| frame.touch));
     assert_eq!(read, Ok(Some(Touch { x: 7, y: 191 })));
 }
@@ -583,4 +584,79 @@ fn given_a_touch_below_the_last_row_when_latched_then_the_machine_holds_the_last
         machine.inspect().input().touch,
         Some(Touch { x: 7, y: 191 })
     );
+}
+
+// ---- The network ----
+
+/// A log of `body` for a run that had a network, whose settings are three bytes.
+fn network_log(body: &str) -> String {
+    format!("{} net=02ab0f\n{body}", HEADER.trim_end())
+}
+
+#[test]
+fn given_a_run_with_a_network_when_its_header_is_encoded_and_read_then_it_holds_the_settings() {
+    let header = LogHeader {
+        network: Some(vec![0x02, 0xAB, 0x0F]),
+        ..header()
+    };
+    assert_eq!(encode_header(&header), network_log(""));
+    assert_eq!(parse(&network_log("")).unwrap().header, header);
+}
+
+#[test]
+fn given_frames_that_arrived_when_a_line_is_encoded_then_they_are_hex_digits_in_order() {
+    let line = encode_frame(
+        3,
+        &Input::new().with_mic(true),
+        &[vec![0, 0xFF], vec![0x1A]],
+    );
+    assert_eq!(line, "f=3 mic net=00ff,1a\n");
+}
+
+#[test]
+fn given_lines_with_frames_when_the_log_is_read_then_each_belongs_to_its_line() {
+    let parsed = parse(&network_log("f=1\nf=2 net=00ff,1a\nf=3 net=07 mic\n")).unwrap();
+    let want = Arrivals::from([(2, vec![vec![0, 0xFF], vec![0x1A]]), (3, vec![vec![7]])]);
+    assert_eq!((parsed.frames.len(), parsed.arrivals), (3, want));
+    assert!(parsed.frames[2].mic);
+}
+
+#[test]
+fn given_malformed_network_fields_when_the_log_is_read_then_each_is_refused() {
+    let cases = [
+        ("f=1 net\n", bad_value("net", "")),
+        ("f=1 net=\n", bad_value("net", "")),
+        ("f=1 net=0\n", bad_value("net", "0")),
+        ("f=1 net=00,\n", bad_value("net", "00,")),
+        ("f=1 net=00,1\n", bad_value("net", "00,1")),
+        ("f=1 net=+1\n", bad_value("net", "+1")),
+        ("f=1 net=\u{e9}\n", bad_value("net", "\u{e9}")),
+        (
+            "f=1 net=00 net=00\n",
+            LogErrorKind::DuplicateKey("net".to_string()),
+        ),
+    ];
+    let failures: Vec<_> = cases
+        .iter()
+        .map(|(body, want)| (kind_of(&network_log(body)), want))
+        .filter(|(got, want)| got.as_ref() != Some(want))
+        .collect();
+    assert_eq!(
+        failures,
+        Vec::<(Option<LogErrorKind>, &LogErrorKind)>::new()
+    );
+}
+
+#[test]
+fn given_a_header_with_no_network_when_a_frame_has_one_then_the_line_is_refused() {
+    let error = parse(&log("f=1\nf=2 net=00\n")).unwrap_err();
+    assert_eq!((error.line, error.kind), (3, LogErrorKind::NetworkOff));
+}
+
+#[test]
+fn given_a_header_with_malformed_settings_when_it_is_read_then_it_is_refused() {
+    let header = HEADER.trim_end();
+    let kinds = ["net=", "net=0", "net=00,00"].map(|field| kind_of(&format!("{header} {field}\n")));
+    let want = ["", "0", "00,00"].map(|value| Some(bad_value("net", value)));
+    assert_eq!(kinds, want);
 }

@@ -80,7 +80,7 @@ fn parsed(shared: &Shared) -> ParsedLog {
 
 /// Records each of `inputs` in order.
 fn record_all(recorder: &mut Recorder, inputs: &[Input]) {
-    inputs.iter().for_each(|input| recorder.record(input));
+    inputs.iter().for_each(|input| recorder.record(input, &[]));
 }
 
 fn pressed() -> Input {
@@ -145,8 +145,8 @@ fn given_a_recorded_log_when_checked_against_the_machine_then_its_header_fits() 
 fn given_frames_recorded_when_counted_then_the_note_says_how_many_and_where() {
     let machine = smoke();
     let (mut recorder, _) = begin(&machine);
-    recorder.record(&Input::new());
-    recorder.record(&Input::new());
+    recorder.record(&Input::new(), &[]);
+    recorder.record(&Input::new(), &[]);
     assert_eq!(
         (recorder.frames(), recorder.note()),
         (2, "recorded 2 frames to run.ninput".to_string())
@@ -164,8 +164,8 @@ fn given_a_sink_that_fails_on_the_second_frame_when_recording_then_the_note_says
     };
     let mut recorder =
         Recorder::begin(Box::new(sink), PathBuf::from("run.ninput"), &machine).expect("header");
-    recorder.record(&Input::new());
-    recorder.record(&Input::new());
+    recorder.record(&Input::new(), &[]);
+    recorder.record(&Input::new(), &[]);
     assert_eq!(
         (recorder.frames(), recorder.note()),
         (
@@ -223,5 +223,20 @@ fn given_a_path_that_exists_when_creating_the_log_then_it_is_refused_and_left_al
     assert_eq!(
         (kind, kept),
         (Some(io::ErrorKind::AlreadyExists), "keep me".to_string())
+    );
+}
+
+#[test]
+fn given_a_machine_with_a_network_when_recorded_then_the_log_has_its_settings_and_arrivals() {
+    let mut machine = smoke();
+    machine.set_access_point(true);
+    let (mut recorder, shared) = begin(&machine);
+    recorder.record(&Input::new(), &[]);
+    recorder.record(&Input::new(), &[vec![1, 2], vec![3]]);
+    let log = parsed(&shared);
+    assert_eq!(log.header.network, Some(machine.network_settings()));
+    assert_eq!(
+        log.arrivals.into_iter().collect::<Vec<_>>(),
+        [(2, vec![vec![1, 2], vec![3]])]
     );
 }

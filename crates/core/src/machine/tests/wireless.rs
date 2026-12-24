@@ -5,6 +5,7 @@
 use super::dma::machine;
 use super::*;
 use crate::cpu::Bus;
+use crate::input::Input;
 use crate::io::irq::{IF_ADDR, WIFI_IRQ};
 
 const POWCNT2: u32 = 0x0400_0304;
@@ -55,6 +56,44 @@ fn given_an_enabled_wireless_flag_when_it_is_set_then_bit_24_of_the_arm7s_if_is_
     m.bus7(0).write32(IF_ADDR, WIFI_IRQ);
     m.bus7(0).write16(W_IF_SET, 1);
     assert_eq!((raised, m.bus7(0).read32(IF_ADDR)), (WIFI_IRQ, 0));
+}
+
+/// A machine whose wireless block counts microseconds and has a beacon every 5 ms.
+fn with_beacons() -> Machine {
+    let mut m = powered();
+    [
+        (0x036, 0),
+        (0x08C, 5),
+        (0x11C, 5),
+        (0x012, 0x4000),
+        (0x0EA, 1),
+        (0x0E8, 1),
+    ]
+    .into_iter()
+    .for_each(|(register, value)| m.bus7(0).write16(0x0480_8000 + register, value));
+    m
+}
+
+#[test]
+fn given_beacons_every_5_ms_when_a_frame_has_run_then_the_arm7_has_its_interrupt() {
+    let mut m = with_beacons();
+    m.run_frame(Input::default());
+    assert_eq!(m.bus7(0).read32(IF_ADDR) & WIFI_IRQ, WIFI_IRQ);
+}
+
+#[test]
+fn given_running_beacon_timers_when_the_state_is_loaded_then_the_next_frames_are_the_same() {
+    let mut m = with_beacons();
+    m.run_frame(Input::default());
+    let mut loaded = machine();
+    loaded
+        .load_state(&m.save_state())
+        .expect("a state just saved loads");
+    let frame = |m: &mut Machine| {
+        m.run_frame(Input::default());
+        m.save_state()
+    };
+    assert!((frame(&mut m), frame(&mut m)) == (frame(&mut loaded), frame(&mut loaded)));
 }
 
 #[test]

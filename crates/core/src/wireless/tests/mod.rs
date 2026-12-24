@@ -8,6 +8,7 @@ use crate::io::device::{Lines, cx_at};
 
 mod buffers;
 mod chips;
+mod clock;
 mod power;
 mod registers;
 

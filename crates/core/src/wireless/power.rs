@@ -27,6 +27,11 @@ const IRQ_POWERED: u16 = 1 << 11;
 /// W_RF_STATUS and W_RF_PINS of a radio that does nothing.
 const RF_IDLE: u16 = 9;
 const PINS_IDLE: u16 = 0x0046;
+/// And of one that waits for a frame to arrive.
+const RF_LISTENING: u16 = 1;
+const PINS_LISTENING: u16 = 0x0084;
+/// The bit of W_TXREQ_READ that is always set, which going to sleep after a beacon leaves alone.
+const TXREQ_FIXED: u16 = 1 << 4;
 
 impl Wireless {
     /// Whether the radio can send and receive.
@@ -81,6 +86,21 @@ impl Wireless {
             value if value & FORCE != 0 => self.power_off(),
             _ => {}
         }
+    }
+
+    /// The radio goes to sleep after a beacon: off as W_POWERFORCE turns it off, but for the fixed
+    /// bit of W_TXREQ_READ.
+    pub(super) fn sleep(&mut self) {
+        let fixed = self.get(W_TXREQ_READ) & TXREQ_FIXED;
+        self.power_off();
+        self.set(W_TXREQ_READ, fixed);
+    }
+
+    /// The radio wakes before a beacon.
+    pub(super) fn wake(&mut self) {
+        self.set(W_POWERSTATE, self.get(W_POWERSTATE) & !POWER_OFF);
+        self.set(W_RF_PINS, PINS_LISTENING);
+        self.set(W_RF_STATUS, RF_LISTENING);
     }
 
     /// The radio goes off at once. A request for power that was granted is over with it, so it takes

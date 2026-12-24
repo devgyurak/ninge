@@ -19,8 +19,8 @@ use crate::scheduler::LineEvent;
 use crate::{Buttons, Input, Machine, Screen, StopReason, StopSet};
 
 /// Length and FNV-1a 64 of a power-on machine's savestate: pins the layout (see the test).
-const PINNED_LEN: usize = 5_582_938;
-const PINNED_HASH: u64 = 0x7b79_aebc_932b_cd58;
+const PINNED_LEN: usize = 5_582_944;
+const PINNED_HASH: u64 = 0x382c_424e_797c_18b7;
 /// The same pin for `counter_rom` after 2 frames: a non-`None` header, non-zero registers and RAM,
 /// so a reordered `Header` or `Cpu` field changes it (the power-on pin cannot see those). The hash
 /// moved when direct boot began setting WRAMCNT = 3 (one register byte and the shared-WRAM
@@ -133,9 +133,9 @@ const PINNED_HASH: u64 = 0x7b79_aebc_932b_cd58;
 /// Version 65: the wireless block and WIFIWAITCNT grew both states by 4665: the RAM's 4096 zero
 /// halfwords and its length (2), 384 register halfwords of one to three bytes and their length (2), the
 /// chips' 139 bytes (105 baseband registers and their length, 32 RF registers, the byte to write) and
-/// one byte.
-const PINNED_BOOTED_LEN: usize = 6_172_862;
-const PINNED_BOOTED_HASH: u64 = 0x25b8_a807_7211_efe3;
+/// one byte. Version 66: its clock, four zero bytes, and its two event slots' floors.
+const PINNED_BOOTED_LEN: usize = 6_172_868;
+const PINNED_BOOTED_HASH: u64 = 0x7617_6aff_f53b_db24;
 /// Bytes before the encoded machine.
 const HEADER_LEN: usize = 28;
 /// The main-RAM word the counter program increments (outside the 0x100-byte ARM9 binary).

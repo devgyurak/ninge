@@ -13,6 +13,7 @@ pub(super) const W_IF: u16 = 0x010;
 pub(super) const W_IE: u16 = 0x012;
 pub(super) const W_RXCNT: u16 = 0x030;
 pub(super) const W_POWER_US: u16 = 0x036;
+pub(super) const W_POWER_TX: u16 = 0x038;
 pub(super) const W_POWERSTATE: u16 = 0x03C;
 pub(super) const W_POWERFORCE: u16 = 0x040;
 pub(super) const W_RANDOM: u16 = 0x044;
@@ -31,6 +32,9 @@ pub(super) const W_TXBUF_WR_DATA: u16 = 0x070;
 pub(super) const W_TXBUF_GAP: u16 = 0x074;
 pub(super) const W_TXBUF_GAPDISP: u16 = 0x076;
 pub(super) const W_TXBUF_TIM: u16 = 0x084;
+pub(super) const W_LISTENCOUNT: u16 = 0x088;
+pub(super) const W_BEACONINT: u16 = 0x08C;
+pub(super) const W_LISTENINT: u16 = 0x08E;
 pub(super) const W_TXBUF_CMD: u16 = 0x090;
 pub(super) const W_TXBUF_REPLY1: u16 = 0x094;
 pub(super) const W_TXBUF_REPLY2: u16 = 0x098;
@@ -42,6 +46,15 @@ pub(super) const W_TXREQ_SET: u16 = 0x0AE;
 pub(super) const W_TXREQ_READ: u16 = 0x0B0;
 pub(super) const W_TXBUF_RESET: u16 = 0x0B4;
 pub(super) const W_TXBUSY: u16 = 0x0B6;
+pub(super) const W_US_COUNTCNT: u16 = 0x0E8;
+pub(super) const W_US_COMPARECNT: u16 = 0x0EA;
+/// The first halfwords of the two 64-bit registers.
+pub(super) const W_US_COMPARE: u16 = 0x0F0;
+pub(super) const W_US_COUNT: u16 = 0x0F8;
+pub(super) const W_CONTENTFREE: u16 = 0x10C;
+pub(super) const W_PRE_BEACON: u16 = 0x110;
+pub(super) const W_BEACON_COUNT: u16 = 0x11C;
+pub(super) const W_POST_BEACON: u16 = 0x134;
 pub(super) const W_BB_CNT: u16 = 0x158;
 pub(super) const W_BB_WRITE: u16 = 0x15A;
 pub(super) const W_BB_READ: u16 = 0x15C;
@@ -100,7 +113,7 @@ const SPECS: &[Spec] = &[
     rw(0x032, 0xFFFF, 0),
     ro(0x034, 0x0003, 0),
     rw(W_POWER_US, 0x0003, 0x0001),
-    rw(0x038, 0x0007, 0x0003),
+    rw(W_POWER_TX, 0x0007, 0x0003),
     (W_POWERSTATE, 0x0303, 0x0003, 0x0200),
     rw(W_POWERFORCE, 0x8001, 0),
     ro(W_RANDOM, 0x07FF, 0x0001),
@@ -122,9 +135,9 @@ const SPECS: &[Spec] = &[
     rw(W_TXBUF_GAPDISP, 0x0FFF, 0),
     rw(0x080, 0xFFFF, 0),
     rw(W_TXBUF_TIM, 0x00FF, 0),
-    rw(0x088, 0x00FF, 0),
-    rw(0x08C, 0x03FF, 0x0064),
-    rw(0x08E, 0x00FF, 0),
+    rw(W_LISTENCOUNT, 0x00FF, 0),
+    rw(W_BEACONINT, 0x03FF, 0x0064),
+    rw(W_LISTENINT, 0x00FF, 0),
     rw(W_TXBUF_CMD, 0xFFFF, 0),
     rw(W_TXBUF_REPLY1, 0xFFFF, 0),
     ro(W_TXBUF_REPLY2, 0xFFFF, 0),
@@ -145,15 +158,15 @@ const SPECS: &[Spec] = &[
     rw(0x0D8, 0x0FFF, 0x0004),
     rw(0x0DA, 0xFFFF, 0x0602),
     rw(0x0E0, 0x000F, 0x0008),
-    rw(0x0E8, 0x0001, 0),
-    rw(0x0EA, 0x0001, 0),
+    rw(W_US_COUNTCNT, 0x0001, 0),
+    rw(W_US_COMPARECNT, 0x0001, 0),
     rw(0x0EC, 0x3F1F, 0x3F03),
     rw(0x0EE, 0x0001, 0x0001),
-    rw(0x0F0, 0xFC00, 0xFC00),
+    rw(W_US_COMPARE, 0xFC00, 0xFC00),
     rw(0x0F2, 0xFFFF, 0xFFFF),
     rw(0x0F4, 0xFFFF, 0xFFFF),
     rw(0x0F6, 0xFFFF, 0xFFFF),
-    rw(0x0F8, 0xFFFF, 0),
+    rw(W_US_COUNT, 0xFFFF, 0),
     rw(0x0FA, 0xFFFF, 0),
     rw(0x0FC, 0xFFFF, 0),
     rw(0x0FE, 0xFFFF, 0),
@@ -161,10 +174,10 @@ const SPECS: &[Spec] = &[
     ro(0x102, 0, 0),
     ro(0x104, 0, 0),
     ro(0x106, 0, 0),
-    rw(0x10C, 0xFFFF, 0),
-    rw(0x110, 0xFFFF, 0),
+    rw(W_CONTENTFREE, 0xFFFF, 0),
+    rw(W_PRE_BEACON, 0xFFFF, 0),
     rw(0x118, 0xFFFF, 0),
-    rw(0x11C, 0xFFFF, 0),
+    rw(W_BEACON_COUNT, 0xFFFF, 0),
     rw(0x120, 0x81FF, 0x0048),
     rw(0x122, 0xFFFF, 0x4840),
     rw(0x124, 0xFFFF, 0),
@@ -173,7 +186,7 @@ const SPECS: &[Spec] = &[
     ro(0x12A, 0, 0x1000),
     rw(0x130, 0x0FFF, 0x0142),
     rw(0x132, 0x8FFF, 0x8064),
-    rw(0x134, 0xFFFF, 0xFFFF),
+    rw(W_POST_BEACON, 0xFFFF, 0xFFFF),
     rw(0x140, 0xFFFF, 0),
     rw(0x142, 0xFFFF, 0x2443),
     rw(0x144, 0x00FF, 0x0042),

@@ -387,19 +387,18 @@ impl Controls {
     /// same one, the later has it.
     pub fn parse(text: &str) -> Self {
         let mut all = Self::default();
-        let named: Vec<Named> = text.lines().filter_map(Named::parse).collect();
-        // All let go first, so that nothing is swapped with a key that is on its way out.
-        for line in &named {
-            match *line {
-                Named::Key(control, _) => all.keys.set(control, None),
-                Named::Button(control, _) => all.pad.set(control, None),
-            };
-        }
-        for line in named {
+        for line in text.lines().filter_map(Named::parse) {
+            // Let go first, so that the control the key is taken from is not given the old one.
             match line {
-                Named::Key(control, key) => all.keys.set(control, key),
-                Named::Button(control, button) => all.pad.set(control, button),
-            };
+                Named::Key(control, key) => {
+                    all.keys.set(control, None);
+                    all.keys.set(control, key);
+                }
+                Named::Button(control, button) => {
+                    all.pad.set(control, None);
+                    all.pad.set(control, button);
+                }
+            }
         }
         all
     }

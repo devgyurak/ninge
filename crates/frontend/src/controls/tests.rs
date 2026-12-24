@@ -172,3 +172,11 @@ fn given_a_file_with_one_key_on_two_controls_when_read_then_the_later_line_has_i
     let keys = [Control::A, Control::B].map(|control| controls.keys.of(control));
     assert_eq!(keys, [None, Some(letter('p'))]);
 }
+
+#[test]
+fn given_a_file_with_two_lines_for_one_control_when_read_then_no_other_control_gets_the_first_key()
+{
+    let controls = Controls::parse("key.a = p\nkey.a = z");
+    let keys = [Control::A, Control::B].map(|control| controls.keys.of(control));
+    assert_eq!(keys, [Some(letter('z')), None]);
+}

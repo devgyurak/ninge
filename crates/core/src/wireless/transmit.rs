@@ -324,7 +324,11 @@ impl Wireless {
         {
             // TODO(hw-unverified): which moment's count it is (`wireless.md`, "Unverified").
             let left = u64::from(length) - TIMESTAMP as u64;
-            let time = sending.until - left * byte_time(self.is_fast(sending.source));
+            // The program can write over the length while the frame is out, so `left` can be more than
+            // all the time there was.
+            let time = sending
+                .until
+                .saturating_sub(left * byte_time(self.is_fast(sending.source)));
             timestamp.copy_from_slice(&self.count_at(time).to_le_bytes());
         }
         frame

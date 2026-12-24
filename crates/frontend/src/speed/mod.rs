@@ -30,17 +30,32 @@ impl GameSpeed {
 
     /// The next faster speed, or this one when it is the fastest.
     #[must_use]
-    pub fn faster(self) -> Self {
-        let next = SPEEDS.into_iter().find(|percent| *percent > self.percent);
-        next.map_or(self, |percent| Self { percent })
+    pub const fn faster(self) -> Self {
+        let mut next = 0;
+        while next < SPEEDS.len() {
+            if SPEEDS[next] > self.percent {
+                return Self {
+                    percent: SPEEDS[next],
+                };
+            }
+            next += 1;
+        }
+        self
     }
 
     /// The next slower speed, or this one when it is the slowest.
     #[must_use]
-    pub fn slower(self) -> Self {
-        let mut below = SPEEDS.into_iter().rev();
-        let next = below.find(|percent| *percent < self.percent);
-        next.map_or(self, |percent| Self { percent })
+    pub const fn slower(self) -> Self {
+        let mut next = SPEEDS.len();
+        while next > 0 {
+            next -= 1;
+            if SPEEDS[next] < self.percent {
+                return Self {
+                    percent: SPEEDS[next],
+                };
+            }
+        }
+        self
     }
 
     /// How long `machine`, a time on the machine, lasts for the user.
@@ -60,6 +75,77 @@ impl Default for GameSpeed {
 impl fmt::Display for GameSpeed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}x", f64::from(self.percent) / 100.0)
+    }
+}
+
+/// The speed a run reaches, over about the last quarter of a second.
+/// The sound is played at it, so it must follow a host that gets slower soon, and not follow every
+/// frame that comes a little early or late.
+#[derive(Clone, Copy, Debug)]
+pub struct Reached {
+    asked: GameSpeed,
+    /// The start of the running frame; `None` before the first and after a pause.
+    began: Option<Instant>,
+    /// The window: how long it was, for how much of that the host was at work, and how much time passed
+    /// on the machine.
+    host: Duration,
+    busy: Duration,
+    machine: Duration,
+}
+
+/// The longest [`Reached`]'s window gets before the older half of it fades.
+const REACHED_WINDOW: Duration = Duration::from_millis(250);
+
+/// What a run that has just been asked for a speed is taken to have reached it for.
+const REACHED_HEAD_START: Duration = Duration::from_millis(100);
+
+impl Reached {
+    /// A run that is asked for `asked`, and taken to reach it until it is seen not to.
+    pub fn new(asked: GameSpeed) -> Self {
+        Self {
+            asked,
+            began: None,
+            host: asked.lasts(REACHED_HEAD_START),
+            busy: Duration::ZERO,
+            machine: REACHED_HEAD_START,
+        }
+    }
+
+    /// A frame starts at `now`; the one before let `machine` pass on the machine and took
+    /// `busy` to make. `asked` is the speed asked for now: a new one starts the measurement again.
+    pub fn frame_started(
+        &mut self,
+        now: Instant,
+        machine: Duration,
+        busy: Duration,
+        asked: GameSpeed,
+    ) {
+        if asked != self.asked {
+            *self = Self::new(asked);
+        } else if let Some(began) = self.began {
+            self.host += now.saturating_duration_since(began);
+            self.busy += busy;
+            self.machine += machine;
+            if self.host > REACHED_WINDOW {
+                self.host /= 2;
+                self.busy /= 2;
+                self.machine /= 2;
+            }
+        }
+        self.began = Some(now);
+    }
+
+    /// The run pauses: the time until the next frame does not count.
+    pub fn paused(&mut self) {
+        self.began = None;
+    }
+
+    /// The speed as a factor when the host is too slow for the one asked for; `None` when it has time to
+    /// spare. That is told by the time it is at work and not by when frames start, which is the pacer's.
+    pub fn limited_to(&self) -> Option<f64> {
+        let machine = self.machine.as_secs_f64();
+        let asked = f64::from(self.asked.percent()) / 100.0;
+        (machine < asked * self.busy.as_secs_f64()).then(|| machine / self.host.as_secs_f64())
     }
 }
 

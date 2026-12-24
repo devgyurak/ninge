@@ -172,7 +172,7 @@ pub fn map_event(event: &Event) -> Action {
     }
 }
 
-/// Frames the panel shows the volume for after a change: about two seconds.
+/// Frames at the normal speed the panel shows the volume for after a change: about two seconds.
 pub const VOLUME_SHOWN_FRAMES: u32 = 120;
 
 /// Fills `dst` with the pixels of a screen as shown: `src` unchanged while its backlight is on,
@@ -481,7 +481,7 @@ impl App {
             Action::FocusGained => self.focused = true,
             Action::Volume(percent) => {
                 self.volume = self.volume.changed(percent);
-                self.volume_shown = VOLUME_SHOWN_FRAMES;
+                self.volume_shown = VOLUME_SHOWN_FRAMES * self.speed.percent() / 100;
             }
             Action::Break => self.broken = true,
             Action::Resume => self.broken = false,

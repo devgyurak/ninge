@@ -149,3 +149,59 @@ fn given_speeds_when_shown_then_they_are_factors() {
         [24, 8, 6]
     );
 }
+
+/// What `limited_to` says in percent after each of `frames` frames at double speed that take the host
+/// `cost` and start `every` so often.
+fn limits(frames: u32, cost: Duration, every: Duration) -> Vec<Option<u32>> {
+    let start = Instant::now();
+    let machine = Duration::from_millis(16);
+    let mut reached = Reached::new(GameSpeed::DOUBLE);
+    (0..frames)
+        .map(|n| {
+            reached.frame_started(start + every * n, machine, cost, GameSpeed::DOUBLE);
+            reached
+                .limited_to()
+                .map(|factor| (factor * 100.0).round() as u32)
+        })
+        .collect()
+}
+
+#[test]
+fn given_a_host_with_time_to_spare_when_frames_come_unevenly_then_its_speed_is_not_limited() {
+    let ms = Duration::from_millis;
+    assert_eq!(limits(60, ms(7), ms(9)), vec![None; 60]);
+}
+
+#[test]
+fn given_a_host_too_slow_for_the_speed_when_it_has_run_a_while_then_the_limit_is_what_it_reaches() {
+    let ms = Duration::from_millis;
+    let limits = limits(200, ms(10), ms(10));
+    // It is taken to be fast enough at first.
+    assert_eq!((limits[0], limits[199]), (None, Some(160)));
+}
+
+/// A frame of 16 ms on the machine that takes the host 10 and starts `at` ms after `start`.
+fn slow_frame(reached: &mut Reached, start: Instant, at: u64, asked: GameSpeed) {
+    let ms = Duration::from_millis;
+    reached.frame_started(start + ms(at), ms(16), ms(10), asked);
+}
+
+/// A run at double speed that has had 50 such frames in a row.
+fn limited(start: Instant) -> Reached {
+    let mut reached = Reached::new(GameSpeed::DOUBLE);
+    (0..50).for_each(|n| slow_frame(&mut reached, start, 10 * n, GameSpeed::DOUBLE));
+    reached
+}
+
+#[test]
+fn given_a_limit_when_the_run_pauses_or_the_speed_changes_then_neither_leaves_a_wrong_one() {
+    let start = Instant::now();
+    let mut reached = limited(start);
+    let before = reached.limited_to();
+    reached.paused();
+    slow_frame(&mut reached, start, 60_000, GameSpeed::DOUBLE);
+    let after = reached.limited_to();
+    slow_frame(&mut reached, start, 60_010, GameSpeed::NORMAL);
+    assert!(before.is_some());
+    assert_eq!((after, reached.limited_to()), (before, None));
+}

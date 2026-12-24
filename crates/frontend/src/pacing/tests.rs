@@ -416,3 +416,18 @@ fn given_a_speed_when_the_device_fails_then_the_run_keeps_it() {
         (false, FRAME_TIME / 2)
     );
 }
+
+#[test]
+fn given_a_long_sleep_when_frames_then_come_fast_then_the_device_has_time_to_call_again() {
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let mut watch = StallWatch::new(start);
+    watch.stalled(1, start);
+    // A minute asleep, then a frame every 4 ms and no pull for 80 ms.
+    let woke = start + ms(60_000);
+    let early: Vec<bool> = (0..20)
+        .map(|n| watch.stalled(1, woke + ms(4 * n)))
+        .collect();
+    assert_eq!(early, [false; 20]);
+    assert!(watch.stalled(1, woke + ms(100)));
+}

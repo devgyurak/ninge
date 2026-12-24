@@ -46,9 +46,13 @@ pub const MAX_AUDIO_WAIT: Duration = FRAME_TIME.saturating_mul(2);
 pub const STALL_LIMIT: Duration = Duration::from_millis(250);
 
 /// How many frame starts in a row must see no pull before the device counts as stopped, besides
-/// [`STALL_LIMIT`] passing. One long pause of the whole process (a laptop waking from sleep, a
+/// [`STALL_LIMIT`] passing, and for how long they must see none ([`STALL_SEEN`]). One long pause of the whole process (a laptop waking from sleep, a
 /// debugger) is one frame start, so it never alone condemns a device.
 pub const STALL_FRAMES: u32 = 3;
+
+/// How long frame starts must see no pull before the device counts as stopped. At four times the
+/// speed [`STALL_FRAMES`] of them pass in less time than a device that has just woken needs to call.
+const STALL_SEEN: Duration = Duration::from_millis(100);
 
 /// What the pacer reads of the audio ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,7 +237,8 @@ impl<F: Fn() -> Level> Pacer for AudioPacer<F> {
 }
 
 /// Notices a device that stopped pulling: seen once a frame, the count of pairs it has asked for
-/// has not grown for [`STALL_FRAMES`] frame starts in a row and longer than [`STALL_LIMIT`].
+/// has not grown for [`STALL_FRAMES`] frame starts in a row, for [`STALL_SEEN`] of them, and longer
+/// than [`STALL_LIMIT`].
 ///
 /// It watches what the device does, not how full the ring is: an emulator that runs slower than
 /// real time leaves the fill where it was while the device keeps calling back.
@@ -242,6 +247,8 @@ struct StallWatch {
     last_pulled: Option<u64>,
     last_progress: Instant,
     idle_frames: u32,
+    /// The first of those frame starts.
+    idle_since: Instant,
 }
 
 impl StallWatch {
@@ -250,12 +257,16 @@ impl StallWatch {
             last_pulled: None,
             last_progress: now,
             idle_frames: 0,
+            idle_since: now,
         }
     }
 
     /// Notes that the device had asked for `pulled` pairs at `now`; true once it has stopped.
     fn stalled(&mut self, pulled: u64, now: Instant) -> bool {
         if self.last_pulled == Some(pulled) {
+            if self.idle_frames == 0 {
+                self.idle_since = now;
+            }
             self.idle_frames += 1;
         } else {
             self.idle_frames = 0;
@@ -264,6 +275,7 @@ impl StallWatch {
         self.last_pulled = Some(pulled);
         self.idle_frames >= STALL_FRAMES
             && now.saturating_duration_since(self.last_progress) > STALL_LIMIT
+            && now.saturating_duration_since(self.idle_since) >= STALL_SEEN
     }
 }
 

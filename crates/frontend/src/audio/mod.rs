@@ -73,10 +73,10 @@ impl AudioSink for Sink {
         }
     }
 
-    fn set_speed(&mut self, speed: GameSpeed) {
+    fn set_speed(&mut self, asked: GameSpeed, reached: Option<f64>) {
         match self {
-            Self::Ring(sink) => sink.set_speed(speed),
-            Self::None(sink) => sink.set_speed(speed),
+            Self::Ring(sink) => sink.set_speed(asked, reached),
+            Self::None(sink) => sink.set_speed(asked, reached),
         }
     }
 

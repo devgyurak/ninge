@@ -20,11 +20,15 @@ fn has<const N: usize>(shown: &str, texts: [&str; N]) -> [bool; N] {
 
 #[test]
 fn given_terminals_of_several_sizes_when_drawn_then_each_has_the_logo_that_fits() {
-    let logos = [logo::WORD[4], logo::MARK[4], logo::SMALL_WORD[3]];
-    let sizes = [(120, 45), (100, 30), (80, 24), (60, 14)];
+    let logos = [logo::LARGE[7], logo::FULL[5], logo::SMALL[3]];
+    let sizes = [(140, 50), (120, 45), (100, 30), (80, 24), (60, 14)];
     let seen = sizes.map(|(width, height)| has(&shown(&fresh(), width, height), logos));
-    let full = [true, true, false];
-    assert_eq!(seen, [full, full, [false, false, true], [false; 3]]);
+    let [large, full, small] = [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+    ];
+    assert_eq!(seen, [large, full, full, small, [false; 3]]);
 }
 
 #[test]
@@ -182,9 +186,27 @@ fn given_a_long_reason_when_drawn_then_its_end_is_on_the_screen() {
 
 #[test]
 fn given_a_wide_logo_when_the_terminal_leaves_its_sides_no_room_then_a_smaller_one_is_drawn() {
-    let logos = [logo::WORD[4], logo::SMALL_WORD[3]];
-    let seen = [110, 90, 50].map(|width| has(&shown(&fresh(), width, 60), logos));
-    assert_eq!(seen, [[true, false], [false, true], [false, false]]);
+    let logos = [logo::LARGE[7], logo::FULL[5], logo::SMALL[3]];
+    let seen = [128, 127, 92, 73].map(|width| has(&shown(&fresh(), width, 60), logos));
+    let [large, full, small] = [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+    ];
+    assert_eq!(seen, [large, full, small, [false; 3]]);
+}
+
+/// The characters of the logo's lines that do not take one column each.
+fn uneven_lines() -> Vec<&'static str> {
+    let all = logo::LARGE.iter().chain(&logo::FULL).chain(&logo::SMALL);
+    all.filter(|line| ratatui::text::Line::raw(**line).width() != line.chars().count())
+        .copied()
+        .collect()
+}
+
+#[test]
+fn given_the_logos_characters_when_measured_then_each_takes_one_column() {
+    assert_eq!(uneven_lines(), Vec::<&str>::new());
 }
 
 /// The heights and counts of programs at which the button is not on the screen though every panel is.

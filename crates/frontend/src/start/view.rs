@@ -16,10 +16,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Widget, Wrap};
 use std::path::Path;
 
-/// Marks what one is on and what is set; readable on a dark and on a light background.
-const ACCENT: Color = Color::Rgb(0xE8, 0x5D, 0x3A);
+/// Marks what one is on and what is set: a brighter white than the text of most dark themes.
+const ACCENT: Color = Color::Rgb(0xFF, 0xFF, 0xFF);
 /// The widest the panels get.
-const MAX_WIDTH: u16 = 104;
+const MAX_WIDTH: u16 = 108;
 /// The narrowest page with two columns of panels.
 const TWO_COLUMNS: u16 = 88;
 /// The lines at the bottom: two about the row one is on, one of keys. A long message takes more.
@@ -53,60 +53,27 @@ fn lines(count: usize) -> u16 {
     u16::try_from(count).unwrap_or(u16::MAX)
 }
 
-/// The logo at the size that fits.
-enum Logo {
-    /// The mark and the name.
-    Full,
-    /// The name.
-    Small,
-    /// The name in plain letters.
-    Plain,
-}
+/// The logo's sizes, the largest first, and last the name in plain letters.
+const LOGOS: [&[&str]; 4] = [&logo::LARGE, &logo::FULL, &logo::SMALL, &["ninge"]];
 
-impl Logo {
-    /// The largest logo for `width` columns and the lines of a page the `form` leaves of `above`. A page
-    /// that is scrolled anyway has the name at its top, if that leaves room for a panel.
-    fn for_size(width: u16, above: u16, form: u16) -> Self {
-        let small = lines(logo::SMALL_WORD.len()) + 2;
-        let spare = match above.saturating_sub(form) {
-            0 if above >= 2 * small => small,
-            spare => spare,
-        };
-        if width >= text_width(&full_logo()) + SIDES && spare >= lines(full_logo().len()) + 2 {
-            Self::Full
-        } else if width >= text_width(&logo::SMALL_WORD) + SIDES
-            && spare >= lines(logo::SMALL_WORD.len()) + 2
-        {
-            Self::Small
-        } else {
-            Self::Plain
-        }
-    }
-
-    fn text(&self) -> Vec<String> {
-        match self {
-            Self::Full => full_logo(),
-            Self::Small => logo::SMALL_WORD.map(String::from).to_vec(),
-            Self::Plain => vec!["ninge".to_string()],
-        }
-    }
+/// The largest logo for a screen `width` columns wide and the lines of a page the `form` leaves of
+/// `above`. A page that is scrolled anyway has the small one at its top, if that leaves room for a
+/// panel.
+fn logo_for(width: u16, above: u16, form: u16) -> &'static [&'static str] {
+    let small = lines(logo::SMALL.len()) + 2;
+    let spare = match above.saturating_sub(form) {
+        0 if above >= 2 * small => small,
+        spare => spare,
+    };
+    let fits =
+        |logo: &&&[&str]| width >= text_width(logo) + SIDES && spare >= lines(logo.len()) + 2;
+    LOGOS.iter().find(fits).unwrap_or(&LOGOS[3])
 }
 
 /// The columns of the widest line.
 fn text_width(text: &[impl AsRef<str>]) -> u16 {
     let widest = text.iter().map(|line| Line::raw(line.as_ref()).width());
     lines(widest.max().unwrap_or(0))
-}
-
-/// The mark beside the name, in the sizes they have to each other in `docs/logo/ninge-lockup.svg`.
-fn full_logo() -> Vec<String> {
-    let width = usize::from(text_width(&logo::MARK)) + 6;
-    let word = logo::WORD.iter().chain(std::iter::repeat(&""));
-    logo::MARK
-        .iter()
-        .zip(word)
-        .map(|(mark, word)| format!("{mark:<width$}{word}").trim_end().to_string())
-        .collect()
 }
 
 /// The panels in columns from the left.
@@ -154,18 +121,13 @@ pub fn draw(screen: &StartScreen, frame: &mut Frame) {
     // The panels, a free line and the button.
     let form = panels + 2;
     let spare = above.saturating_sub(form);
-    let logo = Logo::for_size(width, above, form).text();
+    let logo = logo_for(area.width, above, form);
     let clear = (spare.saturating_sub(lines(logo.len())) / 2).clamp(1, CLEAR);
     let page_height = clear + lines(logo.len()) + clear + form;
 
     let mut page = Buffer::empty(Rect::new(0, 0, width, page_height));
     let logo_width = text_width(&logo).min(width);
-    Paragraph::new(
-        logo.iter()
-            .map(|line| Line::raw(line.as_str()))
-            .collect::<Vec<_>>(),
-    )
-    .render(
+    Paragraph::new(logo.iter().map(|line| Line::raw(*line)).collect::<Vec<_>>()).render(
         Rect::new(
             (width - logo_width) / 2,
             clear,
@@ -464,7 +426,7 @@ fn draw_button(screen: &StartScreen, area: Rect, page: &mut Buffer) {
     let style = if screen.focus == Field::Start {
         Style::new()
             .bg(ACCENT)
-            .fg(Color::White)
+            .fg(Color::Black)
             .add_modifier(Modifier::BOLD)
     } else if screen.options().rom.is_some() {
         accent()

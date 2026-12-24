@@ -204,8 +204,11 @@ and a load rebuilds it, so no check has to prove that the queue and the devices 
   `k * LINE_CYCLES + HBLANK_START_CYCLES`, because each reschedules from its own time starting
   at time 0. Between rounds no line event is due at `now`, so the next of each is the first
   grid point strictly after `now`.
-- Every started, clock-driven timer gets a timer overflow event at the later of the overflow time
-  its own counter gives and `now` (`timers.md`, "Model").
+- Every started, clock-driven timer gets a timer overflow event at the overflow time its own counter
+  gives, or at the floor the event was last queued with if that is later (`timers.md`, "Model"). `Io`
+  keeps that floor for every device slot, as state. So an event that was already due in a round a stop
+  interrupted goes back where it was, before the line event it came before. The card, SPI and
+  geometry events follow the same rule.
 - Every channel whose transfer is under way gets an event at the transfer's end, which the channel keeps.
   Every other channel with a start waiting gets a DMA start event at the time the channel keeps
   for it: the time the event was queued for when the start was raised, already floored then
@@ -215,7 +218,7 @@ and a load rebuilds it, so no check has to prove that the queue and the devices 
 - The geometry engine gets an event at the end of the command it is executing, if it is executing
   one (`geometry-engine.md`, "Executing a command").
 
-Every event the queue can hold between rounds is covered, except the known gap under "Edge cases": the event a handler scheduled during
+Every event the queue can hold between rounds is covered: the event a handler scheduled during
 the last dispatch and that waits for the next round is one of these (a DMA start the VBlank
 raised, due at `now`).
 
@@ -223,6 +226,7 @@ A saved machine is refused on load when:
 
 - a started, clock-driven timer's overflow time is more than `MAX_LAG` behind `now`: that
   cannot arise, and the run loop would take forever to catch up (checked by the timers);
+- a device slot's floor is past `now` by more than the least an ARM9 instruction takes;
 - `now` is above `MAX_TIME` (2^62 master cycles, about 2,180 years of emulated time, which no
   real run reaches). A smaller margin below `u64::MAX` cannot work: a frame end would
   eventually saturate at the maximum and stay due;
@@ -268,8 +272,8 @@ a stop therefore holds the round and nothing of the debugger.
 A load rebuilds the event queue from the saved state. The rebuild looks at the round in one place
 (`Machine::events_from`): in a round a stop interrupted after the ARM9 ran, the events from the
 round's target to `now` have not fired (the round fires them last), so the line, HBlank and sample events
-are queued at their own times, not after `now`. A device's event is queued at `now` at the earliest,
-except a DMA channel's start and end, which the channel keeps the times of ("Savestate checks").
+are queued at their own times, not after `now`. So are the devices' events, whose earliest times are
+saved ("Savestate checks").
 
 `step_arm9` and the public `step_arm7` first finish the round a stop interrupted (with no stop
 conditions), so the step lands on the state the uninterrupted run has at the end of that round; the
@@ -302,12 +306,6 @@ the same calls.
   them, and a load rebuilds the queue from `now`, so those past events are gone. Such a machine
   never fires its events anyway (there is no program to run), so the only difference a caller
   can see is `pending()`.
-- A timer overflow or the end of a geometry command is rebuilt at `now` when its own time is
-  earlier. Between rounds no such event is left, but in a round a stop interrupted after the ARM9
-  ran, one that was due between the round's target and `now` then fires after a line event or a DMA
-  start it came before in the run that was not saved. Its handler does the same work either way; a
-  DMA transfer between the two would see the difference. Only a DMA channel keeps the time of its
-  events (`dma.md`, "Model"). A known gap.
 - A sequence counter is a `u64` and cannot realistically wrap; it uses wrapping arithmetic so
   that a hand-made state cannot panic.
 

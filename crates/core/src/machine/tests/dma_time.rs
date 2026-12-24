@@ -3,9 +3,10 @@
 //! transfer takes", "The CPU during a transfer") and `docs/hw/memory-timing.md` ("ARM9": 8 master cycles
 //! for a store to a register), never from running the code.
 
-use super::dma::{B_SELF, DST, ENABLE, SRC, WORD, dma_events, rom_with};
+use super::dma::{B_SELF, DST, ENABLE, SRC, WORD, dma_events, rom_with, slot_events};
 use crate::cart::test_image::{Image, words};
 use crate::cpu::Bus;
+use crate::io::DeviceId;
 use crate::machine::*;
 use crate::scheduler::run_round;
 
@@ -328,6 +329,11 @@ const ARM7_WORK_RAM: u32 = 0x0380_0000;
 /// start (queued for the cycle after the store began) and the HBlank are both still to fire, and
 /// the ARM7 has yet to catch up.
 fn stopped_with_a_start_before_the_hblank() -> (Machine, StopReason) {
+    stopped_after_a_store_before_the_hblank(ONE_HALFWORD, DMA0CNT)
+}
+
+/// As [`stopped_with_a_start_before_the_hblank`], for an ARM9 that stores `value` at `address`.
+fn stopped_after_a_store_before_the_hblank(value: u32, address: u32) -> (Machine, StopReason) {
     let mut image = Image::valid();
     image.arm9_code = words(&[WAIT[0], WAIT[1], STR_R1_R2, B_SELF]);
     image.arm7_code = words(&COUNT);
@@ -341,8 +347,8 @@ fn stopped_with_a_start_before_the_hblank() -> (Machine, StopReason) {
     bus.write32(DMA0SAD + 4, DST);
     let regs = m.arm9.regs_mut();
     regs.set(0, PASSES);
-    regs.set(1, ONE_HALFWORD);
-    regs.set(2, DMA0CNT);
+    regs.set(1, value);
+    regs.set(2, address);
     let store = m.inspect().arm9().next_instruction() + 8;
     let at_store = m.run_until(
         crate::Input::new(),
@@ -409,5 +415,26 @@ fn given_a_start_queued_before_now_when_the_stop_is_saved_and_loaded_then_the_st
     assert_eq!(
         (result, dma_events(&m), dma_events(&loaded)),
         (Ok(()), vec![(queued, true, 0)], vec![(queued, true, 0)])
+    );
+}
+
+#[test]
+fn given_an_overflow_before_the_hblank_when_a_stop_in_the_arm7_is_saved_and_loaded_then_it_is_queued_where_it_was()
+ {
+    // Timer 0 starts one tick from its overflow, which falls before the HBlank the store runs over.
+    const ONE_TICK_LEFT: u32 = 0x0080_FFFF;
+    let (m, _) = stopped_after_a_store_before_the_hblank(ONE_TICK_LEFT, TM0CNT);
+    let mut loaded = Machine::new();
+    loaded.load_rom(m.rom().to_vec()).expect("same image");
+    let result = loaded.load_state(&m.save_state());
+    let queued = slot_events(&m, DeviceId::Timers);
+    assert_eq!(
+        (
+            result,
+            queued.len(),
+            queued[0].0 < crate::scheduler::HBLANK_START_CYCLES,
+            slot_events(&loaded, DeviceId::Timers),
+        ),
+        (Ok(()), 1, true, queued)
     );
 }

@@ -900,6 +900,20 @@ fn given_an_unmodified_timer_state_when_loaded_then_it_is_accepted() {
 }
 
 #[test]
+fn given_event_floors_an_instruction_past_now_when_loaded_then_one_more_is_refused_as_corrupt() {
+    let floors_past_now = |past: u64| {
+        load_after(|m| {
+            let floor = m.scheduler.now() + past;
+            m.io.set_floors_for_test(floor);
+        })
+    };
+    assert_eq!(
+        (floors_past_now(1), floors_past_now(2)),
+        (Ok(()), Err(SavestateError::Corrupt))
+    );
+}
+
+#[test]
 fn given_a_timer_origin_long_before_now_when_loaded_then_it_is_refused_as_corrupt() {
     // Timer 0 started at time 0 with reload `FFFFh` overflows at 2, but the clock is 2^40
     // cycles on: a dispatch would fire it once per round without the CPU advancing, practically

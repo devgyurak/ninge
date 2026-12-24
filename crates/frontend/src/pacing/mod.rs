@@ -5,8 +5,10 @@
 //! The emu loop is generic over [`Pacer`], so the way the machine is kept to its speed changes
 //! without touching the loop (#47, plan §4.3):
 //!
-//! - [`AudioPacer`] waits while the audio ring holds more than its target, so the device's clock
-//!   sets the speed and sound never underruns or lags.
+//! - [`AudioPacer`] waits out a frame period too, a little shorter or longer as the audio ring is
+//!   below or above its target, so the device's clock sets the speed, sound does not run dry or lag,
+//!   and the pictures still come evenly: the device takes its sound in lumps of many milliseconds,
+//!   and a frame started at each lump would show every one of them.
 //! - [`FramePacer`] waits out a frame period, the machine's real one ([`FRAME_TIME`]), when
 //!   there is no sound to follow.
 //! - [`Pacing`] is the one the run uses: audio while the device keeps up, and frame pacing for
@@ -25,6 +27,13 @@ use std::time::{Duration, Instant};
 /// and without a sound device. The terminal's own output rate is #63, not this.
 pub const FRAME_TIME: Duration =
     Duration::from_nanos(FRAME_CYCLES * 1_000_000_000 / MASTER_CLOCK_HZ);
+
+/// How much of the ring's distance from its target one frame makes up for: an eighth, so a lump the
+/// device has just taken moves the next frame by a millisecond or so.
+const CORRECTION: i64 = 8;
+
+/// [`FRAME_TIME`] in nanoseconds, to count with below zero.
+const FRAME_NANOS: i64 = FRAME_TIME.as_nanos() as i64;
 
 /// The longest one audio wait lasts: two frame periods, so a key press or a stop is still seen
 /// when the ring is far above its target.
@@ -56,7 +65,7 @@ pub trait Pacer {
 
     /// The frame that started last took `cycles` master cycles of the machine's time. Most take
     /// [`FRAME_CYCLES`]; a program can stretch one by writing VCOUNT (`docs/hw/display-timing.md`,
-    /// "Writing VCOUNT"). A pacer that follows sound needs nothing: a longer frame made more of it.
+    /// "Writing VCOUNT"). A longer frame made more sound, so a pacer that follows sound waits longer too.
     fn frame_ran(&mut self, _cycles: u64) {}
 
     /// How long to wait, at `now`, before the next frame; zero when it is already due.
@@ -76,11 +85,13 @@ fn machine_time(cycles: u64) -> Duration {
 }
 
 /// One frame every [`FRAME_TIME`], or in the time the machine's frame took when that is known
-/// ([`Pacer::frame_ran`]). A frame that overran is not made up for: the next one starts
-/// when its predecessor ended, so the rate neither catches up in a burst nor drifts.
+/// ([`Pacer::frame_ran`]). A frame is timed from when it was due, not from when it started, so a wait
+/// that ends a little late does not slow the run. One that starts a whole frame late or more is not
+/// made up for: the rate never catches up in a burst.
 #[derive(Clone, Copy, Debug)]
 pub struct FramePacer {
-    started: Instant,
+    /// When the running frame was due, or started if it was far too late.
+    due: Instant,
     deadline: Instant,
 }
 
@@ -88,20 +99,33 @@ impl FramePacer {
     /// A pacer whose first frame is due at `now`.
     pub fn new(now: Instant) -> Self {
         Self {
-            started: now,
+            due: now,
             deadline: now,
         }
+    }
+
+    /// The next frame is due `period` after this one was, and `correction` nanoseconds later.
+    fn plan(&mut self, period: Duration, correction: i64) {
+        let shift = Duration::from_nanos(correction.unsigned_abs());
+        self.deadline = if correction < 0 {
+            self.due + period.saturating_sub(shift)
+        } else {
+            self.due + period + shift
+        };
     }
 }
 
 impl Pacer for FramePacer {
     fn frame_started(&mut self, now: Instant) {
-        self.started = now;
-        self.deadline = now + FRAME_TIME;
+        let on_time = now
+            .checked_duration_since(self.deadline)
+            .is_some_and(|late| late < FRAME_TIME);
+        self.due = if on_time { self.deadline } else { now };
+        self.plan(FRAME_TIME, 0);
     }
 
     fn frame_ran(&mut self, cycles: u64) {
-        self.deadline = self.started + machine_time(cycles);
+        self.plan(machine_time(cycles), 0);
     }
 
     /// The time left until the deadline, or zero once it has passed. Zero still lets the caller
@@ -111,9 +135,10 @@ impl Pacer for FramePacer {
     }
 }
 
-/// Follows the audio ring: when it holds more than `target` pairs the device has that much sound
-/// left to play, so the machine waits for it to drain to the target; at or below, the next frame
-/// is due at once. The wait is capped at [`MAX_AUDIO_WAIT`].
+/// Follows the audio ring: a frame every frame period, as [`FramePacer`], corrected a little by how
+/// far the ring was from `target` pairs when the frame started ([`CORRECTION`]). Two distances are made
+/// up for in full: what the ring lacks to half its target, as it is about to run dry, and what it
+/// holds beyond a frame above its target. The wait is capped at [`MAX_AUDIO_WAIT`].
 ///
 /// `level` reads the ring, so a test gives it a fake.
 #[derive(Clone, Debug)]
@@ -121,6 +146,10 @@ pub struct AudioPacer<F> {
     level: F,
     target: usize,
     device_hz: u32,
+    /// `None` before the first frame.
+    frames: Option<FramePacer>,
+    /// What the ring's level at the start of the frame changes its wait by, in nanoseconds.
+    correction: i64,
 }
 
 impl<F: Fn() -> Level> AudioPacer<F> {
@@ -136,6 +165,8 @@ impl<F: Fn() -> Level> AudioPacer<F> {
             level,
             target,
             device_hz,
+            frames: None,
+            correction: 0,
         }
     }
 
@@ -143,15 +174,35 @@ impl<F: Fn() -> Level> AudioPacer<F> {
     fn level(&self) -> Level {
         (self.level)()
     }
+
+    /// How much later the next frame is due with `fill` pairs in the ring, in nanoseconds.
+    fn correction(&self, fill: usize) -> i64 {
+        // Pair counts are far below i64's range, and a second has 10^9 nanoseconds.
+        let nanos = |pairs: i64| pairs.saturating_mul(1_000_000_000) / i64::from(self.device_hz);
+        let excess = nanos(fill as i64 - self.target as i64);
+        let near_dry = (excess + nanos(self.target as i64 / 2)).min(0);
+        let far_above = (excess - FRAME_NANOS).max(0);
+        excess / CORRECTION + near_dry + far_above
+    }
 }
 
 impl<F: Fn() -> Level> Pacer for AudioPacer<F> {
-    /// Nothing to note: the ring, not a deadline, decides.
-    fn frame_started(&mut self, _now: Instant) {}
+    fn frame_started(&mut self, now: Instant) {
+        self.correction = self.correction(self.level().fill);
+        let frames = self.frames.get_or_insert(FramePacer::new(now));
+        frames.frame_started(now);
+        frames.plan(FRAME_TIME, self.correction);
+    }
 
-    fn remaining(&self, _now: Instant) -> Duration {
-        let excess = self.level().fill.saturating_sub(self.target) as u64;
-        Duration::from_nanos(excess.saturating_mul(1_000_000_000) / u64::from(self.device_hz))
+    fn frame_ran(&mut self, cycles: u64) {
+        if let Some(frames) = &mut self.frames {
+            frames.plan(machine_time(cycles), self.correction);
+        }
+    }
+
+    fn remaining(&self, now: Instant) -> Duration {
+        self.frames
+            .map_or(Duration::ZERO, |frames| frames.remaining(now))
             .min(MAX_AUDIO_WAIT)
     }
 
@@ -248,14 +299,16 @@ impl<F: Fn() -> Level> Pacer for Pacing<F> {
                 self.0 = Mode::Frame(FramePacer::new(now));
             }
         }
-        if let Mode::Frame(pacer) = &mut self.0 {
-            pacer.frame_started(now);
+        match &mut self.0 {
+            Mode::Audio { pacer, .. } => pacer.frame_started(now),
+            Mode::Frame(pacer) => pacer.frame_started(now),
         }
     }
 
     fn frame_ran(&mut self, cycles: u64) {
-        if let Mode::Frame(pacer) = &mut self.0 {
-            pacer.frame_ran(cycles);
+        match &mut self.0 {
+            Mode::Audio { pacer, .. } => pacer.frame_ran(cycles),
+            Mode::Frame(pacer) => pacer.frame_ran(cycles),
         }
     }
 
@@ -270,6 +323,28 @@ impl<F: Fn() -> Level> Pacer for Pacing<F> {
         matches!(self.0, Mode::Audio { .. })
     }
 }
+
+/// Waits for `wait`, in steps that get shorter towards its end. A system wakes a thread later the
+/// longer it slept, on macOS about 2 ms after a wait of 12 ms, and that would show from frame to
+/// frame; a wait in steps ends within a tenth of a millisecond, and without keeping a core busy.
+pub fn wait_in_steps(wait: Duration, now: impl Fn() -> Instant, mut sleep: impl FnMut(Duration)) {
+    let end = now() + wait;
+    loop {
+        let left = end.saturating_duration_since(now());
+        if left.is_zero() {
+            break;
+        }
+        sleep(if left > FINE_WAIT {
+            left * 3 / 4
+        } else {
+            left.min(LAST_STEP)
+        });
+    }
+}
+
+/// Below this much time left, [`wait_in_steps`] sleeps [`LAST_STEP`] at a time.
+const FINE_WAIT: Duration = Duration::from_millis(2);
+const LAST_STEP: Duration = Duration::from_micros(500);
 
 #[cfg(test)]
 mod tests;

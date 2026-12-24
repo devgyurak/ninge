@@ -5,6 +5,28 @@ use super::*;
 use crate::pacing::Pacer;
 use std::time::Duration;
 
+/// How many pairs a run's sink makes of 200 frames of sound when every frame starts with `fill`
+/// pairs in the ring.
+fn pairs_made(fill: usize) -> usize {
+    let ring = Arc::new(AudioRing::new(1 << 14));
+    let mut sink = Sink::Ring(RingSink::new(Arc::clone(&ring), 48_000, 2_048));
+    (0..200)
+        .map(|_| {
+            ring.pop_into(&mut vec![0; ring.fill() * 2]);
+            prefill(&ring, fill);
+            sink.frame_started();
+            sink.push(&[0; 1096]);
+            ring.fill() - fill
+        })
+        .sum()
+}
+
+#[test]
+fn given_a_ring_off_its_target_when_frames_are_pushed_then_the_sink_makes_more_or_less_sound() {
+    let [low, right, high] = [512, 2_048, 4_096].map(pairs_made);
+    assert!(low > right && right > high, "{low} {right} {high}");
+}
+
 #[test]
 fn given_a_device_rate_when_the_target_is_asked_then_it_is_three_frame_periods_of_pairs() {
     // 3 x 16.715113 ms at 48 kHz = 2,406.97 pairs.

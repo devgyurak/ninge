@@ -90,9 +90,15 @@ counting only the pixels and lines on the screen; every pixel of a wire frame or
 is. So a filled polygon that reaches or passes a border of the screen has an outline along that
 border, on all four sides alike, and the border rule above decides whether it is marked. The
 marking runs over the whole frame after all polygons, the translucent ones included, from the
-frame's ID and depth, so it reads the line above and the line below (the frame's second pass,
-`rasterizer.md`, "Edge marking and fog read neighbours"). A marked pixel takes the edge colour's
-colour and keeps its alpha; with anti-aliasing on it is translucent instead (see "Anti-aliasing").
+frame's depth and the ID of the **opaque** pixel last drawn at each place, which also picks the
+colour. GBATEK applies edge marking to opaque polygons only and wants no edge between connected
+polygons of one ID; it does not say which ID a translucent pixel leaves behind. The model reads the
+first two as: a translucent pixel leaves the ID that edge marking uses, so a shadow that ends where
+two tiles of a floor meet makes no edge there. A solid texel of a translucent polygon is an opaque
+pixel in this, as in the rest of the model (`textures.md`). The marking reads the line above and the line below (the
+frame's second pass, `rasterizer.md`, "Edge marking and fog read neighbours"). A marked pixel takes
+the edge colour's colour and keeps its alpha; with anti-aliasing on it is translucent instead (see
+"Anti-aliasing").
 
 ## Fog (DISP3DCNT bit 7)
 
@@ -230,8 +236,8 @@ fogs the edge colour too.
   translucent pixel keeps it. — `gpu3d/raster/span.rs` — verify by a test ROM.
 - Whether the edge pixel's neighbours at the screen border have the rear plane's depth as well as
   its ID (the model: yes, the depth of CLEAR_DEPTH, also when the rear plane is the bitmaps, whose
-  per-pixel depth the border does not use), and whether the marking reads the translucent pixels'
-  IDs and depths (the model: yes). —
+  per-pixel depth the border does not use), and whether the marking reads the depth of
+  translucent pixels that write it (the model: yes). —
   `gpu3d/raster/resolve.rs` — verify by a test ROM.
 - That a filled polygon that reaches or passes a border of the screen is flagged along it (lines 0
   and 191, columns 0 and 255). GBATEK says which ID a border pixel seems to be compared with, not
@@ -245,9 +251,10 @@ fogs the edge colour too.
   first and last line, so a gently sloped edge can leave pixels between its flagged ends unflagged;
   a flagged region the width of the whole outline line would not. — `gpu3d/raster/span.rs` — verify
   by a test ROM with a long shallow edge.
-- A translucent polygon that writes no depth (POLYGON_ATTR bit 11 clear) still overwrites the
-  pixel's polygon ID in the model, so it changes the neighbours edge marking compares; GBATEK says
-  only that such polygons spoil the depth comparison when they do write it. — `gpu3d/raster/span.rs`
+- That a translucent pixel leaves the ID edge marking compares and takes the colour from, whether it
+  writes its depth or not, and that a solid texel of a translucent polygon replaces that ID and can
+  flag an edge. GBATEK says only that translucent polygons that do write their depth cause a "total
+  edge-marking malfunction", because the marking compares depths. — `gpu3d/raster/span.rs`
   — verify by a test ROM.
 - Whether edge marking without anti-aliasing keeps a translucent pixel's alpha (the model: yes) and
   overwrites its colour (the model: yes). — `gpu3d/raster/resolve.rs` — verify by a test ROM.

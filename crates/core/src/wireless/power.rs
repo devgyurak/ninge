@@ -119,7 +119,11 @@ impl Wireless {
         );
         self.set(W_TXREQ_READ, 0);
         self.transmitter.stop();
-        self.receiver.stop();
+        if let Some(until) = self.receiver.due() {
+            self.receiver.stop();
+            // The access point does not know. It finds out when its frame is over.
+            self.air_free(until);
+        }
         self.set_idle();
     }
 }

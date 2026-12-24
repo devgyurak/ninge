@@ -414,10 +414,10 @@ fn given_slots_above_bit_7_when_effects_merged_then_the_high_bits_are_kept() {
 }
 
 #[test]
-fn given_every_device_when_event_slots_are_counted_then_there_are_twenty_three() {
+fn given_every_device_when_event_slots_are_counted_then_there_are_twenty_four() {
     // Eight timers, eight DMA channels, the one card slot both CPUs share, the ARM7's SPI bus, the
-    // geometry engine's command end and the wireless block's four.
-    assert_eq!(EVENT_SLOTS, 23);
+    // geometry engine's command end and the wireless block's five.
+    assert_eq!(EVENT_SLOTS, 24);
 }
 
 /// The kinds queued after each CPU's timer 0 is started through `Io` (TM0CNT_H, START).

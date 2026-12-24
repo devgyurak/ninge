@@ -6,7 +6,7 @@ use super::*;
 
 const RECEIVED: u16 = 1 << 0;
 const RECEIVING: u16 = 1 << 6;
-const STATION: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+pub(super) const STATION: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 const NETWORK: [u8; 6] = [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE];
 const EVERYBODY: [u8; 6] = [0xFF; 6];
 const OTHER: [u8; 6] = [0x02, 0, 0, 0, 0, 9];
@@ -17,14 +17,14 @@ const DATA: u16 = 0x0208;
 /// The ring the tests use, in halfwords: 0C00h-0DFFh.
 const RING: u16 = 0x0600;
 
-fn write_address(w: &mut Wireless, first: u16, address: [u8; 6]) {
+pub(super) fn write_address(w: &mut Wireless, first: u16, address: [u8; 6]) {
     write(w, first, u16::from_le_bytes([address[0], address[1]]));
     write(w, first + 2, u16::from_le_bytes([address[2], address[3]]));
     write(w, first + 4, u16::from_le_bytes([address[4], address[5]]));
 }
 
 /// A station of [`NETWORK`] that listens, with an empty ring of 200h bytes.
-fn listening() -> Wireless {
+pub(super) fn listening() -> Wireless {
     let mut w = Wireless::new();
     write(&mut w, W_POWER_US, 0);
     write(&mut w, W_MODE_RST, 1);
@@ -55,12 +55,13 @@ fn frame(control: u16, to: [u8; 6], network: [u8; 6], body: u8) -> Vec<u8> {
 
 /// Lets the radio hear `frame` whole; whether it was acknowledged.
 fn hear(w: &mut Wireless, frame: Vec<u8>) -> bool {
-    w.receive(frame, true, 0);
-    let mut acknowledged = None;
-    while acknowledged.is_none() {
-        acknowledged = w.receive_step();
+    w.receive(frame, true, false, 0);
+    let mut acknowledged = false;
+    while w.receiver.is_busy() {
+        w.receive_step();
+        acknowledged |= w.get(W_RF_STATUS) == 8;
     }
-    acknowledged == Some(true)
+    acknowledged
 }
 
 /// The ring's halfwords from its beginning.
@@ -71,7 +72,7 @@ fn ring_start(w: &Wireless, count: u16) -> Vec<u16> {
 #[test]
 fn given_a_frame_to_the_station_when_it_comes_in_then_its_phases_take_their_time() {
     let mut w = listening();
-    w.receive(frame(DATA, STATION, NETWORK, 6), true, 0);
+    w.receive(frame(DATA, STATION, NETWORK, 6), true, false, 0);
     let events = events_until(&mut w, 10_000);
     // 24 + 6 + 4 bytes at 4 us after the preamble.
     assert_eq!(events, [(192, RECEIVING), (192 + 34 * 4, RECEIVED)]);
@@ -80,7 +81,7 @@ fn given_a_frame_to_the_station_when_it_comes_in_then_its_phases_take_their_time
 #[test]
 fn given_a_frame_in_the_air_when_its_acknowledgement_goes_out_then_w_rf_status_follows() {
     let mut w = listening();
-    w.receive(frame(DATA, STATION, NETWORK, 6), true, 0);
+    w.receive(frame(DATA, STATION, NETWORK, 6), true, false, 0);
     let mut step = || {
         w.receive_step();
         read(&mut w, W_RF_STATUS)
@@ -220,7 +221,7 @@ fn given_the_radio_when_it_cannot_hear_then_each_reason_is_enough() {
     write(&mut sending, W_TXBUF_LOC1, 0x8000);
     write(&mut sending, W_TXREQ_SET, 1);
     let mut receiving = listening();
-    receiving.receive(frame(DATA, STATION, NETWORK, 6), true, 0);
+    receiving.receive(frame(DATA, STATION, NETWORK, 6), true, false, 0);
     let seen = [
         hears_after(W_IE, 0),
         hears_after(W_RXCNT, 0),
@@ -235,7 +236,7 @@ fn given_the_radio_when_it_cannot_hear_then_each_reason_is_enough() {
 #[test]
 fn given_a_frame_coming_in_when_a_slot_is_asked_for_then_it_is_sent_after_the_frame() {
     let mut w = listening();
-    w.receive(frame(DATA, OTHER, NETWORK, 6), true, 0);
+    w.receive(frame(DATA, OTHER, NETWORK, 6), true, false, 0);
     write(&mut w, W_TXBUF_LOC1, 0x8000);
     write(&mut w, W_TXREQ_SET, 1);
     let waits = w.transmitter.due();
@@ -256,7 +257,7 @@ fn hear_out(w: &mut Wireless) {
 #[test]
 fn given_a_frame_coming_in_when_the_radio_is_turned_off_then_it_never_arrives() {
     let mut w = listening();
-    w.receive(frame(DATA, STATION, NETWORK, 6), true, 0);
+    w.receive(frame(DATA, STATION, NETWORK, 6), true, false, 0);
     write(&mut w, W_POWERFORCE, 0x8001);
     assert_eq!(
         (events_until(&mut w, 5000), w.receiver.due()),
@@ -288,7 +289,7 @@ fn given_statistics_with_interrupts_when_one_reaches_80h_then_both_come_and_the_
 fn given_an_incoming_frame_that_cannot_be_when_the_state_is_checked_then_it_is_refused() {
     let accepted = |bytes: usize, now: u64| {
         let mut w = listening();
-        w.receive(vec![0; bytes], true, 0);
+        w.receive(vec![0; bytes], true, false, 0);
         Checked::well_formed(&w, StateTimes::at(now))
     };
     let seen = [

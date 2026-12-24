@@ -120,8 +120,13 @@ impl Clock {
 impl Wireless {
     /// W_US_COUNT at master time `now`: its registers hold it only while it stands.
     fn count(&self, now: u64) -> u64 {
+        self.count_at(microseconds_at(now))
+    }
+
+    /// W_US_COUNT at microsecond `time`.
+    pub(super) fn count_at(&self, time: u64) -> u64 {
         match self.clock.running {
-            Some(running) => microseconds_at(now).wrapping_add(running.offset),
+            Some(running) => time.wrapping_add(running.offset),
             None => self.wide(W_US_COUNT),
         }
     }

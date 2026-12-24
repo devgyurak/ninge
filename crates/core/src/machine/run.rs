@@ -181,6 +181,7 @@ impl Machine {
         if !resuming {
             self.io.latch_input(input);
             self.audio.clear();
+            self.io.wireless_mut().clear_for_host();
         }
         // A machine that was shut down runs nothing, as with no program: the frame only counts
         // (`touch-power.md`, "What the power register does").

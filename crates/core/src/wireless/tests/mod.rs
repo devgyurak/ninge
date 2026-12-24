@@ -6,6 +6,7 @@ use super::registers::*;
 use super::*;
 use crate::io::device::{Lines, cx_at};
 
+mod ap;
 mod buffers;
 mod chips;
 mod clock;

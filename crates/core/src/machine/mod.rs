@@ -620,6 +620,30 @@ impl Machine {
         &self.audio
     }
 
+    /// Puts the virtual access point on the air, or takes it off (`docs/hw/access-point.md`). It is off
+    /// at first: a program that scans finds nothing. A host calls this before the first frame, since
+    /// it is part of the run, and a savestate holds it.
+    pub fn set_access_point(&mut self, on: bool) {
+        self.io.with_wireless(&mut self.scheduler, |wireless, now| {
+            wireless.set_access_point(on, now);
+        });
+    }
+
+    /// The Ethernet frames, without check sequences, the program sent to the network in the last frame,
+    /// in order. Output like [`Machine::audio`]: the next `run_frame` clears it, and it is not saved.
+    pub fn network_frames(&self) -> &[Vec<u8>] {
+        self.io.wireless().for_host()
+    }
+
+    /// An Ethernet frame, without its check sequence, arrives from the network. It is input like the
+    /// buttons: a host calls this between two frames, and a run that is to repeat needs the same
+    /// frames at the same places. A frame that is not for the station, or finds none, is dropped.
+    pub fn receive_network_frame(&mut self, ethernet: &[u8]) {
+        self.io.with_wireless(&mut self.scheduler, |wireless, now| {
+            wireless.deliver(ethernet, now);
+        });
+    }
+
     /// Whether the program shut the console down through the power-management device. A host ends
     /// its run when this turns true: every later [`Machine::run_frame`] runs nothing
     /// (`docs/hw/touch-power.md`, "What the power register does").

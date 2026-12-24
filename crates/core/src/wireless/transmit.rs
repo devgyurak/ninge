@@ -4,8 +4,11 @@
 
 use super::Wireless;
 use super::clock::near;
-use super::frame::{ACK_BYTES, ACK_GAP, LONG_PREAMBLE, SHORT_PREAMBLE, byte_time};
+use super::frame::{
+    ACK_BYTES, ACK_GAP, CHECK_BYTES, LONG_PREAMBLE, RETRY, SHORT_PREAMBLE, byte_time,
+};
 use super::power::MODE_ON;
+use super::receive::STATISTIC_RECEIVED;
 use super::registers::{
     W_MODE_RST, W_RF_PINS, W_RF_STATUS, W_TX_ERR_COUNT, W_TX_HDR_CNT, W_TX_RETRYLIMIT, W_TX_SEQNO,
     W_TXBUF_BEACON, W_TXBUF_LOC1, W_TXBUF_LOC2, W_TXBUF_LOC3, W_TXREQ_READ, W_TXSTAT, W_TXSTATCNT,
@@ -57,6 +60,9 @@ const STAT_BEACON: u16 = 0x0301;
 
 /// Longer than any phase of a transmission: the data of the longest frame at 1 Mbit/s.
 const LONGEST_PHASE: u64 = 8 * (LENGTH_MASK as u64 + 1);
+
+/// Where a beacon's timestamp is: at the start of its body, behind the 802.11 header.
+const TIMESTAMP: usize = 24;
 
 /// W_RF_STATUS and W_RF_PINS while a frame goes out.
 const RF_SENDING: u16 = 3;
@@ -262,17 +268,23 @@ impl Wireless {
                 let data = u64::from(length) * byte_time(self.is_fast(source));
                 Some((Phase::Data, data))
             }
-            Phase::Data if self.is_to_a_group(source) => {
-                self.sent(sending, true);
-                None
-            }
             Phase::Data => {
-                let fast = self.is_fast(source);
-                let ack = ACK_GAP + self.preamble(fast) + ACK_BYTES * byte_time(fast);
-                // TODO(phase9): the access point hears the frame here.
-                Some((Phase::Acknowledgement(false), ack))
+                let frame = self.frame_on_the_air(sending);
+                let acknowledged = self.air_hears(&frame, sending.until);
+                if self.is_to_a_group(source) {
+                    self.sent(sending, true);
+                    None
+                } else {
+                    let fast = self.is_fast(source);
+                    let ack = ACK_GAP + self.preamble(fast) + ACK_BYTES * byte_time(fast);
+                    Some((Phase::Acknowledgement(acknowledged), ack))
+                }
             }
             Phase::Acknowledgement(came) => {
+                if came {
+                    // The acknowledgement is a frame received too, though it never reaches the ring.
+                    self.count_statistic(STATISTIC_RECEIVED);
+                }
                 self.sent(sending, came);
                 None
             }
@@ -284,6 +296,42 @@ impl Wireless {
                 ..sending
             });
         }
+    }
+
+    /// The frame on the air, for a test.
+    #[cfg(test)]
+    pub(super) fn sent_for_test(&self) -> Option<Vec<u8>> {
+        let sending = self.transmitter.sending?;
+        Some(self.frame_on_the_air(sending))
+    }
+
+    /// The frame as others hear it, without its check sequence. The RAM keeps the program's bytes: that it
+    /// is another try, and a beacon's timestamp, are only in what goes out.
+    fn frame_on_the_air(&self, sending: Sending) -> Vec<u8> {
+        let header = self.header_of(sending.source);
+        let length = self.ram_half(header + HEADER_LENGTH) & LENGTH_MASK;
+        let bytes = length.saturating_sub(CHECK_BYTES);
+        let mut frame: Vec<u8> = (0..bytes)
+            .map(|i| self.ram_byte(header.wrapping_add(HEADER_BYTES + i)))
+            .collect();
+        if sending.again
+            && let Some(flags) = frame.get_mut(1)
+        {
+            *flags |= RETRY;
+        }
+        if sending.source == Source::Beacon
+            && let Some(timestamp) = frame.get_mut(TIMESTAMP..TIMESTAMP + 8)
+        {
+            // TODO(hw-unverified): which moment's count it is (`wireless.md`, "Unverified").
+            let left = u64::from(length) - TIMESTAMP as u64;
+            // The program can write over the length while the frame is out, so `left` can be more than
+            // all the time there was.
+            let time = sending
+                .until
+                .saturating_sub(left * byte_time(self.is_fast(sending.source)));
+            timestamp.copy_from_slice(&self.count_at(time).to_le_bytes());
+        }
+        frame
     }
 
     /// Whether the frame's first address is a group's, which nobody acknowledges.
@@ -323,6 +371,7 @@ impl Wireless {
         }
         self.report(source, received);
         self.send_next(until);
+        self.air_free(until);
     }
 
     /// Writes the result of a frame that is done where the program looks for it.

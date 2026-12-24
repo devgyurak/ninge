@@ -97,7 +97,7 @@ registry! {
         /// The ARM7's sound and capture registers (`sound-registers.md`).
         spu / spu_mut: Spu = Spu::new() => [Port::Spu],
         /// The ARM7's 802.11 hardware (`wireless.md`).
-        wireless: Wireless = Wireless::new() => [Port::Wireless],
+        wireless / wireless_mut: Wireless = Wireless::new() => [Port::Wireless],
     }
     each {
         /// Each CPU's interrupt controller: the same addresses, separate state (`interrupts.md`).
@@ -482,6 +482,23 @@ impl Io {
             let moved = self.dma7.moved(transfer, end, now, cycles);
             self.schedule_slots::<false>(scheduler, Port::Dma, moved, now);
         }
+    }
+
+    /// The host does something to the wireless block between two frames: `change` gets the block and
+    /// the master time, and the events it moves are queued.
+    pub(crate) fn with_wireless(
+        &mut self,
+        scheduler: &mut Scheduler,
+        change: impl FnOnce(&mut Wireless, u64),
+    ) {
+        let now = scheduler.now();
+        let ((), effect) = self.wireless.watch(|wireless| change(wireless, now));
+        let at = At {
+            now,
+            floor: now,
+            rom: &[],
+        };
+        self.apply::<false>(scheduler, at, Port::Wireless, effect);
     }
 
     /// Sets every event slot's floor, to build a corrupt state in a test.

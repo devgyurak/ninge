@@ -40,22 +40,22 @@ seams).
 
 ## The output: a 256x192 colour and alpha line buffer
 
-For each line the rasterizer produces 256 pixels of colour with a 5-bit alpha, which the 2D
-engine takes as BG0. GBATEK says the 5-bit colours of a vertex (the COLOR command) are expanded
-internally to 6 bits with *X = X x 2 + 1* for X > 0, and gives the texture-blending formulas for
-6-bit values; it also calls the 3D image an 18-bit one where it says that capture keeps only 15
-bits ("Capture data is 15bit color depth (even when capturing 18bit 3D-images)"). So the engine
-computes at 6 bits per channel, at least for vertex colours and blending. GBATEK does not say what
-the rest of the pipeline does (the clear, edge and fog colours, the toon table) or how the colour
-leaves the 3D unit towards the 2D engine; the model's rasterizer computes at 6 bits and narrows
-each channel to the 15-bit colour of `Pixel3d` at its output, a choice of the model that the
-15-bit capture makes plausible and nothing states (see "Unverified"). A pixel nothing covers shows
-the rear-plane (CLEAR_COLOR and CLEAR_DEPTH, or the rear bitmaps in texture slots 2 and 3 when
-DISP3DCNT bit 14 is set). The alpha is what the 2D engine's blending uses for the 3D layer
-(blending with BG0 as 1st target via the 3D alpha values; `blending.md`). Beyond the colour and
-alpha, the engine needs per pixel while it draws: depth, the polygon ID, the fog flag and the edge
-flag (below), and the stencil bit that shadow polygons use (below); these are working state of a
-frame, not the output.
+For each line the rasterizer produces 256 pixels of colour with a 5-bit alpha, which the 2D engine
+takes as BG0. GBATEK says the 5-bit colours of a vertex (the COLOR command) are expanded internally
+to 6 bits with *X = X x 2 + 1* for X > 0, and gives the texture-blending formulas for 6-bit values;
+it also calls the 3D image an 18-bit one where it says that capture keeps only 15 bits ("Capture
+data is 15bit color depth (even when capturing 18bit 3D-images)"). So the engine computes at 6 bits
+per channel, at least for vertex colours and blending. GBATEK does not say what the rest of the
+pipeline does (the clear, edge and fog colours, the toon table) or how the colour leaves the 3D
+unit towards the 2D engine; the model's rasterizer computes at 6 bits and narrows each channel to
+the 15-bit colour of `Pixel3d` at its output, a choice of the model that the 15-bit capture makes
+plausible and nothing states (see "Unverified"). A pixel nothing covers shows the rear-plane
+(CLEAR_COLOR and CLEAR_DEPTH, or the rear bitmaps in texture slots 2 and 3 when DISP3DCNT bit 14 is
+set). The alpha is what the 2D engine's blending uses for the 3D layer (blending with BG0 as 1st
+target via the 3D alpha values; `blending.md`). Beyond the colour and alpha, the engine needs per
+pixel while it draws: depth, the polygon ID (the model keeps the opaque pixel's beside the last one
+drawn, `render-effects.md`, "Edge marking"), the fog flag and the edge flag (below), and the
+stencil bit that shadow polygons use (below); these are working state of a frame, not the output.
 
 ## The stencil buffer
 
@@ -70,15 +70,15 @@ starting clear on each line; when the flags of a volume are cleared is under "Sh
 
 ## Edge marking and fog read neighbours
 
-GBATEK describes edge marking as applied once the opaque polygons have been drawn, and adds that
-it reportedly waits until the translucent ones are drawn too. Either way it is a pass after the
+GBATEK describes edge marking as applied once the opaque polygons have been drawn, and adds that it
+reportedly waits until the translucent ones are drawn too. Either way it is a pass after the
 polygons, not part of drawing one. A pixel flagged as an edge gets the edge colour when at least
-one of its four neighbours (up, down, left, right) has a different polygon ID and the edge's depth
-is less than that neighbour's depth. So a line's edge pixels depend on the lines above and below
-it. Anti-aliasing makes the edges of opaque polygons translucent; GBATEK does not say it reads
-neighbours, and the model has it read none, deciding each edge pixel's coverage as it draws it
-(`render-effects.md`). GBATEK describes fog as a lookup by the pixel's own depth, so the model
-takes it to need no neighbour.
+one of its four neighbours (up, down, left, right) has a different polygon ID (in the model the
+opaque pixel's, `render-effects.md`) and the edge's depth is less than that neighbour's depth. So a
+line's edge pixels depend on the lines above and below it. Anti-aliasing makes the edges of opaque
+polygons translucent; GBATEK does not say it reads neighbours, and the model has it read none,
+deciding each edge pixel's coverage as it draws it (`render-effects.md`). GBATEK describes fog as a
+lookup by the pixel's own depth, so the model takes it to need no neighbour.
 
 Consequence for the model: a rasterizer that "writes only its own line" is not enough when edge
 marking is on. The model draws all polygons of the frame into depth, ID and edge-flag buffers,

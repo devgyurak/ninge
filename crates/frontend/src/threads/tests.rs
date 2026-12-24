@@ -282,6 +282,52 @@ fn smoke_app() -> App {
     App::new(size()).with_source(Source::Machine(Box::new(machine)))
 }
 
+/// Notes when a frame starts and when the sound goes on, in one list for the pacer and the sink.
+struct Noted<'a>(&'a RefCell<Vec<&'static str>>);
+
+impl Pacer for Noted<'_> {
+    fn frame_started(&mut self, _now: Instant) {
+        self.0.borrow_mut().push("frame");
+    }
+
+    fn remaining(&self, _now: Instant) -> Duration {
+        Duration::ZERO
+    }
+}
+
+impl AudioSink for Noted<'_> {
+    fn resumed(&mut self) {
+        self.0.borrow_mut().push("sound goes on");
+    }
+
+    fn push(&mut self, _samples: &[i16]) {}
+}
+
+#[test]
+fn given_a_pause_when_the_run_goes_on_then_the_sound_is_filled_up_before_the_pacer_looks_at_it() {
+    let (tx, rx) = channel();
+    let notes = RefCell::new(Vec::new());
+    let mut later = vec![Action::Quit, Action::FocusGained, Action::FocusLost];
+    run_emu(
+        &mut smoke_app().with_focus_pause(true),
+        &rx,
+        &Handoff::new(Snapshot::default),
+        &mut Pace {
+            pacer: &mut Noted(&notes),
+            sink: &mut Noted(&notes),
+        },
+        &AtomicBool::new(false),
+        Instant::now,
+        |_| {
+            let next = later.pop().expect("the run has quit");
+            tx.send(HostEvent::Action(next)).expect("receiver");
+        },
+    );
+    // The last start is that of the turn that sees the quit.
+    let expected = ["frame", "frame", "sound goes on", "frame", "frame"];
+    assert_eq!(notes.into_inner(), expected);
+}
+
 /// A pacing that follows a ring that is always empty (so it never waits) until `failed` is set.
 fn audio_pacing(failed: &Arc<AtomicBool>) -> Pacing<fn() -> Level> {
     let pacer = AudioPacer::new(
@@ -1450,50 +1496,4 @@ fn given_a_break_then_a_resume_when_the_emu_runs_then_frames_go_on_from_the_resu
         vec![(0, debugger_break()), (2, debugger_resume()), (4, quit())],
     );
     assert_eq!(frames(&run.app), Some(2));
-}
-
-/// Notes when a frame starts and when the sound goes on, in one list for the pacer and the sink.
-struct Noted<'a>(&'a RefCell<Vec<&'static str>>);
-
-impl Pacer for Noted<'_> {
-    fn frame_started(&mut self, _now: Instant) {
-        self.0.borrow_mut().push("frame");
-    }
-
-    fn remaining(&self, _now: Instant) -> Duration {
-        Duration::ZERO
-    }
-}
-
-impl AudioSink for Noted<'_> {
-    fn resumed(&mut self) {
-        self.0.borrow_mut().push("sound goes on");
-    }
-
-    fn push(&mut self, _samples: &[i16]) {}
-}
-
-#[test]
-fn given_a_pause_when_the_run_goes_on_then_the_sound_is_filled_up_before_the_pacer_looks_at_it() {
-    let (tx, rx) = channel();
-    let notes = RefCell::new(Vec::new());
-    let mut later = vec![Action::Quit, Action::FocusGained, Action::FocusLost];
-    run_emu(
-        &mut smoke_app().with_focus_pause(true),
-        &rx,
-        &Handoff::new(Snapshot::default),
-        &mut Pace {
-            pacer: &mut Noted(&notes),
-            sink: &mut Noted(&notes),
-        },
-        &AtomicBool::new(false),
-        Instant::now,
-        |_| {
-            let next = later.pop().expect("the run has quit");
-            tx.send(HostEvent::Action(next)).expect("receiver");
-        },
-    );
-    // The last start is that of the turn that sees the quit.
-    let expected = ["frame", "frame", "sound goes on", "frame", "frame"];
-    assert_eq!(notes.into_inner(), expected);
 }

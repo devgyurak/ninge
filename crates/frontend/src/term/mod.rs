@@ -45,7 +45,8 @@ use crossterm::event::{
     Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, window_size,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement, window_size,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -142,7 +143,7 @@ pub fn start_screen(
     crate::start::run(
         screen,
         &mut terminal,
-        &mut Tty,
+        &mut Tty::default(),
         || measuring.poll(),
         || pads.get_or_insert_with(Gamepads::open).poll(),
         open,
@@ -436,7 +437,11 @@ fn terminal_gone(wait: Duration) -> bool {
 }
 
 /// The real terminal as the input loop reads it.
-struct Tty;
+#[derive(Default)]
+struct Tty {
+    /// Whether it has the keyboard protocol, once that was asked for by the start screen.
+    all_keys: Option<bool>,
+}
 
 impl TerminalInput for Tty {
     fn gone(&mut self, wait: Duration) -> bool {
@@ -450,6 +455,23 @@ impl TerminalInput for Tty {
         } else {
             Ok(None)
         }
+    }
+
+    fn report_all_keys(&mut self, on: bool) -> io::Result<()> {
+        if !on {
+            return if KEYBOARD_FLAGS_PUSHED.swap(false, Ordering::SeqCst) {
+                crossterm::execute!(io::stdout(), PopKeyboardEnhancementFlags)
+            } else {
+                Ok(())
+            };
+        }
+        // A terminal that does not answer has no such protocol.
+        let supported = || supports_keyboard_enhancement().unwrap_or(false);
+        if *self.all_keys.get_or_insert_with(supported) {
+            KEYBOARD_FLAGS_PUSHED.store(true, Ordering::SeqCst);
+            crossterm::execute!(io::stdout(), PushKeyboardEnhancementFlags(KEYBOARD_FLAGS))?;
+        }
+        Ok(())
     }
 
     fn size(&self) -> io::Result<TermSize> {
@@ -503,7 +525,7 @@ fn run_threads<S: ShmSink + Send>(
             .spawn(move || {
                 let _stop = StopGuard::new(&stop, &handoff);
                 let poll = || (pads.poll(), pads.connected());
-                run_input(&mut Tty, poll, connected, &tx, &stop)
+                run_input(&mut Tty::default(), poll, connected, &tx, &stop)
             })
             .context("starting the input thread")?
     };

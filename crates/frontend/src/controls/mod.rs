@@ -250,12 +250,10 @@ pub fn key_name(code: KeyCode) -> Option<String> {
     match code {
         KeyCode::F(number) if (1..=FUNCTION_KEYS).contains(&number) => Some(format!("F{number}")),
         KeyCode::Char(c) if !c.is_whitespace() && !c.is_control() => {
-            // A letter whose capital is two letters is called what it is.
-            let mut capital = c.to_uppercase();
-            match (capital.next(), capital.next()) {
-                (Some(capital), None) => Some(capital.to_string()),
-                _ => Some(c.to_string()),
-            }
+            // By its capital, as on the key, unless that is read back as another letter.
+            let capital = c.to_uppercase().next().unwrap_or(c);
+            let same = plain(KeyCode::Char(capital)) == code;
+            Some(if same { capital } else { c }.to_string())
         }
         code => NAMED_KEYS
             .iter()

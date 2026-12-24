@@ -102,7 +102,7 @@ impl fmt::Display for StartError {
             }
             Self::NoSettingsPath => write!(
                 f,
-                "no folder for the network settings; name a file with --network-settings"
+                "no folder for the network settings; choose a file for them (--network-settings)"
             ),
             Self::WriteSettings { path, source } => write!(
                 f,

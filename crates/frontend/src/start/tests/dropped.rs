@@ -49,5 +49,6 @@ fn given_broken_text_when_read_then_it_is_taken_as_it_is() {
     assert_eq!(read("'/a"), [PathBuf::from("/a")]);
     assert_eq!(read(r"/a\"), [PathBuf::from("/a")]);
     assert_eq!(read("file:///100%/%zz"), [PathBuf::from("/100%/%zz")]);
+    assert_eq!(read("file:///%+1"), [PathBuf::from("/%+1")]);
     assert_eq!(read("file:///%FF"), [PathBuf::from("file:///%FF")]);
 }

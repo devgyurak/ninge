@@ -22,6 +22,7 @@ use edit::Line;
 use ninge_core::cart::SaveType;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -129,7 +130,7 @@ impl StartScreen {
             ..options
         };
         let recent = remembered.recent.clone();
-        Self {
+        let mut screen = Self {
             options,
             // Enter alone starts the last program again.
             focus: if recent.is_empty() {
@@ -144,7 +145,25 @@ impl StartScreen {
             save_found: Found::Nothing,
             home,
             look,
-        }
+        };
+        // A person may have written `~` into the file.
+        let full = |path: &PathBuf| match path.to_str() {
+            Some(text) => screen.full_path(text),
+            None => path.clone(),
+        };
+        let recent = screen
+            .recent
+            .iter()
+            .map(|recent| Recent {
+                rom: full(&recent.rom),
+                save: recent.save.as_ref().map(full),
+                save_type: recent.save_type,
+            })
+            .collect();
+        let network_settings = screen.options.network_settings.as_ref().map(full);
+        screen.recent = recent;
+        screen.options.network_settings = network_settings;
+        screen
     }
 
     /// The screen with a line for the user.
@@ -208,7 +227,11 @@ impl StartScreen {
             KeyCode::Left => self.change(-1),
             KeyCode::Right => self.change(1),
             KeyCode::Backspace | KeyCode::Delete => self.clear(),
-            KeyCode::Enter | KeyCode::Char(' ') => return self.press(),
+            KeyCode::Enter => return self.press(),
+            // Not on the rows that start a program: a space may be part of a path typed too early.
+            KeyCode::Char(' ') if !matches!(self.focus, Field::Recent(_) | Field::Start) => {
+                return self.press();
+            }
             _ => {}
         }
         Next::Stay
@@ -223,7 +246,7 @@ impl StartScreen {
         self.message = None;
     }
 
-    /// Enter or Space on the row.
+    /// Enter on the row, or Space on one that starts nothing.
     fn press(&mut self) -> Next {
         self.message = None;
         match self.focus {
@@ -269,6 +292,8 @@ impl StartScreen {
             Field::SaveType => {
                 let types: Vec<Option<SaveType>> = std::iter::once(None)
                     .chain(SaveType::names().map(SaveType::from_name))
+                    // Finding it out is what no choice does already.
+                    .filter(|kind| *kind != Some(SaveType::Auto))
                     .collect();
                 let at = types.iter().position(|kind| *kind == options.save_type);
                 let next = at.unwrap_or(0).cast_signed() + isize::from(by);
@@ -355,7 +380,12 @@ impl StartScreen {
         match field {
             Field::Rom => match path {
                 Some(path) => return self.set_rom(path),
-                None => self.options.rom = None,
+                None => {
+                    // The save was this program's, and the next one must not write to it.
+                    self.options.rom = None;
+                    self.options.save = None;
+                    self.options.save_type = None;
+                }
             },
             Field::Save => self.options.save = path,
             Field::Record => self.options.record = path,
@@ -382,33 +412,38 @@ impl StartScreen {
         std::path::absolute(&path).unwrap_or(path)
     }
 
-    /// Chooses the program at `path`, with the save it ran with before.
+    /// Chooses the program at `path`, if there is one.
     fn set_rom(&mut self, path: PathBuf) -> Result<(), String> {
         match (self.look)(&path) {
             Found::File(_) => {}
             Found::Folder => return Err(format!("{} is a folder", path.display())),
             Found::Nothing => return Err(format!("there is no file {}", path.display())),
         }
-        if let Some(recent) = self.recent.iter().find(|recent| recent.rom == path) {
-            self.options.save.clone_from(&recent.save);
-            self.options.save_type = recent.save_type;
-        } else if self.options.rom.as_ref().is_some_and(|rom| *rom != path) {
-            // They were the other program's. Without one they were chosen for this.
-            self.options.save = None;
-            self.options.save_type = None;
-        }
-        self.options.rom = Some(path);
-        self.look_again();
+        self.choose(path);
         Ok(())
+    }
+
+    /// Makes `rom` the program. A save chosen for it on this screen stays, whether that was before the
+    /// program or after; else it has the save it ran with before. It never has another program's.
+    fn choose(&mut self, rom: PathBuf) {
+        let options = &mut self.options;
+        if options.rom.as_ref() != Some(&rom) {
+            // Without a program, a save can only have been chosen for the one to come.
+            let chosen = options.rom.is_none();
+            let before = self.recent.iter().find(|recent| recent.rom == rom);
+            let save = options.save.take().filter(|_| chosen);
+            options.save = save.or_else(|| before.and_then(|recent| recent.save.clone()));
+            let save_type = options.save_type.filter(|_| chosen);
+            options.save_type = save_type.or_else(|| before.and_then(|recent| recent.save_type));
+            options.rom = Some(rom);
+        }
+        self.look_again();
     }
 
     /// Chooses a program that ran before.
     fn pick(&mut self, index: usize) {
-        if let Some(recent) = self.recent.get(index).cloned() {
-            self.options.rom = Some(recent.rom);
-            self.options.save = recent.save;
-            self.options.save_type = recent.save_type;
-            self.look_again();
+        if let Some(recent) = self.recent.get(index) {
+            self.choose(recent.rom.clone());
         }
     }
 
@@ -432,16 +467,23 @@ impl StartScreen {
 
     /// Takes a paste: files dropped on the window, or text for the row being typed in.
     fn paste(&mut self, text: &str) {
-        if self.focus == Field::Dns
-            && let Some(line) = &mut self.typing
-        {
-            line.insert(text.trim());
-            return;
+        let look = self.look;
+        let mut paths = dropped::paths(text, |path| look(path) != Found::Nothing);
+        if let Some(line) = &mut self.typing {
+            // A dropped file has its whole path. Anything else is a part of the text.
+            let dropped = |path: &PathBuf| path.is_absolute() && look(path) != Found::Nothing;
+            if self.focus == Field::Dns || paths.is_empty() || !paths.iter().all(dropped) {
+                line.insert(text.trim());
+                return;
+            }
         }
         self.typing = None;
         self.message = None;
-        let look = self.look;
-        let mut paths = dropped::paths(text, |path| look(path) != Found::Nothing);
+        if self.focus == Field::Dns && text.trim().parse::<Ipv4Addr>().is_ok() {
+            // An address is never refused.
+            let _ = self.set_text(Field::Dns, text.trim());
+            return;
+        }
         // A ROM first: it puts the save back to its own, which a save dropped with it then replaces.
         paths.sort_by_key(|path| !is_rom(path));
         for path in paths {

@@ -20,7 +20,7 @@ fn has<const N: usize>(shown: &str, texts: [&str; N]) -> [bool; N] {
 
 #[test]
 fn given_terminals_of_several_sizes_when_drawn_then_each_has_the_logo_that_fits() {
-    let logos = [logo::WORD[4], logo::MARK[3], logo::SMALL_WORD[3]];
+    let logos = [logo::WORD[4], logo::MARK[4], logo::SMALL_WORD[3]];
     let sizes = [(120, 45), (100, 30), (80, 24), (60, 14)];
     let seen = sizes.map(|(width, height)| has(&shown(&fresh(), width, height), logos));
     let full = [true, true, false];
@@ -162,4 +162,27 @@ fn given_a_message_when_drawn_then_it_takes_the_hints_place() {
         has(&text, ["this is no program", "press Enter to type"]),
         [true, false]
     );
+}
+
+#[test]
+fn given_a_long_reason_when_drawn_then_its_end_is_on_the_screen() {
+    let mut screen = fresh();
+    let path = "/a folder/of many/words and names".repeat(4);
+    screen.refuse(format!(
+        "the network settings in {path} were refused: the reason"
+    ));
+    let seen = [(80, 24), (60, 20)].map(|(width, height)| {
+        has(
+            &shown(&screen, width, height),
+            ["the reason", "Ctrl", "quit"],
+        )
+    });
+    assert_eq!(seen, [[true, false, true]; 2]);
+}
+
+#[test]
+fn given_a_wide_logo_when_the_terminal_leaves_its_sides_no_room_then_a_smaller_one_is_drawn() {
+    let logos = [logo::WORD[4], logo::SMALL_WORD[3]];
+    let seen = [110, 90, 50].map(|width| has(&shown(&fresh(), width, 60), logos));
+    assert_eq!(seen, [[true, false], [false, true], [false, false]]);
 }

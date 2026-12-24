@@ -37,15 +37,17 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
     let (before, message) = match file.as_deref().map(Remembered::load) {
         Some(Ok(before)) => (before, None),
         Some(Err(why)) => {
-            let why = format!("the settings of the last time could not be read: {why}");
+            let why =
+                format!("the last settings could not be read, so changes will not be kept: {why}");
             (Remembered::default(), Some(Message::Error(why)))
         }
         None => (Remembered::default(), None),
     };
     // A file that could not be read is left alone.
     let file = file.filter(|_| message.is_none());
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut screen = StartScreen::new(options, &before, home, look).with_message(message);
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+    let mut screen =
+        StartScreen::new(options, &before, home.map(PathBuf::from), look).with_message(message);
     let opened = ninge::term::start_screen(&mut screen, open).map_err(failed)?;
     let mut remembered = screen.remember();
     let Some(opened) = opened else {
@@ -56,9 +58,15 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
     // Before the run, which may not end well.
     store(&remembered, &before, file.as_ref());
     let ended = run(opened, screen.options())?;
-    let stored = remembered.clone();
-    remembered.volume = ended.volume;
-    store(&remembered, &stored, file.as_ref());
+    if let Some(file) = file.filter(|_| ended.volume != remembered.volume) {
+        // Read again: another ninge may have written it during the run.
+        let stored = Remembered::load(&file).unwrap_or(remembered);
+        let louder = Remembered {
+            volume: ended.volume,
+            ..stored.clone()
+        };
+        store(&louder, &stored, Some(&file));
+    }
     Ok(())
 }
 

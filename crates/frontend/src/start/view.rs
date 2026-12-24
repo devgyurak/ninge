@@ -22,15 +22,18 @@ const ACCENT: Color = Color::Rgb(0xE8, 0x5D, 0x3A);
 const MAX_WIDTH: u16 = 104;
 /// The narrowest page with two columns of panels.
 const TWO_COLUMNS: u16 = 88;
-/// The lines at the bottom: two about the row one is on, one of keys.
+/// The lines at the bottom: two about the row one is on, one of keys. A long message takes more.
 const FOOTER: u16 = 3;
 /// The cells of a row before its value: a mark, and the label.
 const LABEL: u16 = 18;
 /// The blocks of the volume's bar: one for each step.
 const BAR: usize = 100 / Volume::STEP as usize;
-/// The free lines the logo asks for on each side: the height of its `n` (`docs/logo/README.md`). A
-/// low terminal gives it fewer.
+/// The free lines the logo asks for above and below: the height of its `n` (`docs/logo/README.md`).
+/// It gets as many as the panels leave, and one at least.
 const CLEAR: u16 = 5;
+
+/// The free columns at its two sides together, a line being as high as two columns are wide.
+const SIDES: u16 = 4 * CLEAR;
 
 /// Panels under one title.
 struct Panel {
@@ -69,9 +72,9 @@ impl Logo {
             0 if above >= 2 * small => small,
             spare => spare,
         };
-        if width >= text_width(&full_logo()) && spare >= lines(logo::WORD.len()) + 2 {
+        if width >= text_width(&full_logo()) + SIDES && spare >= lines(logo::WORD.len()) + 2 {
             Self::Full
-        } else if width >= text_width(&logo::SMALL_WORD)
+        } else if width >= text_width(&logo::SMALL_WORD) + SIDES
             && spare >= lines(logo::SMALL_WORD.len()) + 2
         {
             Self::Small
@@ -95,16 +98,14 @@ fn text_width(text: &[impl AsRef<str>]) -> u16 {
     lines(widest.max().unwrap_or(0))
 }
 
-/// The mark beside the name, a line lower so that the two are centred on each other.
+/// The mark beside the name, in the sizes they have to each other in `docs/logo/ninge-lockup.svg`.
 fn full_logo() -> Vec<String> {
-    let width = usize::from(text_width(&logo::MARK)) + 5;
-    logo::WORD
+    let width = usize::from(text_width(&logo::MARK)) + 6;
+    let word = logo::WORD.iter().chain(std::iter::repeat(&""));
+    logo::MARK
         .iter()
-        .enumerate()
-        .map(|(line, word)| {
-            let mark = line.checked_sub(1).and_then(|line| logo::MARK.get(line));
-            format!("{:<width$}{word}", mark.unwrap_or(&""))
-        })
+        .zip(word)
+        .map(|(mark, word)| format!("{mark:<width$}{word}").trim_end().to_string())
         .collect()
 }
 
@@ -141,7 +142,8 @@ fn columns(screen: &StartScreen, two: bool) -> Vec<Vec<Panel>> {
 pub fn draw(screen: &StartScreen, frame: &mut Frame) {
     let area = frame.area();
     let width = area.width.saturating_sub(2).min(MAX_WIDTH);
-    let above = area.height.saturating_sub(FOOTER);
+    let footer = footer_height(screen, width).min((area.height / 2).max(FOOTER));
+    let above = area.height.saturating_sub(footer);
     if width < LABEL + 4 || above == 0 {
         frame.render_widget(Paragraph::new("terminal too small"), area);
         return;
@@ -426,22 +428,22 @@ fn fit_end(text: &str, room: usize) -> String {
     if Line::raw(text).width() <= room {
         return text.to_string();
     }
-    let mut rest = text.chars();
-    while rest.next().is_some() {
-        if Line::raw(rest.as_str()).width() < room {
-            return format!("…{}", rest.as_str());
-        }
-    }
-    String::new()
+    let kept = fitting(text.chars().rev(), room.saturating_sub(1));
+    let end: String = kept.chars().rev().collect();
+    if room == 0 { end } else { format!("…{end}") }
 }
 
-/// `text` in at most `room` columns, cut at the end.
-fn fit_start(text: &str, room: usize) -> String {
-    let mut text = text.to_string();
-    while Line::raw(text.as_str()).width() > room {
-        text.pop();
-    }
-    text
+/// The first of `chars` that fit in `room` columns.
+fn fitting(chars: impl Iterator<Item = char>, room: usize) -> String {
+    let mut left = room;
+    chars
+        .take_while(|c| {
+            let width = Span::raw(c.to_string()).width();
+            let fits = width <= left;
+            left = left.saturating_sub(width);
+            fits
+        })
+        .collect()
 }
 
 /// The text being typed around its cursor.
@@ -449,7 +451,7 @@ fn typed_spans(typed: &Typed, room: usize) -> Vec<Span<'static>> {
     let (before, after) = typed.parts();
     let mut after = after.chars();
     let under = after.next().unwrap_or(' ').to_string();
-    let rest = fit_start(after.as_str(), room / 3);
+    let rest = fitting(after, room / 3);
     let taken = Line::raw(under.as_str()).width() + Line::raw(rest.as_str()).width();
     vec![
         Span::raw(fit_end(&before, room.saturating_sub(taken))),
@@ -474,13 +476,25 @@ fn draw_button(screen: &StartScreen, area: Rect, page: &mut Buffer) {
         .render(area, page);
 }
 
+/// The lines the footer needs: its end is where a message says why something was refused.
+fn footer_height(screen: &StartScreen, width: u16) -> u16 {
+    let text = match &screen.message {
+        Some(Message::Error(text) | Message::Note(text)) => text,
+        None => return FOOTER,
+    };
+    // One more than when the lines were full, for the words that move to the next.
+    let filled = lines(Line::raw(text.as_str()).width()) / width.max(1) + 1;
+    filled.saturating_add(2).max(FOOTER)
+}
+
 fn draw_footer(screen: &StartScreen, area: Rect, buffer: &mut Buffer) {
     let (text, style) = match &screen.message {
         Some(Message::Error(why)) => (why.clone(), Style::new().fg(Color::Red)),
         Some(Message::Note(what)) => (what.clone(), accent()),
         None => (hint(screen.focus).to_string(), dim()),
     };
-    let about = Rect::new(area.x, area.y, area.width, area.height.min(FOOTER - 1));
+    let above_keys = area.height.saturating_sub(1).max(1);
+    let about = Rect::new(area.x, area.y, area.width, above_keys.min(area.height));
     Paragraph::new(text)
         .style(style)
         .alignment(Alignment::Center)
@@ -507,7 +521,7 @@ fn draw_footer(screen: &StartScreen, area: Rect, buffer: &mut Buffer) {
         ]
     });
     Line::from_iter(spans).alignment(Alignment::Center).render(
-        Rect::new(area.x, area.y + FOOTER - 1, area.width, 1),
+        Rect::new(area.x, area.y + above_keys, area.width, 1),
         buffer,
     );
 }

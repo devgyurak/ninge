@@ -6,7 +6,6 @@ use crate::layout::TermSize;
 use ratatui::backend::TestBackend;
 use std::collections::VecDeque;
 use std::io;
-use std::net::Ipv4Addr;
 
 mod dropped;
 mod edit;
@@ -183,6 +182,43 @@ fn given_a_folder_or_no_file_when_it_is_dropped_then_the_screen_says_so_and_keep
     assert_eq!(kept, [expected.clone(), expected]);
 }
 
+#[test]
+fn given_a_program_with_its_save_when_its_row_is_emptied_then_the_next_program_does_not_get_it() {
+    let saves = ["/roms/b.nds", "/roms/two.nds"].map(|next| {
+        let mut screen = with_two();
+        paste(&mut screen, "/roms/one.nds");
+        screen.options.save_type = Some(SaveType::Flash512K);
+        enter(&mut screen, Field::Rom, "");
+        paste(&mut screen, next);
+        (screen.options().save.clone(), screen.options().save_type)
+    });
+    assert_eq!(saves, [(None, None), (None, None)]);
+}
+
+#[test]
+fn given_a_save_dropped_first_when_a_program_that_ran_is_chosen_then_it_runs_on_the_dropped_save() {
+    let mut started = with_two();
+    paste(&mut started, "/roms/mine.sav");
+    assert_eq!(press(&mut started, &[KeyCode::Enter]), Next::Start);
+    let mut dropped = with_two();
+    paste(&mut dropped, "/roms/mine.sav");
+    paste(&mut dropped, "/roms/one.nds");
+    let saves = [started, dropped].map(|screen| screen.options().save.clone());
+    assert_eq!(saves, [path("/roms/mine.sav"), path("/roms/mine.sav")]);
+}
+
+#[test]
+fn given_a_new_save_for_a_program_when_the_same_program_is_chosen_again_then_the_save_stays() {
+    let mut screen = with_two();
+    paste(&mut screen, "/roms/one.nds");
+    paste(&mut screen, "/roms/mine.sav");
+    enter(&mut screen, Field::Rom, "/roms/one.nds");
+    screen.pick(0);
+    assert_eq!(screen.options().save, path("/roms/mine.sav"));
+    screen.pick(1);
+    assert_eq!(screen.options().save, None);
+}
+
 // ------------------------------------------------------------------------------------ the keys
 
 #[test]
@@ -260,7 +296,7 @@ fn given_the_rows_of_choices_when_left_and_right_are_pressed_then_the_values_cha
     );
     assert_eq!(
         [chip(&[Right]), chip(&[Right, Left]), chip(&[Left])],
-        [SaveType::names().next(), None, SaveType::names().last()]
+        [Some("none"), None, Some("fram-32k")]
     );
 }
 
@@ -376,7 +412,56 @@ fn given_a_program_when_its_path_is_emptied_then_there_is_none() {
     );
 }
 
+#[test]
+fn given_a_path_being_typed_when_text_is_pasted_then_it_goes_in_and_a_dropped_file_replaces_it() {
+    let mut screen = fresh();
+    screen.focus = Field::Save;
+    press(&mut screen, &[KeyCode::Enter]);
+    paste(&mut screen, "/new/My Saves/");
+    paste(&mut screen, "a.sav\n");
+    press(&mut screen, &[KeyCode::Enter]);
+    assert_eq!(screen.options().save, path("/new/My Saves/a.sav"));
+    press(&mut screen, &[KeyCode::Enter]);
+    paste(&mut screen, "/roms/b.sav");
+    assert_eq!(
+        (screen.options().save.clone(), screen.typing),
+        (path("/roms/b.sav"), None)
+    );
+}
+
+#[test]
+fn given_the_name_servers_row_when_an_address_is_pasted_then_it_is_taken_without_enter() {
+    let mut screen = fresh();
+    screen.focus = Field::Dns;
+    paste(&mut screen, "192.0.2.53\n");
+    assert_eq!(screen.options().dns, Some(Ipv4Addr::new(192, 0, 2, 53)));
+}
+
+#[test]
+fn given_a_space_when_pressed_on_a_program_or_the_button_then_nothing_starts() {
+    let mut screen = with_two();
+    let space = [KeyCode::Char(' ')];
+    let recent = press(&mut screen, &space);
+    screen.pick(0);
+    screen.focus = Field::Start;
+    assert_eq!([recent, press(&mut screen, &space)], [Next::Stay; 2]);
+}
+
 // --------------------------------------------------------------------------- what is remembered
+
+#[test]
+fn given_tildes_in_the_file_when_the_screen_opens_then_they_are_the_users_folder() {
+    let screen = with(&Remembered {
+        network_settings: path("~/n.bin"),
+        recent: vec![recent("~/a.nds", Some("~/a.sav"))],
+        ..Remembered::default()
+    });
+    assert_eq!(screen.options().network_settings, path("/home/a/n.bin"));
+    assert_eq!(
+        screen.recent,
+        [recent("/home/a/a.nds", Some("/home/a/a.sav"))]
+    );
+}
 
 #[test]
 fn given_remembered_settings_when_the_screen_opens_then_the_command_line_goes_over_them() {

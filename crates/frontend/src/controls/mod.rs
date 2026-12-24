@@ -325,6 +325,32 @@ fn pad_from_name(name: &str) -> Option<Button> {
 /// What the file has for a control that nothing stands for.
 const NONE: &str = "none";
 
+/// A line of the file.
+enum Named {
+    Key(Control, Option<KeyCode>),
+    Button(Control, Option<Button>),
+}
+
+impl Named {
+    /// `None` for a line that is not understood.
+    fn parse(line: &str) -> Option<Self> {
+        // At the first: the key `=` itself cannot be used.
+        let (what, input) = line.split_once('=')?;
+        let (device, control) = what.trim().split_once('.')?;
+        let control = Control::ALL
+            .into_iter()
+            .find(|own| own.name().eq_ignore_ascii_case(control))?;
+        let input = Some(input.trim()).filter(|input| !input.eq_ignore_ascii_case(NONE));
+        match (device, input) {
+            ("key", None) => Some(Self::Key(control, None)),
+            ("pad", None) => Some(Self::Button(control, None)),
+            ("key", Some(name)) => Some(Self::Key(control, Some(key_from_name(name)?))),
+            ("pad", Some(name)) => Some(Self::Button(control, Some(pad_from_name(name)?))),
+            _ => None,
+        }
+    }
+}
+
 /// The keys and the gamepad's buttons.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Controls {
@@ -335,40 +361,26 @@ pub struct Controls {
 }
 
 impl Controls {
-    /// Reads the text form. What it does not name stays as it is by default.
+    /// Reads the text form. What it does not name stays as it is by default, unless that key or button
+    /// is one the text gives to another control; then nothing stands for it. When two lines give the
+    /// same one, the later has it.
     pub fn parse(text: &str) -> Self {
         let mut all = Self::default();
-        for line in text.lines() {
-            // At the first: the key `=` itself cannot be used.
-            if let Some((what, input)) = line.split_once('=')
-                && let Some((device, control)) = what.trim().split_once('.')
-                && let Some(control) = Control::ALL
-                    .into_iter()
-                    .find(|own| own.name().eq_ignore_ascii_case(control))
-            {
-                all.take(device, control, input.trim());
-            }
+        let named: Vec<Named> = text.lines().filter_map(Named::parse).collect();
+        // All let go first, so that nothing is swapped with a key that is on its way out.
+        for line in &named {
+            match *line {
+                Named::Key(control, _) => all.keys.set(control, None),
+                Named::Button(control, _) => all.pad.set(control, None),
+            };
+        }
+        for line in named {
+            match line {
+                Named::Key(control, key) => all.keys.set(control, key),
+                Named::Button(control, button) => all.pad.set(control, button),
+            };
         }
         all
-    }
-
-    fn take(&mut self, device: &str, control: Control, name: &str) {
-        let none = name.eq_ignore_ascii_case(NONE);
-        match device {
-            "key" if none => drop(self.keys.set(control, None)),
-            "pad" if none => drop(self.pad.set(control, None)),
-            "key" => {
-                if let Some(key) = key_from_name(name) {
-                    self.keys.set(control, Some(key));
-                }
-            }
-            "pad" => {
-                if let Some(button) = pad_from_name(name) {
-                    self.pad.set(control, Some(button));
-                }
-            }
-            _ => {}
-        }
     }
 
     /// The text form, with every control.

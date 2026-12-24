@@ -431,3 +431,25 @@ fn given_a_long_sleep_when_frames_then_come_fast_then_the_device_has_time_to_cal
     assert_eq!(early, [false; 20]);
     assert!(watch.stalled(1, woke + ms(100)));
 }
+
+/// How long 60 frames take at four times the speed when every other one costs `heavy` and the rest
+/// nothing.
+fn uneven_run(heavy: Duration) -> Duration {
+    let start = Instant::now();
+    let mut pacer = FramePacer::new(start);
+    pacer.set_speed(GameSpeed::DOUBLE.faster().faster());
+    let mut now = start;
+    (0..60).for_each(|n| {
+        pacer.frame_started(now);
+        now += heavy * (n % 2);
+        now += pacer.remaining(now);
+    });
+    now - start
+}
+
+#[test]
+fn given_a_fast_run_with_heavy_frames_when_the_light_ones_follow_then_they_make_up_for_them() {
+    // 60 frames of 4.2 ms are 250; a heavy one takes nearly two of them.
+    let took = uneven_run(Duration::from_millis(8));
+    assert!(took < Duration::from_millis(256), "{took:?}");
+}

@@ -95,7 +95,8 @@ pub fn machine_time(cycles: u64) -> Duration {
 /// One frame every [`FRAME_TIME`], or in the time the machine's frame took when that is known
 /// ([`Pacer::frame_ran`]). A frame is timed from when it was due, not from when it started, so a wait
 /// that ends a little late does not slow the run. One that starts a whole frame late or more is not
-/// made up for: the rate never catches up in a burst.
+/// made up for: the rate never catches up in a burst that shows. Above the normal speed that is still a
+/// frame at the normal one, since frames there are short, and some of them take much longer than others.
 #[derive(Clone, Copy, Debug)]
 pub struct FramePacer {
     /// When the running frame was due, or started if it was far too late.
@@ -132,7 +133,7 @@ impl Pacer for FramePacer {
     fn frame_started(&mut self, now: Instant) {
         let on_time = now
             .checked_duration_since(self.deadline)
-            .is_some_and(|late| late < self.speed.lasts(FRAME_TIME));
+            .is_some_and(|late| late < self.speed.lasts(FRAME_TIME).max(FRAME_TIME));
         self.due = if on_time { self.deadline } else { now };
         self.plan(FRAME_TIME, 0);
     }

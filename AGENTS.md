@@ -75,8 +75,9 @@ entrance and register directly (`gpu2d`).
 
 ### Rules you must keep (plan §4.2, §8)
 
-1. **ninge-core is pure.** Its inputs are button/touch state (and a ROM image as bytes); its
-   outputs are two frame buffers and audio samples. No `std::fs` / `io` / `net` / `process` /
+1. **ninge-core is pure.** Its inputs are button/touch state, received network frames as bytes
+   (Phase 9) and a ROM image as bytes; its outputs are two frame buffers, audio samples and
+   network frames to send. No `std::fs` / `io` / `net` / `process` /
    `thread` / `env`, no `SystemTime` / `Instant`, no `print!` / `dbg!`, no randomness. IO
    belongs to ninge-runner and the frontend, which hand bytes in and take frames out.
    **Forbidden crates in `ninge-core`:** `anyhow` · `base64` · `chrono` · `cpal` · `crossbeam` · `crossterm` · `fastrand` · `flate2` · `getrandom` · `gilrs` · `libc` · `memmap2` · `mio` · `nix` · `parking_lot` · `rand` · `ratatui` · `rayon` · `time` · `tokio`.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! UDP between the console and public addresses.
+//! UDP between the console and the addresses it can reach.
 
 use super::*;
 
@@ -52,7 +52,7 @@ fn given_one_port_when_it_writes_to_two_peers_then_both_see_the_same_socket() {
 }
 
 #[test]
-fn given_addresses_that_are_not_public_when_datagrams_are_sent_then_nothing_leaves() {
+fn given_addresses_that_are_not_let_out_when_datagrams_are_sent_then_nothing_leaves() {
     let (mut nat, world) = router(None);
     let to = |octets: [u8; 4], port| {
         let to = SocketAddrV4::new(Ipv4Addr::from(octets), port);
@@ -60,7 +60,7 @@ fn given_addresses_that_are_not_public_when_datagrams_are_sent_then_nothing_leav
     };
     nat.exchange(&[
         to([127, 0, 0, 1], 53),
-        to([192, 168, 0, 1], 53),
+        to([169, 254, 0, 1], 53),
         to([10, 0, 0, 1], 7),
         to([10, 0, 0, 255], 7),
         to([255, 255, 255, 255], 7),
@@ -155,9 +155,16 @@ fn given_a_busy_port_when_another_has_an_answer_too_then_the_next_turn_is_its() 
 }
 
 #[test]
-fn given_a_host_with_a_public_address_when_the_console_writes_to_it_then_nothing_leaves() {
+fn given_the_hosts_own_address_when_the_console_writes_to_it_then_nothing_leaves() {
     let (mut nat, world) = router(None);
-    world.get().own = Some(*FAR.ip());
-    nat.exchange(&[sent(console(4000), FAR, b"ping")]);
+    world.get().own = Some(*HOME.ip());
+    nat.exchange(&[sent(console(4000), HOME, b"ping")]);
     assert_eq!(world.get().sockets, 0);
+}
+
+#[test]
+fn given_a_server_at_home_when_the_console_writes_to_it_then_a_socket_opens_for_it() {
+    let (mut nat, world) = router(None);
+    nat.exchange(&[sent(console(4000), HOME, b"ping")]);
+    assert_eq!(world.get().sockets, 1);
 }

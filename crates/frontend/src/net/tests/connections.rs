@@ -214,14 +214,15 @@ fn given_a_host_that_loses_the_attempt_when_the_console_dials_then_its_connectio
 }
 
 #[test]
-fn given_the_hosts_own_network_when_the_console_dials_into_it_then_it_is_reset_and_not_tried() {
+fn given_addresses_that_are_not_let_out_when_the_console_dials_them_then_they_are_reset_and_not_tried()
+ {
     let mut console = Console::new();
     let handle = console.dial(4000, SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80));
     let router = console.dial(4001, SocketAddrV4::new(ROUTER, 53));
-    let private = console.dial(4002, SocketAddrV4::new(Ipv4Addr::new(192, 168, 0, 1), 80));
+    let link = console.dial(4002, SocketAddrV4::new(Ipv4Addr::new(169, 254, 0, 1), 80));
     console.run(5);
     assert_eq!(console.world.get().connecting.len(), 0);
-    let states = [handle, router, private].map(|handle| console.socket(handle).state());
+    let states = [handle, router, link].map(|handle| console.socket(handle).state());
     assert_eq!(states, [State::Closed; 3]);
 }
 
@@ -331,10 +332,10 @@ fn given_every_connection_in_use_when_one_more_is_dialed_then_it_is_reset() {
 }
 
 #[test]
-fn given_a_host_with_a_public_address_when_the_console_dials_it_then_it_is_reset() {
+fn given_the_hosts_own_address_when_the_console_dials_it_then_it_is_reset() {
     let mut console = Console::new();
-    console.world.get().own = Some(*FAR.ip());
-    let handle = console.dial(4000, FAR);
+    console.world.get().own = Some(*HOME.ip());
+    let handle = console.dial(4000, HOME);
     console.run(5);
     assert_eq!(console.world.get().connecting.len(), 0);
     assert_eq!(console.socket(handle).state(), State::Closed);
@@ -367,4 +368,14 @@ fn given_a_reset_while_the_host_connects_when_the_console_dials_again_then_it_ge
     let pipe = console.accept();
     pipe.get().unread.extend(b"new");
     assert_eq!(console.transfer(handle, b"", 3), b"new");
+}
+
+#[test]
+fn given_a_server_at_home_when_the_console_dials_it_then_it_answers() {
+    let mut console = Console::new();
+    let handle = console.dial(4000, HOME);
+    console.run(5);
+    let pipe = console.accept();
+    pipe.get().unread.extend(b"home");
+    assert_eq!(console.transfer(handle, b"", 3), b"home");
 }

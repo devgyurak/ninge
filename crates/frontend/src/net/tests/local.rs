@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The local network: ARP, DHCP, which addresses are let out, and broken frames.
 
-use super::super::is_public;
+use super::super::is_let_out;
 use super::*;
 use proptest::prelude::*;
 use smoltcp::wire::{DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress};
@@ -141,25 +141,23 @@ fn given_the_consoles_own_address_when_it_checks_that_it_is_free_then_nobody_ans
     assert_eq!(who_has(Ipv4Addr::new(10, 0, 0, 9)), Vec::<Vec<u8>>::new());
 }
 
-/// The addresses of `list` that are public.
-fn public(list: &[[u8; 4]]) -> Vec<[u8; 4]> {
-    let is = |octets: &[u8; 4]| is_public(Ipv4Addr::from(*octets));
+/// The addresses of `list` that a program can reach.
+fn let_out(list: &[[u8; 4]]) -> Vec<[u8; 4]> {
+    let is = |octets: &[u8; 4]| is_let_out(Ipv4Addr::from(*octets));
     list.iter().copied().filter(is).collect()
 }
 
 #[test]
-fn given_addresses_of_the_host_and_its_network_when_they_are_judged_then_none_is_public() {
-    let judged = public(&[
+fn given_addresses_that_are_no_servers_when_they_are_judged_then_none_is_let_out() {
+    let judged = let_out(&[
         [0, 0, 0, 0],
         [0, 1, 2, 3],
         [10, 0, 0, 1],
+        [10, 0, 0, 255],
         [100, 64, 0, 1],
         [100, 127, 255, 255],
         [127, 0, 0, 1],
         [169, 254, 1, 1],
-        [172, 16, 0, 1],
-        [172, 31, 255, 255],
-        [192, 168, 0, 1],
         [224, 0, 0, 1],
         [240, 0, 0, 1],
         [255, 255, 255, 255],
@@ -168,18 +166,19 @@ fn given_addresses_of_the_host_and_its_network_when_they_are_judged_then_none_is
 }
 
 #[test]
-fn given_addresses_next_to_those_when_they_are_judged_then_all_are_public() {
+fn given_public_and_private_addresses_when_they_are_judged_then_all_are_let_out() {
     let list = [
         [1, 0, 0, 1],
-        [11, 0, 0, 1],
+        [9, 255, 255, 255],
+        [10, 0, 1, 1],
+        [10, 255, 255, 254],
         [100, 63, 0, 1],
         [100, 128, 0, 1],
-        [172, 15, 0, 1],
-        [172, 32, 0, 1],
-        [192, 167, 0, 1],
+        [172, 16, 0, 1],
+        [192, 168, 0, 1],
         [223, 255, 255, 255],
     ];
-    assert_eq!(public(&list), list);
+    assert_eq!(let_out(&list), list);
 }
 
 /// The lengths at which a datagram cut short still opened a port.

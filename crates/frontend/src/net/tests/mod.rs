@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// The console's hardware address, and a public address (RFC 5737).
 const MAC: [u8; 6] = [0x02, 1, 2, 3, 4, 5];
 const FAR: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 7), 7);
+/// A server in the network the host is in.
+const HOME: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 168, 0, 9), 7);
 
 /// A value the test and the router's host both hold.
 #[derive(Default)]

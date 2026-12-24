@@ -6,7 +6,7 @@
 //! it failed. From there on each side's end is passed on alone: a side that has finished writing can still
 //! read.
 
-use super::{Host, ROUTER, ROUTER_MAC, Stream, is_public};
+use super::{Host, ROUTER, ROUTER_MAC, Stream, is_let_out};
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{self, Device, DeviceCapabilities, Medium};
 use smoltcp::socket::tcp::{Socket, SocketBuffer, State};
@@ -147,7 +147,7 @@ impl<S: Stream> Tcp<S> {
             .poll(instant(now), &mut self.wire, &mut self.sockets);
     }
 
-    /// Takes a segment of the console. One that `opens` a connection to a public address gets a
+    /// Takes a segment of the console. One that `opens` a connection to an address that is let out gets a
     /// socket and begins the host's; smoltcp resets one that has no socket.
     pub fn take<H: Host<Stream = S>>(
         &mut self,
@@ -161,7 +161,7 @@ impl<S: Stream> Tcp<S> {
         self.forget_refused();
         let known = |connection: &Connection<S>| (connection.from, connection.to) == (from, to);
         let new = opens
-            && is_public(*to.ip())
+            && is_let_out(*to.ip())
             && !host.is_own(*to.ip())
             && self.connections.len() < MAX_CONNECTIONS
             && !self.connections.iter().any(known);

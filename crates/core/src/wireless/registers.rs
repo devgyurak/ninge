@@ -11,6 +11,8 @@ pub(super) const W_ID: u16 = 0x000;
 pub(super) const W_MODE_RST: u16 = 0x004;
 pub(super) const W_IF: u16 = 0x010;
 pub(super) const W_IE: u16 = 0x012;
+pub(super) const W_TXSTATCNT: u16 = 0x008;
+pub(super) const W_TX_RETRYLIMIT: u16 = 0x02C;
 pub(super) const W_RXCNT: u16 = 0x030;
 pub(super) const W_POWER_US: u16 = 0x036;
 pub(super) const W_POWER_TX: u16 = 0x038;
@@ -31,6 +33,7 @@ pub(super) const W_TXBUF_COUNT: u16 = 0x06C;
 pub(super) const W_TXBUF_WR_DATA: u16 = 0x070;
 pub(super) const W_TXBUF_GAP: u16 = 0x074;
 pub(super) const W_TXBUF_GAPDISP: u16 = 0x076;
+pub(super) const W_TXBUF_BEACON: u16 = 0x080;
 pub(super) const W_TXBUF_TIM: u16 = 0x084;
 pub(super) const W_LISTENCOUNT: u16 = 0x088;
 pub(super) const W_BEACONINT: u16 = 0x08C;
@@ -46,6 +49,8 @@ pub(super) const W_TXREQ_SET: u16 = 0x0AE;
 pub(super) const W_TXREQ_READ: u16 = 0x0B0;
 pub(super) const W_TXBUF_RESET: u16 = 0x0B4;
 pub(super) const W_TXBUSY: u16 = 0x0B6;
+pub(super) const W_TXSTAT: u16 = 0x0B8;
+pub(super) const W_PREAMBLE: u16 = 0x0BC;
 pub(super) const W_US_COUNTCNT: u16 = 0x0E8;
 pub(super) const W_US_COMPARECNT: u16 = 0x0EA;
 /// The first halfwords of the two 64-bit registers.
@@ -61,6 +66,7 @@ pub(super) const W_BB_READ: u16 = 0x15C;
 pub(super) const W_BB_POWER: u16 = 0x168;
 pub(super) const W_RF_DATA2: u16 = 0x17C;
 pub(super) const W_RF_DATA1: u16 = 0x17E;
+pub(super) const W_TX_HDR_CNT: u16 = 0x194;
 pub(super) const W_RF_PINS: u16 = 0x19C;
 pub(super) const W_RXSTAT_OVF_IF: u16 = 0x1AC;
 /// The first and last halfwords of the receive statistics.
@@ -71,6 +77,7 @@ pub(super) const W_RX_COUNT: u16 = 0x1C4;
 /// The first and last halfwords of the multiplayer error counters.
 pub(super) const W_CMD_STAT: u16 = 0x1D0;
 pub(super) const W_CMD_STAT_LAST: u16 = 0x1DE;
+pub(super) const W_TX_SEQNO: u16 = 0x210;
 pub(super) const W_RF_STATUS: u16 = 0x214;
 pub(super) const W_IF_SET: u16 = 0x21C;
 pub(super) const W_RAM_DISABLE: u16 = 0x220;
@@ -95,7 +102,7 @@ const SPECS: &[Spec] = &[
     ro(W_ID, 0, 0x1440),
     rw(W_MODE_RST, 0x9FFF, 0),
     rw(0x006, 0x007F, 0),
-    rw(0x008, 0xFFFF, 0),
+    rw(W_TXSTATCNT, 0xFFFF, 0),
     rw(0x00A, 0xFFFF, 0),
     ro(W_IF, 0xFBFF, 0),
     rw(W_IE, 0xFFFF, 0),
@@ -107,7 +114,7 @@ const SPECS: &[Spec] = &[
     rw(0x024, 0xFFFF, 0),
     rw(0x028, 0x000F, 0),
     rw(0x02A, 0x07FF, 0),
-    rw(0x02C, 0xFFFF, 0x0707),
+    rw(W_TX_RETRYLIMIT, 0xFFFF, 0x0707),
     rw(0x02E, 0x0001, 0),
     rw(W_RXCNT, 0xFF0E, 0),
     rw(0x032, 0xFFFF, 0),
@@ -133,7 +140,7 @@ const SPECS: &[Spec] = &[
     rw(W_TXBUF_COUNT, 0x0FFF, 0),
     rw(W_TXBUF_GAP, 0x1FFE, 0),
     rw(W_TXBUF_GAPDISP, 0x0FFF, 0),
-    rw(0x080, 0xFFFF, 0),
+    rw(W_TXBUF_BEACON, 0xFFFF, 0),
     rw(W_TXBUF_TIM, 0x00FF, 0),
     rw(W_LISTENCOUNT, 0x00FF, 0),
     rw(W_BEACONINT, 0x03FF, 0x0064),
@@ -146,10 +153,11 @@ const SPECS: &[Spec] = &[
     rw(W_TXBUF_LOC2, 0xFFFF, 0),
     rw(W_TXBUF_LOC3, 0xFFFF, 0),
     ro(W_TXREQ_READ, 0x001F, 0x0010),
-    ro(W_TXBUSY, 0x001F, 0),
-    ro(0x0B8, 0x3F03, 0),
+    // Read from what the transmitter does; nothing is stored.
+    ro(W_TXBUSY, 0, 0),
+    ro(W_TXSTAT, 0x3F03, 0),
     ro(0x0BA, 0, 0),
-    rw(0x0BC, 0x0003, 0x0001),
+    rw(W_PREAMBLE, 0x0003, 0x0001),
     rw(0x0C0, 0xFFFF, 0),
     rw(0x0C4, 0xFFFF, 0),
     ro(0x0C8, 0, 0),
@@ -210,7 +218,7 @@ const SPECS: &[Spec] = &[
     ro(0x180, 0, 0),
     rw(0x184, 0x413F, 0x0018),
     rw(0x190, 0xFFFF, 0),
-    rw(0x194, 0x0007, 0),
+    rw(W_TX_HDR_CNT, 0x0007, 0),
     rw(0x198, 0x000F, 0),
     ro(W_RF_PINS, 0x00C7, 0x0004),
     rw(0x1A0, 0x0933, 0),
@@ -242,7 +250,7 @@ const SPECS: &[Spec] = &[
     rw(0x1F0, 0x0003, 0),
     ro(0x204, 0, 0),
     ro(0x208, 0, 0),
-    ro(0x210, 0x0FFF, 0),
+    ro(W_TX_SEQNO, 0x0FFF, 0),
     ro(W_RF_STATUS, 0x000F, 0x0009),
     rw(W_RAM_DISABLE, 0xFFFF, 0),
     rw(0x224, 0x0003, 0x0003),

@@ -49,6 +49,7 @@ impl Wireless {
         }
         if written & RESET_14 != 0 {
             self.put_back(&RESET_BY_BIT_14);
+            self.transmitter.set_short_preamble(false);
         }
         self.update_power();
     }
@@ -72,7 +73,7 @@ impl Wireless {
         let state = self.get(W_POWERSTATE);
         let ready = self.get(W_POWER_US) & CLOCK_OFF == 0 && self.get(W_MODE_RST) & MODE_ON != 0;
         if state & POWER_REQUEST != 0 && state & POWER_OFF != 0 && ready {
-            self.set(W_POWERSTATE, state & !POWER_OFF);
+            self.wake();
             self.raise(IRQ_POWERED);
         }
     }
@@ -82,7 +83,7 @@ impl Wireless {
     // "Unverified").
     pub(super) fn force_written(&mut self) {
         match self.get(W_POWERFORCE) & (FORCE | FORCE_OFF) {
-            FORCE => self.set(W_POWERSTATE, self.get(W_POWERSTATE) & !POWER_OFF),
+            FORCE => self.wake(),
             value if value & FORCE != 0 => self.power_off(),
             _ => {}
         }
@@ -96,9 +97,14 @@ impl Wireless {
         self.set(W_TXREQ_READ, fixed);
     }
 
-    /// The radio wakes before a beacon.
+    /// The radio has power and waits for frames.
     pub(super) fn wake(&mut self) {
         self.set(W_POWERSTATE, self.get(W_POWERSTATE) & !POWER_OFF);
+        self.listen();
+    }
+
+    /// The radio is not busy any more, or not yet.
+    pub(super) fn listen(&mut self) {
         self.set(W_RF_PINS, PINS_LISTENING);
         self.set(W_RF_STATUS, RF_LISTENING);
     }
@@ -112,6 +118,7 @@ impl Wireless {
             (self.get(W_POWERSTATE) | POWER_OFF) & !POWER_REQUEST,
         );
         self.set(W_TXREQ_READ, 0);
+        self.transmitter.stop();
         self.set_idle();
     }
 }

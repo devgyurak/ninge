@@ -78,6 +78,8 @@ pub(crate) const fn is_wireless(addr: u32) -> bool {
 
 /// Bus cycles of a first and a following halfword access to the wireless block at `addr`
 /// (`wireless.md`, "Power and wait states").
+// TODO(hw-unverified): a DMA transfer and an opcode fetch do not go through these waits
+// (`wireless.md`, "Unverified").
 const fn wireless_cycles(addr: u32, wait: u8) -> (u64, u64) {
     let (first, following) = if addr & WIRELESS_WINDOW_1 == 0 {
         (wait & 3, if wait & 1 << 2 == 0 { 6 } else { 4 })

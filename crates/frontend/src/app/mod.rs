@@ -57,7 +57,7 @@ use crate::executor::FrameExecutor;
 use crate::gamepad::{Pad, PadEvent};
 use crate::input::Keys;
 use crate::layout::{Areas, TermSize, compute};
-use crate::net::Network;
+use crate::net::{Online, Status};
 use crate::pattern::dummy_frame;
 use crate::pen::{Pen, Target, Unit};
 use crate::record::Recorder;
@@ -176,7 +176,7 @@ pub struct App {
     /// The input log being written (`--record`).
     recorder: Option<Recorder>,
     /// What is behind the machine's virtual access point; `None` while the network is off.
-    network: Option<Box<dyn Network + Send>>,
+    network: Option<Online>,
     quit: bool,
     /// Whether the terminal has the focus, as it last reported; true until it says otherwise.
     focused: bool,
@@ -314,9 +314,10 @@ impl App {
     }
 
     /// Connects the machine's virtual access point to `network`. The machine's own access point is
-    /// turned on where the machine is made: it belongs to the machine's state.
+    /// turned on where the machine is made ([`crate::source::open_network`]): it belongs to the
+    /// machine's state.
     #[must_use]
-    pub fn with_network(mut self, network: Option<Box<dyn Network + Send>>) -> Self {
+    pub fn with_network(mut self, network: Option<Online>) -> Self {
         self.network = network;
         self
     }
@@ -327,14 +328,17 @@ impl App {
         self.recorder.as_ref().map(Recorder::note)
     }
 
-    /// Writes any save memory the file does not hold yet. Called when the main loop ends, and
+    /// Writes any save memory and network settings their files do not hold yet; both are tried, and
+    /// the first failure is returned. Called when the main loop ends, and
     /// when a pause begins: no frame runs in a pause, so the usual write a quiet second after a
     /// save would wait for the focus to come back.
     pub fn finish(&mut self) -> std::io::Result<()> {
-        match (&mut self.save, &self.source) {
-            (Some(save), Source::Machine(machine)) => save.finish(machine),
-            _ => Ok(()),
-        }
+        let Source::Machine(machine) = &self.source else {
+            return Ok(());
+        };
+        let saved = self.save.as_mut().map_or(Ok(()), |s| s.finish(machine));
+        let settings = self.network.as_mut().and_then(|n| n.settings.as_mut());
+        saved.and(settings.map_or(Ok(()), |s| s.finish(machine)))
     }
 
     /// A line for the user once the program ends: the save chip and its file, `None` without one.
@@ -464,7 +468,7 @@ impl App {
             let arrived = self
                 .network
                 .as_mut()
-                .map(|network| network.exchange(machine.network_frames()))
+                .map(|online| online.network.exchange(machine.network_frames()))
                 .unwrap_or_default();
             for frame in &arrived {
                 machine.receive_network_frame(frame);
@@ -480,6 +484,9 @@ impl App {
             }
             if let Some(save) = &mut self.save {
                 save.after_frame(machine);
+            }
+            if let Some(settings) = self.network.as_mut().and_then(|n| n.settings.as_mut()) {
+                settings.after_frame(machine);
             }
             // The program shut the console down: end the run the way a quit does, so `finish`
             // writes the save as usual. The frontend only reads what the machine reports
@@ -518,6 +525,7 @@ impl App {
         snapshot.pad_available = self.pad_available;
         snapshot.pads_connected = self.pads_connected;
         snapshot.paused = self.paused();
+        snapshot.network = self.network_status();
         let shown = Shown::of(self.areas.is_some(), self.panel);
         snapshot
             .debug
@@ -528,6 +536,15 @@ impl App {
             snapshot.top.clear();
             snapshot.bottom.clear();
         }
+    }
+
+    /// What the panel says about the network, `None` while it is off.
+    fn network_status(&self) -> Option<Status> {
+        let (connections, ports) = self.network.as_ref()?.network.open();
+        Some(Status {
+            station: self.machine()?.station()?,
+            open: connections + ports,
+        })
     }
 
     /// The pixels of both screens for the frame just run.

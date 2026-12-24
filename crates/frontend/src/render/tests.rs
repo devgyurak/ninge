@@ -563,3 +563,19 @@ fn given_a_locked_up_engine_when_the_title_is_made_then_it_says_so() {
     debug.gx_commands.locked = true;
     assert_eq!(gx_title(&debug), "3D LOCKED 1-2/2");
 }
+
+// ----------------------------------------------------------------------------------- network
+
+#[test]
+fn given_the_network_off_when_drawing_then_the_panel_does_not_name_it() {
+    assert!(!panel_of(App::new(size())).contains("network"));
+}
+
+#[test]
+fn given_the_network_on_when_a_program_joins_then_the_panel_says_what_is_open() {
+    let line = |station, open| network_text(Some(Status { station, open }));
+    assert_eq!(line(Station::Unknown, 0), "\nnetwork on, not joined");
+    assert_eq!(line(Station::Authenticated, 0), "\nnetwork on, not joined");
+    // The most there can be still fits the panel's 24 cells.
+    assert_eq!(line(Station::Associated, 96), "\nnetwork joined, 96 open");
+}

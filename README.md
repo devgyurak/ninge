@@ -88,6 +88,26 @@ The 3D scanlines are drawn on a pool of threads: by default the cores of the mac
 `--3d-threads N` you choose the count (1 to 64); `1` draws them on the emulation thread alone. The picture
 is the same for every count.
 
+### Network
+
+```sh
+ninge --network program.nds                    # put the Internet behind the console's Wi-Fi
+ninge --network --dns 192.0.2.53 program.nds   # ask this name server instead of the system's
+```
+
+The network is off unless you ask for it. With `--network` the console finds an access point named
+`ninge` that its settings already know, and ninge passes the program's traffic on through ordinary
+sockets, without administrator rights. A program reaches public addresses only: not your computer,
+and not the other devices of your network. IPv4 only, and a `ping` gets no answer.
+
+The console's network settings, with a hardware address made for you, are kept in one file for all
+programs: `ninge/network.bin` in `~/Library/Application Support` (macOS) or `~/.local/share`
+(Linux). `--network-settings PATH` names another. An online service a game was made for may
+be closed; ninge names no replacement, and local wireless play between consoles is not supported.
+
+With `--record`, the log also holds everything that arrived from the network, and the settings. Do
+not share such a log if the program signed in anywhere.
+
 **Known limitation: closing a Ghostty tab or window on macOS.** Ghostty keeps a closed tab's
 program running for `undo-timeout` (5 seconds by default) so that the close can be undone, and
 ends it only then, so ninge goes on, sound included, for about that long. In that time ninge

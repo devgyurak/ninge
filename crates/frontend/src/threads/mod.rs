@@ -190,7 +190,8 @@ pub fn run_emu_and_save<P: Pacer, S: AudioSink>(
     sleep: impl FnMut(Duration),
 ) -> anyhow::Result<()> {
     run_emu(app, events, handoff, pace, stop, now, sleep);
-    app.finish().context("writing the save file")
+    app.finish()
+        .context("writing the save file or the network settings")
 }
 
 /// Shows frames from `handoff` until `stop` is set, then shows one more if a frame is still

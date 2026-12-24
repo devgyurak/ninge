@@ -2,6 +2,7 @@
 //! Tests of `app`.
 
 use super::*;
+use crate::net::settings::SettingsFile;
 use crate::render::{Renderer, Snapshot};
 use crate::transfer::{NoShm, Transfer};
 use crossterm::event::{KeyEventState, MouseButton, MouseEvent, MouseEventKind};
@@ -1119,4 +1120,79 @@ fn given_a_scroll_left_above_a_shrunk_list_when_scrolled_up_then_the_list_moves_
     app.apply(Action::Scroll(-PAGE_LINES));
     let last = scrolled_gx_app(&[1_000_000]);
     assert_eq!(app.panel().gx_scroll, last - PAGE_LINES);
+}
+
+// ----------------------------------------------------------------------------------- network
+
+/// A network that sends one short frame each time, and has one connection and two ports open.
+struct Chatty;
+
+impl crate::net::Network for Chatty {
+    fn exchange(&mut self, _: &[Vec<u8>]) -> Vec<Vec<u8>> {
+        vec![vec![0xAB; 14]]
+    }
+
+    fn open(&self) -> (usize, usize) {
+        (1, 2)
+    }
+}
+
+/// An app on the smoke ROM with a network, and the snapshot after a frame.
+fn chatty_app(access_point: bool) -> (App, Snapshot) {
+    let (mut app, _) = recording_app();
+    if let Source::Machine(machine) = &mut app.source {
+        machine.set_access_point(access_point);
+    }
+    let mut app = app.with_network(Some(Online {
+        network: Box::new(Chatty),
+        settings: None,
+    }));
+    let mut snapshot = Snapshot::default();
+    app.step();
+    app.fill(&mut snapshot);
+    (app, snapshot)
+}
+
+#[test]
+fn given_a_network_when_a_frame_is_filled_then_the_snapshot_has_its_status() {
+    let expected = Status {
+        station: ninge_core::Station::Unknown,
+        open: 3,
+    };
+    assert_eq!(chatty_app(true).1.network, Some(expected));
+    assert_eq!(chatty_app(false).1.network, None);
+}
+
+/// An app whose machine has network settings that the returned file does not have.
+fn app_with_changed_settings(name: &str) -> (App, std::path::PathBuf) {
+    let path = std::env::temp_dir().join(format!("ninge-app-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let (app, _) = recording_app();
+    let settings = SettingsFile::behind(path.clone(), app.machine().expect("a ROM runs"));
+    let app = app.with_network(Some(Online {
+        network: Box::new(Chatty),
+        settings: Some(settings),
+    }));
+    (app, path)
+}
+
+/// The length of the file at `path`, which it removes; `None` without one.
+fn take_length(path: &std::path::Path) -> Option<usize> {
+    let kept = std::fs::read(path).ok()?;
+    let _ = std::fs::remove_file(path);
+    Some(kept.len())
+}
+
+#[test]
+fn given_changed_network_settings_when_the_app_finishes_then_their_file_has_them() {
+    let (mut app, path) = app_with_changed_settings("net-end.bin");
+    assert!(app.finish().is_ok());
+    assert_eq!(take_length(&path), Some(1030));
+}
+
+#[test]
+fn given_changed_network_settings_when_frames_run_for_a_second_then_their_file_has_them() {
+    let (mut app, path) = app_with_changed_settings("net-quiet.bin");
+    run_frames(&mut app, crate::savefile::QUIET_FRAMES + 2);
+    assert_eq!(take_length(&path), Some(1030));
 }

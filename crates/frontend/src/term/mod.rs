@@ -22,6 +22,7 @@ use crate::gamepad::Gamepads;
 use crate::handoff::Handoff;
 use crate::kitty;
 use crate::layout::TermSize;
+use crate::net::Online;
 use crate::pen::Unit;
 use crate::record::Recorder;
 use crate::render::{Renderer, Snapshot};
@@ -195,10 +196,11 @@ pub fn size() -> io::Result<TermSize> {
 /// Runs the TUI until the user quits, showing frames from `source`. With `audio` and a ROM it opens
 /// the default sound device and keeps time by it; with no device, or without either, it keeps
 /// time by the machine's frame period. With `focus_pause` the run pauses while the terminal is
-/// not focused ([`App::with_focus_pause`]). The machine's 3D scanlines are drawn by `executor`.
+/// not focused ([`App::with_focus_pause`]). `network` is behind the machine's access point. The machine's 3D scanlines are drawn by `executor`.
 pub fn run(
     source: Source,
     save: Option<SaveFile>,
+    network: Option<Online>,
     recorder: Option<Recorder>,
     audio: bool,
     focus_pause: bool,
@@ -243,6 +245,7 @@ pub fn run(
         .with_executor(executor)
         .with_source(source)
         .with_save(save)
+        .with_network(network)
         .with_recorder(recorder);
     let mut renderer = Renderer::new(found.sink, found.transfer);
     let mut gfx = io::stdout();

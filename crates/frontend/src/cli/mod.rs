@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Command-line arguments: an optional ROM path and the save chip's options. Pure, so it is tested
+//! Command-line arguments: an optional ROM path, and the options of the save chip, the network and the run. Pure, so it is tested
 //! without a process.
 
 use ninge_core::cart::SaveType;
 use std::ffi::OsString;
 use std::fmt;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 /// The usage line shown with every [`UsageError`].
-pub const USAGE: &str = "usage: ninge [--no-audio] [--focus-pause] [--3d-threads N] [<rom> [--save PATH] [--save-type TYPE] [--record PATH]]";
+pub const USAGE: &str = "usage: ninge [--no-audio] [--focus-pause] [--3d-threads N] [<rom> [--save PATH] [--save-type TYPE] [--record PATH] [--network [--dns ADDRESS] [--network-settings PATH]]]";
 
 /// Arguments the frontend does not accept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,14 @@ pub struct Options {
     /// `--3d-threads N`: draw the 3D scanlines on N threads; 1 draws them on the emu thread, and
     /// leaving it out picks a count from the host's cores.
     pub threads_3d: Option<usize>,
+    /// `--network`: put the Internet behind the machine's virtual access point. Off unless asked
+    /// for.
+    pub network: bool,
+    /// `--dns ADDRESS`: pass the program's name queries to this server instead of the host's own
+    /// resolver.
+    pub dns: Option<Ipv4Addr>,
+    /// `--network-settings PATH`: the file of the console's network settings, instead of the user's own.
+    pub network_settings: Option<PathBuf>,
 }
 
 /// Parses the arguments after the program name: none shows the dummy pattern, one path is the ROM,
@@ -47,7 +56,9 @@ pub struct Options {
 /// `--record PATH` (which needs a ROM) records the input log,
 /// `--no-audio` (with or without a ROM) opens no sound device, `--focus-pause` (likewise)
 /// pauses the run while the terminal is not focused, and `--3d-threads N` (likewise) sets how many
-/// threads draw the 3D scanlines, a whole number of at least 1. More than one path, or any other
+/// threads draw the 3D scanlines, a whole number of at least 1. `--network` (which needs a ROM) turns
+/// the network on, and `--dns ADDRESS` and `--network-settings PATH` (which need `--network`) say who
+/// answers name queries and where the settings are kept. More than one path, or any other
 /// option, is a usage error.
 pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, UsageError> {
     let mut args = args.into_iter();
@@ -68,6 +79,19 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, U
                     .next()
                     .ok_or_else(|| UsageError("--save needs a path".to_string()))?;
                 options.save = Some(PathBuf::from(value));
+            }
+            "--network" if !options.network => options.network = true,
+            "--dns" if options.dns.is_none() => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| UsageError("--dns needs an address".to_string()))?;
+                options.dns = Some(dns(&value.to_string_lossy())?);
+            }
+            "--network-settings" if options.network_settings.is_none() => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| UsageError("--network-settings needs a path".to_string()))?;
+                options.network_settings = Some(PathBuf::from(value));
             }
             "--record" if options.record.is_none() => {
                 let value = args
@@ -101,6 +125,14 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, U
     if options.rom.is_none() && options.record.is_some() {
         return Err(UsageError("--record needs a ROM".to_string()));
     }
+    if options.rom.is_none() && options.network {
+        return Err(UsageError("--network needs a ROM".to_string()));
+    }
+    if !options.network && (options.dns.is_some() || options.network_settings.is_some()) {
+        return Err(UsageError(
+            "--dns and --network-settings need --network".to_string(),
+        ));
+    }
     Ok(options)
 }
 
@@ -119,6 +151,12 @@ fn threads_3d(text: &str) -> Result<usize, UsageError> {
                 "--3d-threads needs a whole number from 1 to {MAX_3D_THREADS}, not {text}"
             ))
         })
+}
+
+/// The name server of `--dns`: an IPv4 address, the only kind the console's network has.
+fn dns(text: &str) -> Result<Ipv4Addr, UsageError> {
+    text.parse()
+        .map_err(|_| UsageError(format!("--dns needs an IPv4 address, not {text}")))
 }
 
 fn unknown_save_type(name: &str) -> UsageError {

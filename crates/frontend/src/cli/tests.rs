@@ -48,6 +48,7 @@ fn given_save_flags_when_parsing_then_the_options_carry_the_path_and_the_type() 
             no_audio: false,
             focus_pause: false,
             threads_3d: None,
+            ..Options::default()
         })
     );
 }
@@ -64,6 +65,7 @@ fn given_the_flags_before_the_rom_when_parsing_then_the_rom_is_still_found() {
             no_audio: false,
             focus_pause: false,
             threads_3d: None,
+            ..Options::default()
         })
     );
 }
@@ -283,4 +285,63 @@ fn given_the_thread_flag_with_a_rom_and_other_flags_when_parsing_then_all_are_ke
             ..Options::default()
         })
     );
+}
+
+// --------------------------------------------------------------------------------- network
+
+#[test]
+fn given_the_network_options_when_parsing_then_the_options_carry_them() {
+    let args = [
+        "game.nds",
+        "--network",
+        "--dns",
+        "192.0.2.53",
+        "--network-settings",
+        "me.bin",
+    ];
+    assert_eq!(
+        parse(&args),
+        Ok(Options {
+            network: true,
+            dns: Some(Ipv4Addr::new(192, 0, 2, 53)),
+            network_settings: Some(PathBuf::from("me.bin")),
+            ..rom_only("game.nds")
+        })
+    );
+}
+
+#[test]
+fn given_no_network_option_when_parsing_then_the_network_is_off() {
+    assert_eq!(
+        parse(&["game.nds"]).map(|options| options.network),
+        Ok(false)
+    );
+}
+
+/// The message of the usage error for `args`, empty when there is none.
+fn refusal(args: &[&str]) -> String {
+    parse(args).err().map_or(String::new(), |error| error.0)
+}
+
+#[test]
+fn given_network_options_that_do_not_fit_when_parsing_then_each_is_a_usage_error() {
+    let refused = [
+        refusal(&["--network"]),
+        refusal(&["game.nds", "--dns", "192.0.2.53"]),
+        refusal(&["game.nds", "--network-settings", "me.bin"]),
+        refusal(&["game.nds", "--network", "--dns"]),
+        refusal(&["game.nds", "--network", "--dns", "::1"]),
+        refusal(&["game.nds", "--network", "--network-settings"]),
+        refusal(&["game.nds", "--network", "--network"]),
+    ];
+    let expected = [
+        "--network needs a ROM",
+        "--dns and --network-settings need --network",
+        "--dns and --network-settings need --network",
+        "--dns needs an address",
+        "--dns needs an IPv4 address, not ::1",
+        "--network-settings needs a path",
+        "unknown option --network",
+    ];
+    assert_eq!(refused, expected);
 }

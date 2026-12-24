@@ -5,7 +5,7 @@
 
 use ninge::app::App;
 use ninge::layout::TermSize;
-use ninge::net::{Datagrams, Host, Nat, Stream};
+use ninge::net::{Datagrams, Host, Nat, Online, Stream};
 use ninge::record::Recorder;
 use ninge::source::{Source, boot};
 use ninge_core::input_log::parse;
@@ -146,7 +146,10 @@ fn run() -> (App, String) {
         .with_clock(|| 0)
         .with_source(Source::Machine(Box::new(machine)))
         .with_recorder(Some(recorder))
-        .with_network(Some(Box::new(Nat::new(EchoHost, None))));
+        .with_network(Some(Online {
+            network: Box::new(Nat::new(EchoHost, None)),
+            settings: None,
+        }));
     (0..FRAMES).for_each(|_| app.step());
     let written = log.0.lock().expect("not poisoned").clone();
     (app, String::from_utf8(written).expect("the log is text"))

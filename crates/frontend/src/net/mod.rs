@@ -32,11 +32,13 @@
 mod dhcp;
 mod dns;
 pub mod os;
+pub mod settings;
 mod tcp;
 mod udp;
 mod wire;
 
 use crate::pacing::FRAME_TIME;
+use ninge_core::Station;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::mpsc::Receiver;
@@ -92,6 +94,26 @@ pub trait Network {
     /// Takes the Ethernet frames the program sent in the last video frame, and returns the ones that
     /// arrive before the next.
     fn exchange(&mut self, sent: &[Vec<u8>]) -> Vec<Vec<u8>>;
+
+    /// How many TCP connections and UDP ports are open, for the panel.
+    fn open(&self) -> (usize, usize);
+}
+
+/// The network of a run: what is behind the access point, and the file of the machine's settings.
+pub struct Online {
+    /// The other side.
+    pub network: Box<dyn Network + Send>,
+    /// Where the settings a program writes are kept; `None` keeps none.
+    pub settings: Option<settings::SettingsFile>,
+}
+
+/// What the panel says about the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    /// How far the program has joined the access point.
+    pub station: Station,
+    /// Open TCP connections and UDP ports together.
+    pub open: usize,
 }
 
 /// Whether `address` is one of the Internet or of a private network: not loopback, not link-local,
@@ -132,11 +154,6 @@ impl<H: Host> Nat<H> {
             tcp: tcp::Tcp::new(),
             frames: 0,
         }
-    }
-
-    /// How many TCP connections and UDP ports are open.
-    pub fn open(&self) -> (usize, usize) {
-        (self.tcp.open(), self.udp.open())
     }
 
     /// Handles one frame of the console, and adds what is answered at once to `arriving`.
@@ -194,6 +211,10 @@ impl<H: Host> Network for Nat<H> {
         self.udp.poll(now, &mut arriving);
         self.tcp.poll(now, &mut arriving);
         arriving
+    }
+
+    fn open(&self) -> (usize, usize) {
+        (self.tcp.open(), self.udp.open())
     }
 }
 

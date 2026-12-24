@@ -2,7 +2,7 @@
 //! The `ninge` binary.
 
 use ninge::executor::FrameExecutor;
-use ninge::source::{StartError, open_recording, start as start_source};
+use ninge::source::{StartError, open_network, open_recording, start as start_source};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -19,13 +19,16 @@ fn main() -> ExitCode {
 /// normal screen.
 fn start() -> Result<(), StartError> {
     let options = ninge::cli::parse_args(std::env::args_os().skip(1)).map_err(StartError::Usage)?;
-    let (source, save) = start_source(&options)?;
+    let (mut source, save) = start_source(&options)?;
+    // Before the recording: the log's header has the network settings.
+    let network = open_network(&options, &mut source)?;
     let recorder = open_recording(&options, &source)?;
     let executor = FrameExecutor::from_option(options.threads_3d)
         .map_err(|e| StartError::Run(format!("starting the 3D thread pool: {e}")))?;
     let note = ninge::term::run(
         source,
         save,
+        network,
         recorder,
         !options.no_audio,
         options.focus_pause,

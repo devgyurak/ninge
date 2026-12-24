@@ -224,3 +224,50 @@ fn given_the_dummy_pattern_when_opening_the_recording_then_there_is_none() {
         .is_none()
     );
 }
+
+// --------------------------------------------------------------------------------- network
+
+/// Whether the machine's access point is on.
+fn access_point(source: &Source) -> Option<bool> {
+    match source {
+        Source::Machine(machine) => Some(machine.station().is_some()),
+        Source::Pattern => None,
+    }
+}
+
+#[test]
+fn given_no_network_option_when_opening_the_network_then_the_access_point_stays_off() {
+    let mut source = smoke_source();
+    let opened = open_network(&Options::default(), &mut source).expect("nothing to open");
+    assert_eq!(
+        (opened.is_some(), access_point(&source)),
+        (false, Some(false))
+    );
+}
+
+#[test]
+fn given_the_network_option_when_opening_the_network_then_the_access_point_is_on() {
+    let path = std::env::temp_dir().join(format!("ninge-source-{}-net.bin", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let options = Options {
+        network: true,
+        network_settings: Some(path.clone()),
+        ..Options::default()
+    };
+    let mut source = smoke_source();
+    let opened = open_network(&options, &mut source).expect("opens");
+    let made = std::fs::remove_file(&path).is_ok();
+    assert_eq!(
+        (opened.is_some(), access_point(&source), made),
+        (true, Some(true), true)
+    );
+    let nothing = open_network(&options, &mut Source::Pattern).expect("no machine");
+    assert!(nothing.is_none());
+}
+
+#[test]
+fn given_no_place_for_the_settings_when_the_error_is_shown_then_it_names_the_option() {
+    let error = StartError::NoSettingsPath;
+    assert_eq!(error.exit_code(), 1);
+    assert!(error.to_string().contains("--network-settings"));
+}

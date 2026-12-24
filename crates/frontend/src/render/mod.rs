@@ -9,10 +9,12 @@ use crate::debugger::{DebugView, GX_LINE_PARAMS, GxLine, Panel};
 use crate::input::FALLBACK_HOLD_FRAMES;
 use crate::kitty;
 use crate::layout::Areas;
+use crate::net::Status;
 use crate::placeholder::ScreenImage;
 use crate::transfer::{NoShm, ShmSink, Transfer};
 use crate::wireframe::Wireframe;
 use anyhow::anyhow;
+use ninge_core::Station;
 use ninge_core::debug::command_name;
 use ratatui::Frame;
 use ratatui::Terminal;
@@ -48,8 +50,22 @@ pub struct Snapshot {
     pub pads_connected: u32,
     /// Whether the run is paused because the terminal is not focused, which the panel says.
     pub paused: bool,
+    /// What the panel says about the network, `None` while it is off.
+    pub network: Option<Status>,
     /// What the debugger panels show, filled on the emu thread from `Inspect`.
     pub debug: DebugView,
+}
+
+/// The network's line in the panel, short enough not to wrap; empty while the network is off.
+fn network_text(network: Option<Status>) -> String {
+    match network {
+        None => String::new(),
+        Some(Status {
+            station: Station::Associated,
+            open,
+        }) => format!("\nnetwork joined, {open} open"),
+        Some(_) => "\nnetwork on, not joined".to_string(),
+    }
 }
 
 /// The registers panel's text: the ARM9's registers two to a row, its next address and CPSR, the
@@ -243,6 +259,7 @@ impl<S: ShmSink> Renderer<S> {
         } else {
             ""
         };
+        let network_note = network_text(snapshot.network);
         let debug = &snapshot.debug;
         let broken_note = if debug.broken { "\nBREAK" } else { "" };
         let title = |panel: Panel, name: &str| match debug.panel.panel == panel {
@@ -251,7 +268,7 @@ impl<S: ShmSink> Renderer<S> {
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "{}{note}{keys_note}{cursor_note}{pad_note}{paused_note}{broken_note}\n{}",
+                "{}{note}{keys_note}{cursor_note}{pad_note}{network_note}{paused_note}{broken_note}\n{}",
                 self.transfer.label(),
                 registers_text(debug)
             ))

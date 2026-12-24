@@ -304,6 +304,9 @@ pub fn first_divergence(a: &[(u64, u64)], b: &[(u64, u64)]) -> Option<usize> {
 }
 
 /// Hashes both screens after every frame of `machine`'s next `frames` frames, run as `log` has them.
+///
+/// The machines of this module have no network, so a frame that arrives in `log` is dropped: a log
+/// recorded with one belongs in [`crate::replay`], which sets the network up from the log's header.
 fn step_frame_hashes(machine: &mut Machine, frames: u64, log: &InputLog) -> Vec<(u64, u64)> {
     (0..frames)
         .map(|_| {

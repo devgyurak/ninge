@@ -83,7 +83,8 @@ becomes the save; without one, the save is the `.sav` file beside the ROM.
 
 ninge remembers these settings and the last programs in `ninge/start.conf`, in
 `~/Library/Application Support` (macOS) or `~/.config` (Linux). They count for the start screen only:
-`ninge program.nds` does just what its options say.
+`ninge program.nds` does just what its options say, and leaving it for the start screen keeps those
+options there without remembering them; only what you change on the screen is remembered.
 
 Sound plays through the default output device, and the device's clock keeps the speed. With
 `--no-audio`, or when no device can be opened, ninge keeps the machine's own frame rate (about

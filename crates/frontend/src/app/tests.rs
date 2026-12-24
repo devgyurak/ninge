@@ -1344,15 +1344,26 @@ fn frames_leaving_is_asked(keys: &str) -> usize {
 
 #[test]
 fn given_a_speed_when_esc_is_pressed_then_the_second_is_asked_for_as_long_as_at_the_normal_one() {
+    // Three seconds of frames of 16.7 ms, half of that and twice that.
     let frames = ["", "\\", "["].map(frames_leaving_is_asked);
-    assert_eq!(frames, [180, 360, 90]);
+    assert_eq!(frames, [180, 359, 90]);
 }
 
 #[test]
 fn given_an_esc_long_ago_when_it_is_pressed_again_then_it_only_asks_again() {
     let mut app = App::new(size());
     app.apply(Action::Leave);
-    run_frames(&mut app, LEAVE_ASKED_FRAMES);
+    run_frames(&mut app, 180);
     app.apply(Action::Leave);
     assert!(!app.should_quit());
+}
+
+#[test]
+fn given_a_stopped_run_when_three_seconds_pass_after_an_esc_then_the_panel_changes_and_it_is_over()
+{
+    let mut app = App::new(size());
+    app.apply(Action::Leave);
+    let changed = [2_900, 100, 100].map(|ms| app.wait(Duration::from_millis(ms)));
+    app.apply(Action::Leave);
+    assert_eq!((changed, app.should_quit()), ([false, true, false], false));
 }

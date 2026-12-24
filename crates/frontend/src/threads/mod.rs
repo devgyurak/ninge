@@ -119,7 +119,8 @@ const FAST_PICTURES: Duration = Duration::from_millis(10);
 /// While the app is stopped ([`App::stopped`]: the terminal is not focused, or the debugger has broken
 /// the run) a turn runs no frame
 /// and pushes no audio, so the device plays out what it has and falls silent. It publishes a
-/// snapshot only when an event came in (the pause itself, a resize), and waits [`PAUSED_POLL`]
+/// snapshot only when an event came in (the pause itself, a resize) or the panel's question about
+/// leaving is over, and waits [`PAUSED_POLL`]
 /// whatever the pacer says: the last frame's time is long over, so it would ask for the next one at
 /// once. A paused turn is not a frame, so the pacer and the sink are not told one started: to a
 /// pacer the whole pause is one long gap between two frames, which never alone makes it give a
@@ -176,6 +177,7 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
                 meter.paused();
                 reached.paused();
             }
+            changed |= app.wait(PAUSED_POLL);
             if changed {
                 handoff.publish(|snapshot| fill(app, &meter, snapshot));
             }

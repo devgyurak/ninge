@@ -78,7 +78,8 @@ ninge path/to/program.nds   # ROM 바로 실행
 
 이 설정과 최근에 실행한 프로그램은 `~/Library/Application Support`(macOS) 또는 `~/.config`(Linux)
 아래의 `ninge/start.conf`에 저장됩니다. 시작 화면에만 적용되며, `ninge program.nds`는 옵션에 적은
-대로만 실행합니다.
+대로만 실행합니다. 그 프로그램에서 시작 화면으로 나가면 옵션이 화면에 그대로 남지만 저장되지는
+않고, 화면에서 직접 바꾼 것만 저장됩니다.
 
 `--volume 60`은 음량을 60%로 시작합니다.
 

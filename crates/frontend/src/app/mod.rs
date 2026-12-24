@@ -60,6 +60,7 @@ use crate::gamepad::{Pad, PadEvent};
 use crate::input::Keys;
 use crate::layout::{Areas, TermSize, compute};
 use crate::net::{Online, Status};
+use crate::pacing::FRAME_TIME;
 use crate::pattern::dummy_frame;
 use crate::pen::{Pen, Target, Unit};
 use crate::record::Recorder;
@@ -70,6 +71,7 @@ use crate::speed::GameSpeed;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use ninge_core::cart::SaveType;
 use ninge_core::{Input, Machine, Screen};
+use std::time::Duration;
 
 /// What an input event asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,8 +191,8 @@ pub fn map_event(event: &Event) -> Action {
 /// Frames at the normal speed the panel shows the volume for after a change: about two seconds.
 pub const VOLUME_SHOWN_FRAMES: u32 = 120;
 
-/// Frames at the normal speed in which a second Esc leaves after the first: about three seconds.
-pub const LEAVE_ASKED_FRAMES: u32 = 180;
+/// How long after an Esc a second one leaves.
+pub const LEAVE_ASKED: Duration = Duration::from_secs(3);
 
 /// Fills `dst` with the pixels of a screen as shown: `src` unchanged while its backlight is on,
 /// all black while it is off. The core's frame buffers are not dimmed; what an unlit screen looks
@@ -222,8 +224,8 @@ pub struct App {
     quit: bool,
     /// Whether it ends for the start screen.
     to_start: bool,
-    /// Frames in which another Esc still leaves for it.
-    leave_asked: u32,
+    /// How much longer another Esc leaves for it.
+    leave_asked: Duration,
     /// Whether the terminal has the focus, as it last reported; true until it says otherwise.
     focused: bool,
     /// Whether the run pauses while the terminal is not focused (`--focus-pause`).
@@ -274,7 +276,7 @@ impl App {
             network: None,
             quit: false,
             to_start: false,
-            leave_asked: 0,
+            leave_asked: Duration::ZERO,
             focused: true,
             focus_pause: false,
             clock: local_wall_time,
@@ -478,13 +480,11 @@ impl App {
                 self.quit = true;
                 self.to_start = false;
             }
-            Action::Leave if self.leave_asked > 0 => {
+            Action::Leave if self.leave_asked > Duration::ZERO => {
                 self.quit = true;
                 self.to_start = true;
             }
-            Action::Leave => {
-                self.leave_asked = LEAVE_ASKED_FRAMES * self.speed.percent() / 100;
-            }
+            Action::Leave => self.leave_asked = LEAVE_ASKED,
             Action::Key(key) => {
                 let pressed = self.keys.handle(&key);
                 self.change_speed(pressed);
@@ -573,6 +573,14 @@ impl App {
         self.areas
     }
 
+    /// Lets `time` pass in which no frame runs, as the app is stopped. Returns whether that changed
+    /// what the panel shows.
+    pub fn wait(&mut self, time: Duration) -> bool {
+        let asked = self.leave_asked > Duration::ZERO;
+        self.leave_asked = self.leave_asked.saturating_sub(time);
+        asked && self.leave_asked.is_zero()
+    }
+
     /// Runs one frame: with a machine, one of its frames, even when the terminal is too small to
     /// show it; then the held keys age by a frame and the frame counter advances.
     pub fn step(&mut self) {
@@ -621,7 +629,9 @@ impl App {
         self.keys.end_frame();
         self.cursor.end_frame();
         self.volume_shown = self.volume_shown.saturating_sub(1);
-        self.leave_asked = self.leave_asked.saturating_sub(1);
+        self.leave_asked = self
+            .leave_asked
+            .saturating_sub(self.speed.lasts(FRAME_TIME));
         self.frame_no += 1;
     }
 
@@ -655,7 +665,7 @@ impl App {
         snapshot.network = self.network_status();
         snapshot.threads_3d = self.executor.threads();
         snapshot.game_speed = self.speed;
-        snapshot.leave_asked = self.leave_asked > 0;
+        snapshot.leave_asked = self.leave_asked > Duration::ZERO;
         snapshot.volume = (self.volume_shown > 0).then_some(self.volume);
         let shown = Shown::of(self.areas.is_some(), self.panel);
         snapshot

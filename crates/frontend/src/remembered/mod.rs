@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the start screen remembers from one run to the next: its settings and the programs that ran
 //! last. A run started with a ROM on the command line neither reads nor writes it, so that such a
-//! run does only what its options say.
+//! run does only what its options say. When the user leaves that run for the start screen, only what
+//! is changed there is written.
 //!
 //! It is a text file of `key = value` lines that a person can edit. A line it does not understand is
 //! skipped, so a typo costs one setting and not all of them.

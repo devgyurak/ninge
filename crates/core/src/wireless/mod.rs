@@ -5,8 +5,9 @@
 //! A plain device for one CPU (`AGENTS.md` §4, "Per-CPU devices"). Everything on its bus is a
 //! halfword, so an access is split into halfwords here and the modules below handle one register at a
 //! time: `registers` is the table of which exist, `buffers` the windows into the RAM, `power`
-//! the radio's power, `transmit` and `receive` the frames (`frame`), `clock` the microsecond counter and the beacon timers, `chips` the baseband and RF chips and `random` the random number.
+//! the radio's power, `transmit` and `receive` the frames (`frame`), `ap` the access point they go to and come from, `clock` the microsecond counter and the beacon timers, `chips` the baseband and RF chips and `random` the random number.
 
+mod ap;
 mod buffers;
 mod chips;
 mod clock;
@@ -21,6 +22,8 @@ mod transmit;
 
 use crate::io::device::{Checked, Cx, Device, Effect, Fired, SlotMask, StateTimes, Width};
 use crate::io::irq::{Requests, WIFI_IRQ};
+use ap::AccessPoint;
+pub use ap::Station;
 use chips::Chips;
 use clock::{Clock, master_time, microseconds_at};
 use receive::{IRQ_STATISTICS_HALF, Receiver};
@@ -84,7 +87,8 @@ const SLOT_PRE_BEACON: u8 = 0;
 const SLOT_TICK: u8 = 1;
 const SLOT_TRANSMIT: u8 = 2;
 const SLOT_RECEIVE: u8 = 3;
-const SLOTS: u8 = 4;
+const SLOT_AIR: u8 = 4;
+const SLOTS: u8 = 5;
 
 /// What a halfword of a window is.
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +118,8 @@ pub struct Wireless {
     clock: Clock,
     transmitter: Transmitter,
     receiver: Receiver,
+    /// The one other sender on the air, when the host has turned it on.
+    access_point: Option<AccessPoint>,
 }
 
 impl Default for Wireless {
@@ -134,6 +140,7 @@ impl Wireless {
             clock: Clock::default(),
             transmitter: Transmitter::default(),
             receiver: Receiver::default(),
+            access_point: None,
         }
     }
 
@@ -163,12 +170,13 @@ impl Wireless {
             self.clock.tick_due(),
             self.transmitter.due().map(master_time),
             self.receiver.due().map(master_time),
+            self.access_point.as_ref().map(|ap| master_time(ap.due())),
         ]
     }
 
     /// Runs `change` and returns its result with what it asks for: the events it moved, and the
     /// interrupt, which is only the rise of the line (`wireless.md`, "Interrupts").
-    fn watch<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> (T, Effect) {
+    pub(crate) fn watch<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> (T, Effect) {
         let (line, dues) = (self.irq_line(), self.dues());
         let result = change(self);
         let moved = dues.iter().zip(self.dues()).enumerate();
@@ -319,6 +327,10 @@ impl Checked for Wireless {
             && self.clock.well_formed(times.now)
             && self.transmitter.well_formed(times.now)
             && self.receiver.well_formed(times.now)
+            && self
+                .access_point
+                .as_ref()
+                .is_none_or(|ap| ap.well_formed(times.now))
     }
 }
 
@@ -379,7 +391,8 @@ impl Device<false> for Wireless {
             SLOT_PRE_BEACON => w.pre_beacon(),
             SLOT_TICK => w.tick(),
             SLOT_TRANSMIT => w.transmit_step(),
-            SLOT_RECEIVE => _ = w.receive_step(),
+            SLOT_RECEIVE => w.receive_step(),
+            SLOT_AIR => w.air_step(),
             _ => {}
         });
         effect.reschedule |= 1 << slot;

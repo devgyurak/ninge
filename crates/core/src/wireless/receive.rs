@@ -43,7 +43,7 @@ const RATE_2M: u16 = 20;
 
 /// The statistics the model counts: no room in the ring, and received.
 const STATISTIC_RING_FULL: usize = 3;
-const STATISTIC_RECEIVED: usize = 6;
+pub(super) const STATISTIC_RECEIVED: usize = 6;
 /// Where the thirteen statistics are: the register and the bit its 8-bit counter starts at.
 const STATISTICS: [(u16, u16); 13] = [
     (0x1B0, 0),
@@ -70,7 +70,7 @@ const PINS_ACKNOWLEDGING: u16 = 0x0046;
 /// The longest frame another sender may put on the air: 802.11's limit without encryption.
 pub(super) const LONGEST_FRAME: usize = 2346;
 /// Longer than any phase of a reception.
-const LONGEST_PHASE: u64 = 8 * (LONGEST_FRAME as u64 + 1);
+pub(super) const LONGEST_PHASE: u64 = 8 * (LONGEST_FRAME as u64 + 1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Phase {
@@ -86,6 +86,8 @@ struct Incoming {
     /// The frame, without its check sequence.
     frame: Vec<u8>,
     fast: bool,
+    /// It waited in the access point's queue, so whether it arrives matters there.
+    queued: bool,
     phase: Phase,
     /// The microsecond the phase ends.
     until: u64,
@@ -130,25 +132,24 @@ impl Wireless {
             && !self.receiver.is_busy()
     }
 
-    /// Somebody starts to send `frame` at microsecond `time`, and the radio hears it
-    /// ([`Wireless::can_hear`]).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the access point, the next step of #386, sends")
-    )]
-    pub(super) fn receive(&mut self, frame: Vec<u8>, fast: bool, time: u64) {
+    /// The access point starts to send `frame` at microsecond `time`, and the radio hears it
+    /// ([`Wireless::can_hear`]). It is from the queue when `queued`.
+    pub(super) fn receive(&mut self, frame: Vec<u8>, fast: bool, queued: bool, time: u64) {
         debug_assert!(self.can_hear(), "the sender asks first");
         self.receiver.incoming = Some(Incoming {
             frame,
             fast,
+            queued,
             phase: Phase::Preamble,
             until: time + LONG_PREAMBLE,
         });
     }
 
-    /// The phase in progress is over. When the frame is, returns whether it was acknowledged.
-    pub(super) fn receive_step(&mut self) -> Option<bool> {
-        let mut incoming = self.receiver.incoming.take()?;
+    /// The phase in progress is over.
+    pub(super) fn receive_step(&mut self) {
+        let Some(mut incoming) = self.receiver.incoming.take() else {
+            return;
+        };
         let byte = byte_time(incoming.fast);
         let (phase, length) = match incoming.phase {
             Phase::Preamble => {
@@ -165,15 +166,18 @@ impl Wireless {
                 (Phase::Acknowledgement, length)
             }
             done => {
+                // A frame to a group needs no acknowledgement.
+                let received =
+                    done == Phase::Acknowledgement || View(&incoming.frame).is_to_a_group();
                 self.listen();
                 self.send_next(incoming.until);
-                return Some(done == Phase::Acknowledgement);
+                self.air_sent(incoming.queued, received, incoming.until);
+                return;
             }
         };
         incoming.phase = phase;
         incoming.until += length;
         self.receiver.incoming = Some(incoming);
-        None
     }
 
     /// The three registers from `first` as an address of a frame.
@@ -243,7 +247,7 @@ impl Wireless {
     }
 
     /// Takes a statistic up, and W_RX_COUNT's low byte with it.
-    fn count_statistic(&mut self, statistic: usize) {
+    pub(super) fn count_statistic(&mut self, statistic: usize) {
         let (register, shift) = STATISTICS[statistic];
         let bit = 1 << statistic;
         let value = self.get(register);

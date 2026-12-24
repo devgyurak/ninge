@@ -48,7 +48,7 @@ pub use crate::io::timing::Timing;
 pub use crate::rtc::{Chip, Register, Session};
 pub use crate::scheduler::{Event, EventKind, LineEvent, Scheduler};
 pub use crate::spu::{Capture, Channel, Spu};
-pub use crate::wireless::Wireless;
+pub use crate::wireless::{Station, Wireless};
 
 /// One disassembled instruction: Copy and allocation-free, formatted by `Display` when drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

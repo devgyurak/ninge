@@ -22,6 +22,8 @@ pub(super) const fn byte_time(fast: bool) -> u64 {
 /// Byte 1 of the frame control: to and from the network behind an access point.
 const TO_DS: u8 = 1 << 0;
 const FROM_DS: u8 = 1 << 1;
+/// Byte 1: this is another try of the same frame.
+pub(super) const RETRY: u8 = 1 << 3;
 
 /// What the receiver tells apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +56,23 @@ impl<'a> View<'a> {
 
     pub(super) fn address_1(&self) -> [u8; 6] {
         self.address(4)
+    }
+
+    pub(super) fn address_2(&self) -> [u8; 6] {
+        self.address(10)
+    }
+
+    pub(super) fn address_3(&self) -> [u8; 6] {
+        self.address(16)
+    }
+
+    /// The sequence number, and the fragment number in bits 0-3.
+    pub(super) fn sequence(&self) -> u16 {
+        self.half(HEADER_LEN - 2)
+    }
+
+    pub(super) fn is_another_try(&self) -> bool {
+        self.byte(1) & RETRY != 0
     }
 
     /// Whether it is for everybody in a group, so nobody acknowledges it.

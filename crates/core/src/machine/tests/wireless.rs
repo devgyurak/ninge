@@ -106,3 +106,115 @@ fn given_a_used_wireless_block_when_the_state_is_saved_and_loaded_then_it_is_the
     loaded.load_state(&state).expect("a state just saved loads");
     assert_eq!(loaded.inspect().wireless(), m.inspect().wireless());
 }
+
+const REGISTERS: u32 = 0x0480_8000;
+const ACCESS_POINT: [u8; 6] = [0x02, 0, 0, 0, 0, 0xFE];
+const STATION: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+
+/// A machine with the access point on the air, whose program has turned the radio on and listens as
+/// [`STATION`] with a ring from the middle of the RAM.
+fn on_the_network() -> Machine {
+    let mut m = powered();
+    m.set_access_point(true);
+    [
+        (0x036, 0),
+        (0x004, 1),
+        (0x03C, 2),
+        (0x018, 0x1102),
+        (0x01A, 0x3322),
+        (0x01C, 0x5544),
+        (0x020, 0x0002),
+        (0x022, 0),
+        (0x024, 0xFE00),
+        (0x050, 0x5000),
+        (0x052, 0x5F00),
+        (0x056, 0x0800),
+        (0x05A, 0x0800),
+        (0x0D0, 0x0400),
+        (0x030, 0x8001),
+    ]
+    .into_iter()
+    .for_each(|(register, value)| m.bus7(0).write16(REGISTERS + register, value));
+    m
+}
+
+/// The program sends a frame with this frame control and body, and a video frame runs.
+fn send(m: &mut Machine, control: u16, body: &[u8]) {
+    let mut frame = control.to_le_bytes().to_vec();
+    frame.extend([0, 0]);
+    frame.extend(ACCESS_POINT);
+    frame.extend(STATION);
+    frame.extend(ACCESS_POINT);
+    frame.extend([0, 0]);
+    frame.extend(body);
+    m.bus7(0).write16(RAM + 8, 0x14);
+    m.bus7(0).write16(RAM + 10, frame.len() as u16 + 4);
+    frame
+        .chunks(2)
+        .zip((RAM + 12..).step_by(2))
+        .for_each(|(pair, at)| {
+            let half = u16::from_le_bytes([pair[0], pair[1]]);
+            m.bus7(0).write16(at, half);
+        });
+    m.bus7(0).write16(REGISTERS + 0x0A0, 0x8000);
+    m.bus7(0).write16(REGISTERS + 0x0AE, 1);
+    m.run_frame(Input::default());
+}
+
+/// A machine whose program has joined the network.
+fn joined() -> Machine {
+    let mut m = on_the_network();
+    send(&mut m, 0x00B0, &[0, 0, 1, 0, 0, 0]);
+    send(&mut m, 0x0000, b"\x01\x00\x0A\x00\x01\x01\x82\x00\x05ninge");
+    m
+}
+
+fn write_cursor(m: &mut Machine) -> u16 {
+    m.bus7(0).read16(REGISTERS + 0x054)
+}
+
+#[test]
+fn given_a_program_in_the_network_when_it_sends_data_then_the_host_has_it_for_one_frame() {
+    let mut m = joined();
+    let station = m.inspect().wireless().station();
+    send(&mut m, 0x0108, &[0xAA, 0xAA, 3, 0, 0, 0, 0x08, 0x00, 1, 2]);
+    let sent = m.network_frames().to_vec();
+    m.run_frame(Input::default());
+    let ethernet = [&ACCESS_POINT[..], &STATION, &[0x08, 0x00, 1, 2]].concat();
+    assert_eq!(station, Some(crate::wireless::Station::Associated));
+    assert_eq!((sent, m.network_frames().len()), (vec![ethernet], 0));
+}
+
+#[test]
+fn given_a_program_in_the_network_when_the_host_has_a_frame_then_it_is_in_the_ring_a_frame_later() {
+    let mut m = joined();
+    let before = write_cursor(&mut m);
+    m.receive_network_frame(&[&STATION[..], &ACCESS_POINT, &[0x08, 0x00, 1, 2]].concat());
+    let waits = write_cursor(&mut m);
+    m.run_frame(Input::default());
+    // 12 bytes of header, 24 of 802.11 and 10 of data, padded to 48.
+    assert_eq!((waits, write_cursor(&mut m)), (before, before + 24));
+}
+
+#[test]
+fn given_a_frame_that_waits_when_the_state_is_saved_and_loaded_then_the_runs_stay_equal() {
+    let mut m = joined();
+    m.receive_network_frame(&[&STATION[..], &ACCESS_POINT, &[0x08, 0x00, 1, 2]].concat());
+    let mut loaded = machine();
+    loaded.load_state(&m.save_state()).expect("our own state");
+    m.run_frame(Input::default());
+    loaded.run_frame(Input::default());
+    assert_eq!(write_cursor(&mut m), write_cursor(&mut loaded));
+    assert_eq!(m.save_state(), loaded.save_state());
+}
+
+#[test]
+fn given_no_access_point_when_the_program_and_the_host_send_then_nothing_goes_through() {
+    let mut m = on_the_network();
+    m.set_access_point(false);
+    send(&mut m, 0x00B0, &[0, 0, 1, 0, 0, 0]);
+    m.receive_network_frame(&[0xFF; 60]);
+    m.run_frame(Input::default());
+    let station = m.inspect().wireless().station();
+    assert_eq!((station, write_cursor(&mut m)), (None, 0x0800));
+}

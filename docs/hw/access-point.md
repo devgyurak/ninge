@@ -85,6 +85,8 @@ them (`wireless.md`, "Receive"). Answers to its requests and data share the queu
 
 - A frame to the station that is not acknowledged is sent again after 1024 us, up to 7 times, then
   dropped.
+- While the radio is off or busy, a frame is not sent and no try is used up. A radio that goes off in
+  the middle of a frame has not acknowledged it.
 - The queue holds 64 frames. A frame that finds it full is dropped, as a real network drops it.
 - The access point **does not go by the power-management bit**: GBATEK reports that the console's
   hardware tends to set it by itself. A sleeping radio does not hear, so its frames wait anyway.
@@ -94,7 +96,8 @@ A beacon is not queued. It is due every 102,400 us and is lost if the radio cann
 ## Savestate
 
 The station's state, the queue, the time of the next beacon and the frames not yet handed to the host's
-side are state, except the last: like the audio samples they are output, and a load drops them.
+side are state, except the last: like the audio samples they are output, and a load drops them. The
+host has up to 256 of them per video frame, far more than the radio can carry in one.
 
 ## Unverified
 

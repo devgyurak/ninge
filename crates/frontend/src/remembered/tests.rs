@@ -114,3 +114,70 @@ fn given_a_folder_that_is_not_there_when_stored_then_the_file_is_made_and_reads_
     let _ = std::fs::remove_dir_all(&folder);
     assert_eq!((before, after), (Remembered::default(), full()));
 }
+
+/// Runs `steps` on a file that holds [`full`], and returns what they returned and what it holds then.
+fn on_a_file<R>(name: &str, steps: impl FnOnce(&Path) -> R) -> (R, Remembered) {
+    let folder = std::env::temp_dir().join(format!("ninge-keeper-{name}-{}", std::process::id()));
+    let path = folder.join("start.conf");
+    full().store(&path).expect("the temp dir is writable");
+    let returned = steps(&path);
+    let held = Remembered::load(&path).expect("it was written");
+    let _ = std::fs::remove_dir_all(&folder);
+    (returned, held)
+}
+
+/// What another ninge writes.
+fn others() -> Remembered {
+    let mut others = full();
+    others.ran(&run_of("/roms/others.nds"));
+    others
+}
+
+#[test]
+fn given_another_ninge_that_wrote_when_this_one_has_nothing_new_then_it_does_not_write_over_it() {
+    let (done, held) = on_a_file("nothing-new", |path| {
+        let mut keeper = Keeper::new(Some(path.to_path_buf()), full());
+        others().store(path).expect("written");
+        keeper.store(&full())
+    });
+    assert_eq!((done, held), (Ok(()), others()));
+}
+
+#[test]
+fn given_another_ninge_that_wrote_when_a_run_changed_the_volume_then_only_the_volume_is_new() {
+    let volume = Volume::new(5).expect("a volume");
+    let louder = |all: Remembered| Remembered { volume, ..all };
+    let (last, held) = on_a_file("volume", |path| {
+        let mut keeper = Keeper::new(Some(path.to_path_buf()), full());
+        others().store(path).expect("written");
+        keeper.store_volume(volume).expect("written");
+        // What the screen says after that run is nothing new either.
+        keeper.store(&louder(full())).expect("nothing to write");
+        keeper.last().clone()
+    });
+    assert_eq!((last, held), (louder(full()), louder(others())));
+}
+
+#[test]
+fn given_something_new_when_it_is_stored_then_the_file_has_it() {
+    let (done, held) = on_a_file("new", |path| {
+        Keeper::new(Some(path.to_path_buf()), full()).store(&others())
+    });
+    assert_eq!((done, held), (Ok(()), others()));
+}
+
+#[test]
+fn given_a_file_that_cannot_be_written_when_stored_then_it_says_so_and_tries_again_the_next_time() {
+    // A folder is where the file should be.
+    let mut keeper = Keeper::new(Some(std::env::temp_dir()), full());
+    let failed = [(); 2].map(|()| keeper.store(&others()).is_err());
+    let volume = keeper.store_volume(Volume::FULL).is_err();
+    assert_eq!((failed, volume), ([true; 2], true));
+}
+
+#[test]
+fn given_no_file_when_something_is_stored_then_nothing_fails() {
+    let mut keeper = Keeper::new(None, full());
+    let done = (keeper.store(&others()), keeper.store_volume(Volume::FULL));
+    assert_eq!(done, (Ok(()), Ok(())));
+}

@@ -6,7 +6,7 @@ use ninge::controls::{self, Controls};
 use ninge::executor::FrameExecutor;
 use ninge::executor::recommend::Measuring;
 use ninge::gamepad::Gamepads;
-use ninge::remembered::{Remembered, default_path};
+use ninge::remembered::{Keeper, Remembered, default_path};
 use ninge::source::{Opened, StartError, open};
 use ninge::start::{Message, StartScreen, look};
 use ninge::term::{Ended, Run};
@@ -66,7 +66,7 @@ fn from_start_screen(
     let file = default_path(|name| std::env::var_os(name));
     let mut problems = Problems::default();
     // A file that could not be read is left alone.
-    let (mut before, file) = match file.as_deref().map(Remembered::load) {
+    let (before, file) = match file.as_deref().map(Remembered::load) {
         Some(Ok(before)) => (before, file),
         Some(Err(why)) => {
             problems.0.push(format!(
@@ -76,6 +76,7 @@ fn from_start_screen(
         }
         None => (Remembered::default(), None),
     };
+    let mut keeper = Keeper::new(file, before);
     let (mut keys, keys_file) = match controls_file() {
         Some(file) => match Controls::load(&file) {
             Ok(keys) => (keys, Some(file)),
@@ -91,8 +92,8 @@ fn from_start_screen(
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     let home = home.map(PathBuf::from);
     let mut screen = match &left {
-        Some(left) => StartScreen::after(&options, left.volume, &before, home, look),
-        None => StartScreen::new(options, &before, home, look),
+        Some(left) => StartScreen::after(&options, left.volume, keeper.last(), home, look),
+        None => StartScreen::new(options, keeper.last(), home, look),
     }
     .with_controls(keys);
     screen.say(problems.message(left.and_then(|left| left.note)));
@@ -111,12 +112,11 @@ fn from_start_screen(
             }
         }
         let Some(opened) = opened else {
-            store(&screen.remember(), &before, file.as_ref(), &mut problems);
+            problems.note(keeper.store(&screen.remember()));
             return Ok(());
         };
         // Before the run, which may not end well.
-        let started = screen.remember_started();
-        store(&started, &before, file.as_ref(), &mut problems);
+        problems.note(keeper.store(&screen.remember_started()));
         let threads = screen.options().threads_3d;
         let threads = threads.unwrap_or_else(|| measuring.wait());
         // One that is not done ends here, so that it takes nothing from the run.
@@ -129,20 +129,8 @@ fn from_start_screen(
             threads,
             &mut pads,
         )?;
-        // Read again: another ninge may have written it during the run.
-        match file.as_deref().map(Remembered::load) {
-            Some(Ok(stored)) => before = stored,
-            Some(Err(why)) => problems.tell(format!("the settings could not be read: {why}")),
-            None => {}
-        }
         if ended.volume != volume {
-            let louder = Remembered {
-                volume: ended.volume,
-                ..before.clone()
-            };
-            if store(&louder, &before, file.as_ref(), &mut problems) {
-                before = louder;
-            }
+            problems.note(keeper.store_volume(ended.volume));
         }
         if !ended.to_start_screen {
             return Ok(());
@@ -163,38 +151,23 @@ impl Problems {
         self.0.push(why);
     }
 
-    /// The start screen's line about them, or else with the `note` of the last run.
-    fn message(&mut self, note: Option<String>) -> Option<Message> {
-        let problems = std::mem::take(&mut self.0);
-        if problems.is_empty() {
-            return note.map(|note| Message::Note(note.replace('\n', "; ")));
+    /// Tells why something failed, if it did.
+    fn note(&mut self, done: Result<(), String>) {
+        if let Err(why) = done {
+            self.tell(why);
         }
-        Some(Message::Error(problems.join("; ")))
     }
-}
 
-/// Writes what is remembered when it is not what the file has. A failure stops nothing. Returns whether
-/// the file has it now.
-fn store(
-    remembered: &Remembered,
-    stored: &Remembered,
-    file: Option<&PathBuf>,
-    problems: &mut Problems,
-) -> bool {
-    let Some(file) = file else {
-        return false;
-    };
-    if remembered == stored {
-        return true;
-    }
-    match remembered.store(file) {
-        Ok(()) => true,
-        Err(why) => {
-            problems.tell(format!(
-                "the settings were not kept in {}: {why}",
-                file.display()
-            ));
-            false
+    /// The start screen's line about them and with the `note` of the last run.
+    fn message(&mut self, note: Option<String>) -> Option<Message> {
+        let mut lines = std::mem::take(&mut self.0);
+        let failed = !lines.is_empty();
+        lines.extend(note.map(|note| note.replace('\n', "; ")));
+        let text = lines.join("; ");
+        match (failed, text.is_empty()) {
+            (true, _) => Some(Message::Error(text)),
+            (false, false) => Some(Message::Note(text)),
+            (false, true) => None,
         }
     }
 }

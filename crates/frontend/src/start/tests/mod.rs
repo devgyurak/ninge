@@ -770,6 +770,30 @@ fn given_a_run_of_the_command_line_when_rows_are_changed_then_only_those_are_rem
     assert_eq!(screen.remember(), expected);
 }
 
+/// What is remembered after `codes` on `field`, once the command line's program was left.
+fn remembered_after(field: Field, codes: &[KeyCode]) -> Remembered {
+    let mut screen = after(&only("/roms/one.nds"));
+    screen.focus = field;
+    press(&mut screen, codes);
+    screen.remember_started()
+}
+
+#[test]
+fn given_a_run_of_the_command_line_when_a_key_leaves_a_row_as_it_is_then_what_was_remembered_stays()
+{
+    let look = [KeyCode::Enter, KeyCode::Enter];
+    let all = [
+        remembered_after(Field::Volume, &[KeyCode::Right]),
+        remembered_after(Field::Volume, &[KeyCode::Backspace]),
+        remembered_after(Field::Network, &[KeyCode::Backspace]),
+        remembered_after(Field::Threads, &[KeyCode::Right]),
+        remembered_after(Field::Dns, &look),
+        remembered_after(Field::NetworkSettings, &look),
+        remembered_after(Field::Save, &look),
+    ];
+    assert_eq!(all, [(); 7].map(|()| remembered_before()));
+}
+
 #[test]
 fn given_a_run_of_the_command_line_when_the_next_one_changes_the_volume_then_that_is_remembered() {
     let mut screen = after(&only("/roms/one.nds"));

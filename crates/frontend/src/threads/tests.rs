@@ -1679,3 +1679,39 @@ fn given_a_speed_when_frames_run_then_they_take_that_much_less_time_and_not_all_
     assert_eq!(run_after("]]"), (1002, 60));
     assert_eq!(run_after("]]]]"), (501, 40));
 }
+
+/// Whether the last snapshot of a paused run asks for another Esc when it ends this many turns after
+/// the first.
+fn asks_after(turns: usize) -> Option<bool> {
+    let (tx, rx) = channel();
+    let handoff = Handoff::new(Snapshot::default);
+    let mut cues = vec![Action::FocusLost, Action::Leave];
+    cues.resize(turns + 2, Action::None);
+    cues.push(Action::Quit);
+    let mut cues = cues.into_iter();
+    run_emu(
+        &mut smoke_app().with_focus_pause(true),
+        &rx,
+        &handoff,
+        &mut Pace {
+            pacer: &mut Noted(&RefCell::new(Vec::new())),
+            sink: &mut Noted(&RefCell::new(Vec::new())),
+        },
+        &AtomicBool::new(false),
+        Instant::now,
+        |_| {
+            let next = cues.next().expect("the run has quit");
+            // An idle turn has no event, which alone would hand a snapshot over.
+            if next != Action::None {
+                tx.send(HostEvent::Action(next)).expect("receiver");
+            }
+        },
+    );
+    handoff.take(Duration::ZERO, |s| s.leave_asked)
+}
+
+#[test]
+fn given_a_paused_run_when_three_seconds_pass_after_an_esc_then_the_last_snapshot_asks_no_more() {
+    // A turn is a frame's time: 1.7 s and 3.3 s.
+    assert_eq!([100, 200].map(asks_after), [Some(true), Some(false)]);
+}

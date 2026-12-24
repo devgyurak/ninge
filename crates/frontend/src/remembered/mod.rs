@@ -176,6 +176,60 @@ impl Remembered {
     }
 }
 
+/// The file as one ninge writes it: only when it has something new to say, so that it does not undo
+/// what another one wrote in the meantime.
+#[derive(Debug)]
+pub struct Keeper {
+    /// `None` when there is no place for it, or it could not be read and is left alone.
+    file: Option<PathBuf>,
+    /// What this ninge read or wrote last.
+    last: Remembered,
+}
+
+impl Keeper {
+    /// A keeper of `file`, which `last` was read from.
+    pub fn new(file: Option<PathBuf>, last: Remembered) -> Self {
+        Self { file, last }
+    }
+
+    /// What this ninge read or wrote last.
+    pub fn last(&self) -> &Remembered {
+        &self.last
+    }
+
+    /// Writes `now` when it is not what was read or written last. After a failure the next call tries
+    /// again.
+    ///
+    /// # Errors
+    /// Why it was not written, for the user.
+    pub fn store(&mut self, now: &Remembered) -> Result<(), String> {
+        if let Some(file) = self.file.as_ref().filter(|_| *now != self.last) {
+            now.store(file).map_err(|why| not_kept(file, &why))?;
+            self.last = now.clone();
+        }
+        Ok(())
+    }
+
+    /// Writes `volume` alone, into what the file holds now: another ninge may have written it during a
+    /// run.
+    ///
+    /// # Errors
+    /// Why it was not written, for the user.
+    pub fn store_volume(&mut self, volume: Volume) -> Result<(), String> {
+        if let Some(file) = &self.file {
+            Remembered::load(file)
+                .and_then(|stored| Remembered { volume, ..stored }.store(file))
+                .map_err(|why| not_kept(file, &why))?;
+            self.last.volume = volume;
+        }
+        Ok(())
+    }
+}
+
+fn not_kept(file: &Path, why: &io::Error) -> String {
+    format!("the settings were not kept in {}: {why}", file.display())
+}
+
 /// Where the file is: `ninge/start.conf` in the folder the system has for a user's settings, `None`
 /// when it names none.
 pub fn default_path(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {

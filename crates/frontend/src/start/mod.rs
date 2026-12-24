@@ -214,11 +214,10 @@ impl StartScreen {
     /// Shows the screen again after a run it started, which ended at `volume`.
     pub fn back(&mut self, volume: Volume) {
         self.recent = self.remember_started().recent;
-        if self.options.volume != Some(volume) {
-            self.changed.push(Field::Volume);
-        }
         self.message = None;
+        let before = self.options.clone();
         self.stand_on_program(volume);
+        self.note_changes(&before);
     }
 
     /// Makes Enter start the program that ran again, at `volume`. No input log is written then unless
@@ -307,6 +306,39 @@ impl StartScreen {
 
     /// Takes a terminal event.
     pub fn handle(&mut self, event: &Event) -> Next {
+        let before = self.options.clone();
+        let next = self.take(event);
+        self.note_changes(&before);
+        next
+    }
+
+    /// Marks the rows that are not as they were `before`. A key that leaves a row as it is changes
+    /// nothing.
+    fn note_changes(&mut self, before: &Options) {
+        let now = &self.options;
+        // The save of another program is not the command line's.
+        let other = now.rom != before.rom;
+        let rows = [
+            (Field::Volume, now.volume != before.volume),
+            (Field::Network, now.network != before.network),
+            (Field::Dns, now.dns != before.dns),
+            (
+                Field::NetworkSettings,
+                now.network_settings != before.network_settings,
+            ),
+            (Field::FocusPause, now.focus_pause != before.focus_pause),
+            (Field::Threads, now.threads_3d != before.threads_3d),
+            (Field::Save, other || now.save != before.save),
+            (Field::SaveType, other || now.save_type != before.save_type),
+        ];
+        for (field, changed) in rows {
+            if changed && !self.changed.contains(&field) {
+                self.changed.push(field);
+            }
+        }
+    }
+
+    fn take(&mut self, event: &Event) -> Next {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
             Event::Paste(text) => {
@@ -420,14 +452,12 @@ impl StartScreen {
                 options.save_type =
                     types[next.rem_euclid(types.len().cast_signed()).cast_unsigned()];
             }
-            _ => return,
+            _ => {}
         }
-        self.changed.push(self.focus);
     }
 
     /// Puts the row back to what it is when nothing is chosen.
     fn clear(&mut self) {
-        self.changed.push(self.focus);
         match self.focus {
             Field::SaveType => self.options.save_type = None,
             Field::Threads => self.options.threads_3d = None,
@@ -525,7 +555,6 @@ impl StartScreen {
             },
             _ => {}
         }
-        self.changed.push(field);
         self.look_again();
         Ok(())
     }
@@ -565,8 +594,6 @@ impl StartScreen {
             let save_type = options.save_type.filter(|_| chosen);
             options.save_type = save_type.or_else(|| before.and_then(|recent| recent.save_type));
             options.rom = Some(rom);
-            // Not the command line's any more.
-            self.changed.extend([Field::Save, Field::SaveType]);
         }
         self.look_again();
     }

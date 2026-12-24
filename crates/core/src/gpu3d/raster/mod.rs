@@ -78,6 +78,7 @@ impl Frame {
             alpha: self.clear.alpha,
             depth: self.clear.depth,
             id: self.clear.id,
+            opaque_id: self.clear.id,
             edge: false,
             under_color6: self.clear.color6,
             under_alpha: self.clear.alpha,

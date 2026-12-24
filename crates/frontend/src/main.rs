@@ -3,6 +3,7 @@
 
 use ninge::cli::Options;
 use ninge::executor::FrameExecutor;
+use ninge::executor::recommend::Measuring;
 use ninge::remembered::{Remembered, default_path};
 use ninge::source::{Opened, StartError, open};
 use ninge::start::{Message, StartScreen, look};
@@ -28,7 +29,7 @@ fn start() -> Result<(), StartError> {
     }
     // Read and checked before the terminal changes mode, so a refusal prints on the normal screen.
     let opened = open(&options)?;
-    run(opened, &options).map(|_| ())
+    run(opened, &options, Measuring::start).map(|_| ())
 }
 
 /// Shows the start screen, runs what is chosen there, and remembers it.
@@ -48,7 +49,8 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     let mut screen =
         StartScreen::new(options, &before, home.map(PathBuf::from), look).with_message(message);
-    let opened = ninge::term::start_screen(&mut screen, open).map_err(failed)?;
+    let mut measuring = Measuring::start();
+    let opened = ninge::term::start_screen(&mut screen, &mut measuring, open).map_err(failed)?;
     let mut remembered = screen.remember();
     let Some(opened) = opened else {
         store(&remembered, &before, file.as_ref());
@@ -57,7 +59,7 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
     remembered.ran(screen.options());
     // Before the run, which may not end well.
     store(&remembered, &before, file.as_ref());
-    let ended = run(opened, screen.options())?;
+    let ended = run(opened, screen.options(), || measuring)?;
     if let Some(file) = file.filter(|_| ended.volume != remembered.volume) {
         // Read again: another ninge may have written it during the run.
         match Remembered::load(&file) {
@@ -89,8 +91,14 @@ fn store(remembered: &Remembered, stored: &Remembered, file: Option<&PathBuf>) {
     }
 }
 
-fn run(opened: Opened, options: &Options) -> Result<Ended, StartError> {
-    let executor = FrameExecutor::from_option(options.threads_3d)
+/// Runs `opened`. `measuring` gives the count of 3D threads if `options` have none.
+fn run(
+    opened: Opened,
+    options: &Options,
+    measuring: impl FnOnce() -> Measuring,
+) -> Result<Ended, StartError> {
+    let threads = options.threads_3d.unwrap_or_else(|| measuring().wait());
+    let executor = FrameExecutor::with_threads(threads)
         .map_err(|e| StartError::Run(format!("starting the 3D thread pool: {e}")))?;
     let ended = ninge::term::run(Run {
         source: opened.source,

@@ -110,6 +110,8 @@ pub struct StartScreen {
     /// The user's folder, which `~` stands for.
     home: Option<PathBuf>,
     look: fn(&Path) -> Found,
+    /// The recommended count of 3D threads, once it is measured.
+    recommended: Option<usize>,
 }
 
 impl StartScreen {
@@ -145,6 +147,7 @@ impl StartScreen {
             save_found: Found::Nothing,
             home,
             look,
+            recommended: None,
         };
         // A person may have written `~` into the file.
         let full = |path: &PathBuf| match path.to_str() {
@@ -171,6 +174,11 @@ impl StartScreen {
     pub fn with_message(mut self, message: Option<Message>) -> Self {
         self.message = message;
         self
+    }
+
+    /// Shows `threads` as the recommended count of 3D threads.
+    pub fn recommend(&mut self, threads: usize) {
+        self.recommended = Some(threads);
     }
 
     /// What the screen is set to.
@@ -284,10 +292,12 @@ impl StartScreen {
             Field::Network => options.network = !options.network,
             Field::FocusPause => options.focus_pause = !options.focus_pause,
             Field::Threads => {
-                // 0 stands for the count ninge picks.
-                let threads = options.threads_3d.unwrap_or(0);
-                let next = threads.saturating_add_signed(by.into()).min(MAX_3D_THREADS);
-                options.threads_3d = (next > 0).then_some(next);
+                // From the recommended count, which is ninge's own choice again when it is reached.
+                let threads = options.threads_3d.or(self.recommended).unwrap_or(1);
+                let next = threads
+                    .saturating_add_signed(by.into())
+                    .clamp(1, MAX_3D_THREADS);
+                options.threads_3d = (Some(next) != self.recommended).then_some(next);
             }
             Field::SaveType => {
                 let types: Vec<Option<SaveType>> = std::iter::once(None)
@@ -562,7 +572,8 @@ fn is_rom(path: &Path) -> bool {
 const WAIT: Duration = Duration::from_millis(50);
 
 /// Shows `screen` until the user starts a program that `open` opens, or leaves (`None`). When `open`
-/// refuses, the screen says why and goes on.
+/// refuses, the screen says why and goes on. `recommended` is asked for the count of 3D threads until
+/// it has one.
 ///
 /// # Errors
 /// The terminal is gone, or cannot be read or drawn on.
@@ -570,10 +581,17 @@ pub fn run<B: Backend, T: TerminalInput, R, E: std::fmt::Display>(
     screen: &mut StartScreen,
     terminal: &mut Terminal<B>,
     input: &mut T,
+    mut recommended: impl FnMut() -> Option<usize>,
     mut open: impl FnMut(&Options) -> Result<R, E>,
 ) -> anyhow::Result<Option<R>> {
     let mut changed = true;
     loop {
+        if screen.recommended.is_none()
+            && let Some(threads) = recommended()
+        {
+            screen.recommend(threads);
+            changed = true;
+        }
         if std::mem::take(&mut changed) {
             terminal
                 .draw(|frame| view::draw(screen, frame))

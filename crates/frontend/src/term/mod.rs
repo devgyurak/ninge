@@ -20,6 +20,7 @@ use crate::audio::paced;
 use crate::audio::volume::Volume;
 use crate::cli::Options;
 use crate::executor::FrameExecutor;
+use crate::executor::recommend::Measuring;
 use crate::gamepad::Gamepads;
 use crate::handoff::Handoff;
 use crate::kitty;
@@ -117,9 +118,11 @@ fn restore_on_panic() {
 }
 
 /// Shows the start screen until the user starts a program, which `open` opens, or leaves (`None`).
+/// It shows the count of 3D threads that `measuring` finds.
 /// The terminal is as it was before when this returns.
 pub fn start_screen(
     screen: &mut StartScreen,
+    measuring: &mut Measuring,
     open: impl FnMut(&Options) -> Result<Opened, StartError>,
 ) -> anyhow::Result<Option<Opened>> {
     restore_on_panic();
@@ -133,7 +136,7 @@ pub fn start_screen(
         EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    crate::start::run(screen, &mut terminal, &mut Tty, open)
+    crate::start::run(screen, &mut terminal, &mut Tty, || measuring.poll(), open)
 }
 
 /// Reads `fd` until the DA1 answer arrives, `timeout` passes, or the other end closes,

@@ -35,7 +35,7 @@ Blank lines and lines that start with `#` are ignored, so a hand-written log can
 The first line that is neither blank nor a comment:
 
 ```
-ninge-input <version> rom=<crc16 hex> save=<type>:<hash>
+ninge-input <version> rom=<crc16 hex> save=<type>:<hash> [net=<hex>]
 ```
 
 - `<version>` is the format version, `1`.
@@ -45,6 +45,10 @@ ninge-input <version> rom=<crc16 hex> save=<type>:<hash>
   (`flash-512k`, `none`, ...). `<hash>` is FNV-1a 64 over the save memory as the machine held it
   **before frame 1**, as 16 lowercase hex digits. It makes a replay against a different save an
   error instead of a silent divergence.
+
+- `net=` is there when the run had a network: the network settings the machine started with, 1030 bytes
+  in lowercase hex (`docs/hw/firmware.md`, "Network settings"). The bytes and not a hash, because a game
+  may change them while it runs. A replay puts them in and turns the access point on.
 
 The hash is the one the golden frames use (`tests/golden/README.md`).
 
@@ -60,8 +64,10 @@ space-separated fields, in any order:
 | `hinge` | The hinge is closed |
 | `mic` | The player is blowing into the microphone |
 | `wall=<u32>` | The frame's `wall_time`, decimal seconds since 2000-01-01 |
+| `net=<hex>,<hex>...` | The Ethernet frames that arrived from the network before this frame, in order |
 
-**A field at its default is omitted**: no buttons, no touch, hinge open, no mic, `wall_time` 0.
+**A field at its default is omitted**: no buttons, no touch, hinge open, no mic, `wall_time` 0, nothing
+from the network.
 So `f=4` is a frame with nothing happening, and a log written before a field existed still
 replays, with that field at its default. The writer emits buttons in bit order. A touch below the last row (y above 191) is written as
 the last row, so the writer never emits a line the reader refuses; the machine latches it as the
@@ -71,6 +77,12 @@ whatever host made the touch.
 `wall=` is part of the log. The clock chip reads it, so a replay that takes the host's clock
 instead of the recorded value does not reproduce the run.
 
+`net=` makes a run with a network repeat: the replay delivers the recorded frames and never touches a
+real network. What the program sends is not recorded, since the replay sends the same.
+
+**A log of a run with a network is private.** It holds everything that arrived and the identity a game
+keeps for its online service. Do not attach one to an issue.
+
 ## What is refused
 
 A log is refused with an error that names the line, never half-loaded:
@@ -78,6 +90,7 @@ A log is refused with an error that names the line, never half-loaded:
 - a version other than `1`;
 - an unknown key or a key given twice in one line;
 - a malformed value, or a touch outside 0-255 by 0-191;
+- `net=` in a frame line when the header has none, or settings the machine does not take;
 - a missing `f=`, or one that is not the previous frame plus one;
 - a header whose ROM CRC or save hash does not match the ROM and save being replayed.
 
@@ -98,7 +111,7 @@ memory it holds then, and one line per frame it runs, flushed as it goes. Each l
 the `Input` the frame was run with, wall-clock time included. `PATH` must not exist: an existing
 file is refused, not overwritten. A paused run (`--focus-pause`) runs no frame and records none.
 If a write fails, recording stops and the run goes on; the error is printed when the program
-ends. The log holds no ROM name, path, or bytes.
+ends. The log holds no ROM name, path, or bytes. For a run with a network see "Frame lines".
 
 ## Replaying
 

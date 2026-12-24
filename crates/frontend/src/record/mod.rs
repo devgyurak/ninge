@@ -31,7 +31,7 @@ pub struct Recorder {
 
 impl Recorder {
     /// Starts a log on `sink`: writes the header for the program and the save memory `machine`
-    /// holds now, which must be before its first frame.
+    /// holds now, which must be before its first frame and after the host set up the network.
     ///
     /// # Errors
     /// The header could not be written; nothing is recorded.
@@ -47,6 +47,10 @@ impl Recorder {
                 .crc,
             save_type: machine.save_type(),
             save_hash: save_hash(machine.save_data()),
+            network: machine
+                .station()
+                .is_some()
+                .then(|| machine.network_settings()),
         };
         sink.write_all(encode_header(&header).as_bytes())?;
         sink.flush()?;
@@ -58,9 +62,9 @@ impl Recorder {
         })
     }
 
-    /// Writes the line for the next frame: the input the frame was run with. After a write
-    /// failed this does nothing.
-    pub fn record(&mut self, input: &Input) {
+    /// Writes the line for the next frame: the input the frame was run with, and the Ethernet frames
+    /// that `arrived` from the network before it. After a write failed this does nothing.
+    pub fn record(&mut self, input: &Input, arrived: &[Vec<u8>]) {
         let Some(sink) = &mut self.sink else {
             return;
         };
@@ -69,7 +73,7 @@ impl Recorder {
             .checked_add(1)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "too many frames to number"))
             .and_then(|number| {
-                sink.write_all(encode_frame(number, input).as_bytes())
+                sink.write_all(encode_frame(number, input, arrived).as_bytes())
                     .and_then(|()| sink.flush())
                     .map(|()| number)
             });

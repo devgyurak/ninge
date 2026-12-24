@@ -247,7 +247,7 @@ pub fn assert_frame_hash(rom: &str, frames: u64) {
 pub fn assert_frame_hash_with_input(rom: &str, frames: u64, log: &InputLog) {
     assert_golden(rom, frames, |bytes| {
         let mut machine = booted(bytes);
-        let hashes = step_frame_hashes(&mut machine, frames, 0, log);
+        let hashes = step_frame_hashes(&mut machine, frames, log);
         let (top_hash, bottom_hash) = hashes.last().copied().unwrap_or_default();
         Ok(RunReport {
             frames: machine.frame_count(),
@@ -292,7 +292,7 @@ fn assert_golden(
 
 /// Runs `rom` for `frames` frames and returns the `(top, bottom)` hash after each frame.
 pub fn run_frame_hashes(rom: Vec<u8>, frames: u64) -> Vec<(u64, u64)> {
-    step_frame_hashes(&mut booted(rom), frames, 0, &InputLog::default())
+    step_frame_hashes(&mut booted(rom), frames, &InputLog::default())
 }
 
 /// Index of the first position where `a` and `b` differ; the shorter length if one is a prefix.
@@ -303,17 +303,14 @@ pub fn first_divergence(a: &[(u64, u64)], b: &[(u64, u64)]) -> Option<usize> {
         .or((a.len() != b.len()).then_some(common))
 }
 
-/// Hashes both screens after every frame of `machine`'s next `frames` frames, which are the
-/// frames of `log` from index `first_frame`.
-fn step_frame_hashes(
-    machine: &mut Machine,
-    frames: u64,
-    first_frame: u64,
-    log: &InputLog,
-) -> Vec<(u64, u64)> {
-    (first_frame..first_frame + frames)
-        .map(|frame| {
-            machine.run_frame(log.input_for(frame));
+/// Hashes both screens after every frame of `machine`'s next `frames` frames, run as `log` has them.
+///
+/// The machines of this module have no network, so a frame that arrives in `log` is dropped: a log
+/// recorded with one belongs in [`crate::replay`], which sets the network up from the log's header.
+fn step_frame_hashes(machine: &mut Machine, frames: u64, log: &InputLog) -> Vec<(u64, u64)> {
+    (0..frames)
+        .map(|_| {
+            log.run_frame(machine);
             (
                 frame_hash(machine.frame(Screen::Top)),
                 frame_hash(machine.frame(Screen::Bottom)),
@@ -364,8 +361,8 @@ pub fn assert_deterministic_with_input(rom: &str, frames: u64, log: &InputLog) {
     let bytes = load_rom(rom);
     let mut first = booted(bytes.clone());
     let mut second = booted(bytes);
-    let first_hashes = step_frame_hashes(&mut first, frames, 0, log);
-    let second_hashes = step_frame_hashes(&mut second, frames, 0, log);
+    let first_hashes = step_frame_hashes(&mut first, frames, log);
+    let second_hashes = step_frame_hashes(&mut second, frames, log);
     if let Some(index) = first_divergence(&first_hashes, &second_hashes) {
         panic!(
             "{rom} is not deterministic: the two runs first differ at frame {}",
@@ -413,16 +410,15 @@ pub fn assert_savestate_round_trip_with_input(
     let bytes = load_rom(rom);
 
     let mut uninterrupted = booted(bytes.clone());
-    let expected_hashes =
-        step_frame_hashes(&mut uninterrupted, frames_before + frames_after, 0, log);
+    let expected_hashes = step_frame_hashes(&mut uninterrupted, frames_before + frames_after, log);
 
     let mut saver = booted(bytes.clone());
-    step_frame_hashes(&mut saver, frames_before, 0, log);
+    step_frame_hashes(&mut saver, frames_before, log);
     let mut resumed = booted(bytes);
     resumed
         .load_state(&saver.save_state())
         .unwrap_or_else(|error| panic!("{rom}: the savestate was refused: {error}"));
-    let resumed_hashes = step_frame_hashes(&mut resumed, frames_after, frames_before, log);
+    let resumed_hashes = step_frame_hashes(&mut resumed, frames_after, log);
 
     let after_load = &expected_hashes[usize::try_from(frames_before).expect("frame count fits")..];
     if let Some(index) = first_divergence(after_load, &resumed_hashes) {

@@ -10,6 +10,7 @@ fn header() -> LogHeader {
         rom_crc: 0x1a2b,
         save_type: SaveType::None,
         save_hash: 0x0011_2233_aabb_ccdd,
+        network: None,
     }
 }
 
@@ -69,4 +70,18 @@ fn given_an_empty_log_when_asked_then_it_is_empty() {
         (InputLog::default().len(), InputLog::default().is_empty()),
         (0, true)
     );
+}
+
+#[test]
+fn given_a_log_with_arrivals_when_it_is_written_and_read_then_they_come_before_the_same_frames() {
+    let header = LogHeader {
+        network: Some(vec![2; 4]),
+        ..header()
+    };
+    let arrivals = Arrivals::from([(2, vec![vec![1, 2], vec![3]])]);
+    let log = InputLog::new(vec![Input::new(); 3]).with_arrivals(arrivals);
+    let read = InputLog::from_text(&log.to_text(&header)).expect("our own text");
+    let before = [0, 1, 2, u64::from(u32::MAX)].map(|frame| read.log.arrived_before(frame).len());
+    assert_eq!((read.log, read.header), (log, header));
+    assert_eq!(before, [0, 2, 0, 0]);
 }

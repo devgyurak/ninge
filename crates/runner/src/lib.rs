@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 
 use ninge_core::cart::{SaveError, SaveType, resolve_save};
 use ninge_core::input_log::{InputLogError, MismatchError};
+use ninge_core::spi::NetworkSettingsError;
 use ninge_core::{Input, Machine, RomError, Screen};
 
 /// Why the runner could not do what was asked.
@@ -80,6 +81,8 @@ pub enum RunnerError {
     Log(InputLogError),
     /// The input log was recorded for another ROM or save.
     LogMismatch(MismatchError),
+    /// The input log's network settings are not ones a machine takes.
+    NetworkSettings(NetworkSettingsError),
 }
 
 impl fmt::Display for RunnerError {
@@ -104,6 +107,7 @@ impl fmt::Display for RunnerError {
                 )
             }
             Self::LogMismatch(error) => write!(f, "the input log does not fit: {error}"),
+            Self::NetworkSettings(error) => write!(f, "the input log was refused: {error}"),
         }
     }
 }
@@ -118,6 +122,7 @@ impl std::error::Error for RunnerError {
             Self::Save(error) => Some(error),
             Self::Log(error) => Some(error),
             Self::LogMismatch(error) => Some(error),
+            Self::NetworkSettings(error) => Some(error),
         }
     }
 }
@@ -137,6 +142,12 @@ impl From<SaveError> for RunnerError {
 impl From<InputLogError> for RunnerError {
     fn from(error: InputLogError) -> Self {
         Self::Log(error)
+    }
+}
+
+impl From<NetworkSettingsError> for RunnerError {
+    fn from(error: NetworkSettingsError) -> Self {
+        Self::NetworkSettings(error)
     }
 }
 

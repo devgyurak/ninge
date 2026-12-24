@@ -4,7 +4,8 @@
 //!
 //! The log's header says which ROM and which save memory it was recorded against; a replay
 //! against another is refused before any frame runs. The run is a reproduction, so it never
-//! writes the save file: the file must hold what it held when the recording began.
+//! writes the save file: the file must hold what it held when the recording began. A run that had
+//! a network carries what arrived in the log, so a replay never touches a real one.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -128,7 +129,8 @@ impl Replay {
     ///
     /// # Errors
     /// [`RunnerError::Log`] for a log that is malformed, [`RunnerError::LogMismatch`] for one
-    /// recorded for another ROM or save, and the ROM and save errors of [`crate::run_with_save`].
+    /// recorded for another ROM or save, [`RunnerError::NetworkSettings`] for settings the machine
+    /// refuses, and the ROM and save errors of [`crate::run_with_save`].
     pub fn begin(
         rom: Vec<u8>,
         log_text: &str,
@@ -152,6 +154,10 @@ impl Replay {
             machine.save_type(),
             input_log::save_hash(machine.save_data()),
         )?;
+        if let Some(settings) = &header.network {
+            machine.insert_network_settings(settings)?;
+            machine.set_access_point(true);
+        }
         Ok(Self {
             machine,
             log_frames: log.len() as u64,
@@ -175,8 +181,7 @@ impl Replay {
     pub fn run(&mut self, frames: Option<u64>) -> ReplayOutcome {
         let count = frames.unwrap_or(self.log_frames);
         (0..count).for_each(|_| {
-            self.machine
-                .run_frame(self.log.input_for(self.machine.frame_count()));
+            self.log.run_frame(&mut self.machine);
         });
         ReplayOutcome {
             report: RunReport {

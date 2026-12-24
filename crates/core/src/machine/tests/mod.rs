@@ -16,6 +16,7 @@ mod input;
 mod ipc;
 mod irq;
 mod mmdisp;
+mod network_settings;
 mod raster;
 mod rebuild;
 mod rtc;

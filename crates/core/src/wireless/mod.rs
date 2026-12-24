@@ -23,6 +23,7 @@ mod transmit;
 use crate::io::device::{Checked, Cx, Device, Effect, Fired, SlotMask, StateTimes, Width};
 use crate::io::irq::{Requests, WIFI_IRQ};
 use ap::AccessPoint;
+pub(crate) use ap::SSID;
 pub use ap::Station;
 use chips::Chips;
 use clock::{Clock, master_time, microseconds_at};

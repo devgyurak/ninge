@@ -181,9 +181,11 @@ impl Machine {
         loaded.audio.clear();
         // The save memory may differ from what a host last wrote: the counter goes up, so the host
         // sees a change (`docs/hw/auxspi-saves.md`, "Save files").
-        loaded
-            .io
-            .after_load(self.save_generation(), loaded.scheduler.now());
+        loaded.io.after_load(
+            self.save_generation(),
+            self.firmware_generation(),
+            loaded.scheduler.now(),
+        );
         loaded.memory.build_page_table();
         // The queue is not saved: it is rebuilt from the devices and `now`.
         loaded.schedule_events();

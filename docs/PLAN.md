@@ -22,7 +22,9 @@
 ### 1.2 Non-goals
 - GBA emulation and the DS's GBA compatibility mode
 - DSi extensions
-- Wi-Fi / local wireless
+- Local wireless between consoles (multiplayer, download play, and the DMA start mode that serves
+  it). Internet access through an access point is a goal: Phase 9
+- WEP, WPA, and any access point other than ninge's own virtual one
 - Terminals without the kitty graphics protocol
 - A JIT in the early stages (start with an interpreter)
 
@@ -249,6 +251,26 @@ game (Pokémon Diamond) is playable.
 
 **DoD:** The main games run at full speed on the target machine (Apple Silicon Mac).
 
+### Phase 9. Internet
+- The ARM7's wireless hardware: registers, wireless RAM, microsecond and beacon timers, transmit,
+  receive
+- A **virtual access point** in the core: beacons, authentication, association, and the exchange
+  of data frames for Ethernet frames. It is deterministic and does no IO; the frames go in and
+  out of the core as data
+- Synthetic firmware: a connection setting for that access point, a hardware address per user,
+  and writes that survive a restart
+- Network input in the input log, so that a replay needs no network
+- A user-mode NAT in the frontend (DHCP, ARP, DNS, UDP, TCP over host sockets, no administrator
+  rights). It is off by default, and the DNS server is an option: ninge names no replacement
+  server for a game's closed online service
+
+**DoD:** A self-written test ROM associates with the virtual access point, gets an address by
+DHCP, and exchanges UDP and TCP data, against a scripted network in the tests and through the
+NAT by hand. A commercial game's online mode depends on servers outside this project, so it is a
+local, manual check and not part of the DoD.
+> Note: the maintainer let this phase start while Phase 7 is open (2026-12-24). It does not move
+> the current-phase marker.
+
 ### Parallel track (from Phase 1 onward)
 - Expanding the debugger panels
 - A trace diff tool (using a reference emulator **as an oracle**, automatically finding the
@@ -266,6 +288,7 @@ game (Pokémon Diamond) is playable.
 | Losing motivation because the first screen takes long | The shortest path to a first pixel through display mode 2 |
 | Commercial games freezing for no visible reason | Synthetic firmware, save chip detection, the scheduler event log, trace diff |
 | Little test material for v5TE | Self-written test ROMs first, trace comparison against a reference emulator |
+| Network input breaks replay and savestates | Frames enter the core only at a frame boundary and are logged; a load drops the host's connections |
 | GPL code contamination | Clean-room principles; write our own spec docs (`docs/`) from GBATEK before implementing |
 
 ---

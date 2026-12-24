@@ -126,7 +126,7 @@ GBATEK calls internal or unknown are stored under their mask and do nothing.
 | `19Ch` | W_RF_PINS | read-only | 4 | state of the radio's pins |
 | `1A8h`-`1BFh` | receive statistics | below | 0 | |
 | `1C0h` | W_TX_ERR_COUNT | `00FFh` | 0 | failed transmissions; a read clears it |
-| `1C4h` | W_RX_COUNT | read-only | 0 | received (low byte), in error (high byte); a read clears it |
+| `1C4h` | W_RX_COUNT | read-only | 0 | frames heard (low byte), in error (high byte); a read clears it |
 | `210h` | W_TX_SEQNO | read-only | 0 | 12-bit sequence number |
 | `214h` | W_RF_STATUS | read-only | 9 | state of the radio (below) |
 | `21Ch` | W_IF_SET | write-only | | sets bits of W_IF, except bit 10 |
@@ -233,7 +233,7 @@ W_POWER_US bit 0 clear and W_MODE_RST bit 0 set, bit 9 clears and IRQ 11 is rais
 earlier waits for those two. W_POWERFORCE = `8001h` turns the radio off at once: bit 9 is set, bit 1
 clears, W_TXREQ_READ is 0, W_RF_PINS `0046h`, W_RF_STATUS 9.
 
-W_RF_STATUS while it runs: 1 waiting to receive, 3 sending, 6 receiving, 9 idle.
+W_RF_STATUS while it runs: 1 waiting to receive, 3 sending, 6 receiving, 8 acknowledging, 9 idle.
 W_RF_PINS follows it: `0084h` waiting, `0087h` receiving, `0046h` sending, acknowledging or idle.
 
 ## Baseband and RF chips
@@ -320,7 +320,7 @@ The receive header:
 
 | Offset | Size | Field |
 |---|---|---|
-| `00h` | 2 | bits 0-3: 0 management, 1 beacon, 8 data, Fh no body; bit 4: 1; bit 15: the BSSID is W_BSSID |
+| `00h` | 2 | bits 0-3: 0 management, 1 beacon, 5 control, 8 data, Fh no body; bit 4: 1; bit 15: the BSSID is W_BSSID |
 | `02h` | 2 | `0040h` |
 | `04h` | 2 | not written |
 | `06h` | 2 | rate in 100 kbit/s: 10 or 20 |
@@ -336,7 +336,7 @@ W_RXBUF_GAP it adds twice W_RXBUF_GAPDISP (with END wrapping again).
 ### Statistics
 
 Thirteen 8-bit counters at `1B0h`-`1BFh`. The model counts two: 3 (`1B4h`, no room in the ring) and 6
-(`1B7h`, received). A read of the halfword clears it. A counter going up sets its bit in `1A8h` and raises
+(`1B7h`, received, frames for another station included). W_RX_COUNT goes up with both. A read of the halfword clears it. A counter going up sets its bit in `1A8h` and raises
 IRQ 2 if the bit is set in `1AAh`; `1ACh` shows bit 7 of each counter, and IRQ 4 comes when one gets there with
 its bit set in `1AEh`.
 

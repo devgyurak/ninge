@@ -33,7 +33,7 @@ impl Wireless {
     }
 
     /// `offset`, or the ring's beginning when it is the ring's end.
-    fn wrapped(&self, offset: u16) -> u16 {
+    pub(super) fn wrapped(&self, offset: u16) -> u16 {
         let (begin, end) = self.ring();
         let offset = offset & OFFSET_MASK;
         if offset == end { begin } else { offset }

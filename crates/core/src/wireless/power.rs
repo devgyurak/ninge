@@ -119,6 +119,7 @@ impl Wireless {
         );
         self.set(W_TXREQ_READ, 0);
         self.transmitter.stop();
+        self.receiver.stop();
         self.set_idle();
     }
 }

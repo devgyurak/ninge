@@ -85,6 +85,7 @@ impl Wireless {
 
     /// The radio goes off at once. A request for power that was granted is over with it, so it takes
     /// a new write of W_POWERSTATE to turn the radio on again.
+    // TODO(hw-unverified): that the request ends (`wireless.md`, "Unverified").
     pub(super) fn power_off(&mut self) {
         self.set(
             W_POWERSTATE,

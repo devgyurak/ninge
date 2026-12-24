@@ -49,7 +49,7 @@ const IF_SETTABLE: u16 = !(1 << 10);
 const REQUESTS: u16 = 0x000F;
 /// Bit 15 of a transmit slot: it holds a frame.
 const SLOT_ENABLE: u16 = 1 << 15;
-/// The slots W_TXBUF_RESET takes the frame from, by bit.
+/// The slots W_TXBUF_RESET takes the frame from, by bit (`wireless.md`, "Registers").
 const RESET_SLOTS: [(u16, u16); 6] = [
     (0, W_TXBUF_LOC1),
     (1, W_TXBUF_CMD),

@@ -20,6 +20,7 @@ gilrs = "0.11.2"
 ninge-core.workspace = true
 ratatui = "0.30.2"
 rayon = "1.12.0"
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-tcp-pause-synack"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", features = ["shm", "mm", "event"] }

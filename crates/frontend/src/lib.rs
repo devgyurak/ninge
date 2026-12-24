@@ -24,6 +24,7 @@ pub mod handoff;
 pub mod input;
 pub mod kitty;
 pub mod layout;
+pub mod net;
 pub mod pacing;
 pub mod pattern;
 pub mod pen;

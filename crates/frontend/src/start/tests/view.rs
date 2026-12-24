@@ -186,3 +186,24 @@ fn given_a_wide_logo_when_the_terminal_leaves_its_sides_no_room_then_a_smaller_o
     let seen = [110, 90, 50].map(|width| has(&shown(&fresh(), width, 60), logos));
     assert_eq!(seen, [[true, false], [false, true], [false, false]]);
 }
+
+/// The heights and counts of programs at which the button is not on the screen though every panel is.
+fn without_button() -> Vec<(u16, usize)> {
+    let sizes = (26..50).flat_map(|height| (0..=8).map(move |count| (height, count)));
+    sizes
+        .filter(|(height, count)| {
+            let mut screen = with(&Remembered {
+                recent: vec![recent("/roms/a.nds", None); *count],
+                ..Remembered::default()
+            });
+            screen.focus = Field::Rom;
+            let text = shown(&screen, 110, *height);
+            text.contains("3D threads") && !text.contains("Start  ")
+        })
+        .collect()
+}
+
+#[test]
+fn given_any_height_with_room_for_the_panels_when_drawn_then_the_button_is_there_too() {
+    assert_eq!(without_button(), []);
+}

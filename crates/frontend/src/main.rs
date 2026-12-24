@@ -60,12 +60,19 @@ fn from_start_screen(options: Options) -> Result<(), StartError> {
     let ended = run(opened, screen.options())?;
     if let Some(file) = file.filter(|_| ended.volume != remembered.volume) {
         // Read again: another ninge may have written it during the run.
-        let stored = Remembered::load(&file).unwrap_or(remembered);
-        let louder = Remembered {
-            volume: ended.volume,
-            ..stored.clone()
-        };
-        store(&louder, &stored, Some(&file));
+        match Remembered::load(&file) {
+            Ok(stored) => {
+                let louder = Remembered {
+                    volume: ended.volume,
+                    ..stored.clone()
+                };
+                store(&louder, &stored, Some(&file));
+            }
+            Err(why) => eprintln!(
+                "ninge: the volume was not kept in {}: {why}",
+                file.display()
+            ),
+        }
     }
     Ok(())
 }

@@ -219,6 +219,39 @@ fn given_a_new_save_for_a_program_when_the_same_program_is_chosen_again_then_the
     assert_eq!(screen.options().save, None);
 }
 
+#[test]
+fn given_a_program_when_a_missing_one_is_dropped_with_a_save_then_the_save_is_not_taken() {
+    let mut screen = fresh();
+    paste(&mut screen, "/roms/a.nds");
+    paste(&mut screen, "/nowhere/b.nds /roms/b.sav");
+    assert_eq!(
+        (is_error(&screen), screen.options().save.clone()),
+        (true, None)
+    );
+    assert_eq!(screen.options().rom, path("/roms/a.nds"));
+}
+
+#[test]
+fn given_a_save_and_no_program_when_the_empty_row_is_emptied_then_the_save_waits_on() {
+    let mut screen = fresh();
+    paste(&mut screen, "/roms/mine.sav");
+    enter(&mut screen, Field::Rom, "");
+    paste(&mut screen, "/roms/a.nds");
+    assert_eq!(screen.options().save, path("/roms/mine.sav"));
+}
+
+#[test]
+fn given_a_path_being_typed_when_a_folder_is_pasted_then_it_goes_into_the_line() {
+    let mut screen = fresh();
+    screen.focus = Field::Record;
+    press(&mut screen, &[KeyCode::Enter]);
+    paste(&mut screen, "/roms");
+    assert_eq!(
+        (screen.options().record.clone(), screen.typing.is_some()),
+        (None, true)
+    );
+}
+
 // ------------------------------------------------------------------------------------ the keys
 
 #[test]

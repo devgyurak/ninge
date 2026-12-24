@@ -72,7 +72,7 @@ impl Logo {
             0 if above >= 2 * small => small,
             spare => spare,
         };
-        if width >= text_width(&full_logo()) + SIDES && spare >= lines(logo::WORD.len()) + 2 {
+        if width >= text_width(&full_logo()) + SIDES && spare >= lines(full_logo().len()) + 2 {
             Self::Full
         } else if width >= text_width(&logo::SMALL_WORD) + SIDES
             && spare >= lines(logo::SMALL_WORD.len()) + 2
@@ -538,7 +538,7 @@ fn hint(field: Field) -> &'static str {
         }
         Field::Record => "Writes every input to a new file, to play the run again later.",
         Field::Recent(_) => {
-            "Enter starts it again with the save it had. Backspace takes it off the list."
+            "Enter starts it again, with its last save unless you chose one. Backspace takes it off the list."
         }
         Field::Volume => "Left and right change it. While a program runs, - and = do.",
         Field::Network => {

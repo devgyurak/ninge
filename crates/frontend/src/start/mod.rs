@@ -380,6 +380,8 @@ impl StartScreen {
         match field {
             Field::Rom => match path {
                 Some(path) => return self.set_rom(path),
+                // Without a program, a chosen save waits for the next one.
+                None if self.options.rom.is_none() => {}
                 None => {
                     // The save was this program's, and the next one must not write to it.
                     self.options.rom = None;
@@ -471,7 +473,8 @@ impl StartScreen {
         let mut paths = dropped::paths(text, |path| look(path) != Found::Nothing);
         if let Some(line) = &mut self.typing {
             // A dropped file has its whole path. Anything else is a part of the text.
-            let dropped = |path: &PathBuf| path.is_absolute() && look(path) != Found::Nothing;
+            let dropped =
+                |path: &PathBuf| path.is_absolute() && matches!(look(path), Found::File(_));
             if self.focus == Field::Dns || paths.is_empty() || !paths.iter().all(dropped) {
                 line.insert(text.trim());
                 return;
@@ -486,22 +489,28 @@ impl StartScreen {
         }
         // A ROM first: it puts the save back to its own, which a save dropped with it then replaces.
         paths.sort_by_key(|path| !is_rom(path));
+        let mut refused = false;
         for path in paths {
-            self.drop_file(path);
+            // A save that came with a refused program is not for the one chosen before.
+            if !(refused && has_extension(&path, SAVES)) {
+                refused |= !self.drop_file(path);
+            }
         }
     }
 
     /// Puts a dropped file where it belongs: a ROM and a save by their names, any other on the row one
-    /// is on.
-    fn drop_file(&mut self, path: PathBuf) {
+    /// is on. Returns whether it was taken.
+    fn drop_file(&mut self, path: PathBuf) -> bool {
         let field = match self.focus {
-            _ if has_extension(&path, &["sav"]) => Field::Save,
+            _ if has_extension(&path, SAVES) => Field::Save,
             _ if is_rom(&path) => Field::Rom,
             field @ (Field::Save | Field::Record | Field::NetworkSettings) => field,
             _ => Field::Rom,
         };
         let text = path.display().to_string();
-        match self.set_text(field, &text) {
+        let taken = self.set_text(field, &text);
+        let ok = taken.is_ok();
+        match taken {
             Ok(()) => {
                 let what = match field {
                     Field::Rom => "program",
@@ -521,6 +530,7 @@ impl StartScreen {
             }
             Err(why) => self.refuse(why),
         }
+        ok
     }
 
     /// What to remember of the screen, with the programs it still lists.
@@ -533,6 +543,9 @@ impl StartScreen {
         all
     }
 }
+
+/// How a save's file name ends.
+const SAVES: &[&str] = &["sav"];
 
 /// Whether `path` ends in one of `extensions`, in either case.
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {

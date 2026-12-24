@@ -9,6 +9,8 @@
 use super::{FrameExecutor, default_threads};
 use ninge_core::gpu3d::ScanlineExecutor;
 use std::hint::black_box;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -24,6 +26,8 @@ const ROUNDS: usize = 20;
 const MIN_ROUNDS: usize = 8;
 /// No round starts later than this after the first, once there are [`MIN_ROUNDS`].
 const LIMIT: Duration = Duration::from_millis(500);
+/// No round starts later than this after the first, however few there are.
+const LAST: Duration = Duration::from_millis(1500);
 /// The rest before each timing, as the threads of a run rest between two frames.
 const REST: Duration = Duration::from_millis(1);
 /// What more threads must save of a frame's 16.7 ms to be worth them.
@@ -63,8 +67,8 @@ fn work(line: &mut u64) {
 }
 
 /// Times every count of `counts` in turn, round after round, so that what else the computer does
-/// meets them all alike. A count whose pool does not start is left out.
-fn measure(counts: &[usize], now: impl Fn() -> Instant) -> Vec<Times> {
+/// meets them all alike, until `stop` is set. A count whose pool does not start is left out.
+fn measure(counts: &[usize], stop: &AtomicBool, now: impl Fn() -> Instant) -> Vec<Times> {
     let mut runs: Vec<(FrameExecutor, Times)> = counts
         .iter()
         .filter_map(|&count| {
@@ -78,7 +82,9 @@ fn measure(counts: &[usize], now: impl Fn() -> Instant) -> Vec<Times> {
         .for_each(|(executor, _)| executor.for_each_line(&mut lines, |_, line| work(line)));
     let started = now();
     for round in 0..ROUNDS {
-        if round >= MIN_ROUNDS && now().saturating_duration_since(started) >= LIMIT {
+        let limit = if round < MIN_ROUNDS { LAST } else { LIMIT };
+        let late = now().saturating_duration_since(started) >= limit;
+        if late || stop.load(Ordering::Relaxed) {
             break;
         }
         for (executor, (_, times)) in &mut runs {
@@ -91,46 +97,62 @@ fn measure(counts: &[usize], now: impl Fn() -> Instant) -> Vec<Times> {
     runs.into_iter().map(|(_, times)| times).collect()
 }
 
-/// The measurement, on a thread of its own so nothing waits for it that does not need it.
+/// The measurement, on a thread of its own so nothing waits for it that does not need it. Dropping
+/// it ends the timing, so that it takes nothing from a run that has its count already.
 #[derive(Debug)]
-pub enum Measuring {
+pub struct Measuring {
+    state: State,
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Debug)]
+enum State {
     /// Still timing.
     Running(JoinHandle<usize>),
     /// The recommended count.
     Done(usize),
 }
 
+impl Drop for Measuring {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 impl Measuring {
     /// Starts timing on this host. If that cannot be done the count is [`default_threads`].
     pub fn start() -> Self {
         let available = thread::available_parallelism().map_or(1, usize::from);
-        Self::of(move || recommended(&measure(&counts(available), Instant::now)))
+        Self::of(move |stop| recommended(&measure(&counts(available), stop, Instant::now)))
     }
 
-    /// What `find` finds, on a thread of its own.
-    fn of(find: impl FnOnce() -> usize + Send + 'static) -> Self {
-        thread::Builder::new()
+    /// What `find` finds, on a thread of its own. Its flag turns true when nobody waits any more.
+    fn of(find: impl FnOnce(&AtomicBool) -> usize + Send + 'static) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let state = thread::Builder::new()
             .name("measure".to_string())
-            .spawn(find)
-            .map_or_else(|_| Self::Done(fallback()), Self::Running)
+            .spawn(move || find(&flag))
+            .map_or_else(|_| State::Done(fallback()), State::Running);
+        Self { state, stop }
     }
 
     /// The recommended count, once it is known. Never waits.
     pub fn poll(&mut self) -> Option<usize> {
-        match self {
-            Self::Running(thread) if !thread.is_finished() => None,
+        match &self.state {
+            State::Running(thread) if !thread.is_finished() => None,
             _ => Some(self.wait()),
         }
     }
 
-    /// The recommended count, waiting for it: about half a second from the start, or twice that on a
-    /// busy computer.
+    /// The recommended count, waiting for it: about half a second from the start, and up to about
+    /// two on a very busy computer.
     pub fn wait(&mut self) -> usize {
-        let count = match std::mem::replace(self, Self::Done(0)) {
-            Self::Running(thread) => thread.join().unwrap_or_else(|_| fallback()),
-            Self::Done(count) => count,
+        let count = match std::mem::replace(&mut self.state, State::Done(0)) {
+            State::Running(thread) => thread.join().unwrap_or_else(|_| fallback()),
+            State::Done(count) => count,
         };
-        *self = Self::Done(count);
+        self.state = State::Done(count);
         count
     }
 }

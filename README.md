@@ -94,8 +94,8 @@ on when the focus comes back.
 
 The 3D scanlines are drawn on a pool of threads. ninge times a few counts when it starts, for about
 half a second, and recommends the one that is steady on your computer as busy as it is then: often
-few, or one, while other programs use the cores. The start screen shows it, and there or with
-`--3d-threads N` you choose another (1 to 64); `1` draws them on the emulation thread alone. The
+few, or one, while other programs use the cores. It takes that count unless you choose another (1 to
+64), on the start screen, which shows the recommended one, or with `--3d-threads N`; `1` draws them on the emulation thread alone. The
 picture is the same for every count.
 
 The panel beside the screens says how well the run keeps up over the last second: its speed, the time

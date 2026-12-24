@@ -293,7 +293,10 @@ impl StartScreen {
             Field::FocusPause => options.focus_pause = !options.focus_pause,
             Field::Threads => {
                 // From the recommended count, which is ninge's own choice again when it is reached.
-                let threads = options.threads_3d.or(self.recommended).unwrap_or(1);
+                let Some(threads) = options.threads_3d.or(self.recommended) else {
+                    // Not measured yet: there is no count to go up or down from.
+                    return;
+                };
                 let next = threads
                     .saturating_add_signed(by.into())
                     .clamp(1, MAX_3D_THREADS);

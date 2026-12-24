@@ -529,7 +529,7 @@ fn hint(field: Field) -> &'static str {
             "Pauses the program, sound included, while another window has the focus."
         }
         Field::Threads => {
-            "How many threads draw 3D, not what it looks like. The recommended count was timed on this computer just now; Backspace goes back to it."
+            "How many threads draw 3D. Backspace goes back to the count that is timed as best on this computer."
         }
         Field::Start => "Enter starts the program. Ctrl-Q ends it.",
     }

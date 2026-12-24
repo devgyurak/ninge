@@ -57,6 +57,7 @@ use crate::executor::FrameExecutor;
 use crate::gamepad::{Pad, PadEvent};
 use crate::input::Keys;
 use crate::layout::{Areas, TermSize, compute};
+use crate::net::Network;
 use crate::pattern::dummy_frame;
 use crate::pen::{Pen, Target, Unit};
 use crate::record::Recorder;
@@ -174,6 +175,8 @@ pub struct App {
     save: Option<SaveFile>,
     /// The input log being written (`--record`).
     recorder: Option<Recorder>,
+    /// What is behind the machine's virtual access point; `None` while the network is off.
+    network: Option<Box<dyn Network + Send>>,
     quit: bool,
     /// Whether the terminal has the focus, as it last reported; true until it says otherwise.
     focused: bool,
@@ -214,6 +217,7 @@ impl App {
             source: Source::Pattern,
             save: None,
             recorder: None,
+            network: None,
             quit: false,
             focused: true,
             focus_pause: false,
@@ -306,6 +310,14 @@ impl App {
     #[must_use]
     pub fn with_recorder(mut self, recorder: Option<Recorder>) -> Self {
         self.recorder = recorder;
+        self
+    }
+
+    /// Connects the machine's virtual access point to `network`. The machine's own access point is
+    /// turned on where the machine is made: it belongs to the machine's state.
+    #[must_use]
+    pub fn with_network(mut self, network: Option<Box<dyn Network + Send>>) -> Self {
+        self.network = network;
         self
     }
 
@@ -447,14 +459,24 @@ impl App {
                 // The mouse's pen wins while its button is down; else the cursor's.
                 .with_touch(self.pen.touch().or(self.cursor.touch()))
                 .with_wall_time((self.clock)());
+            // What the program sent in the last frame goes out, and what came back arrives before
+            // this one: between frames, so a replay can put it in at the same place.
+            let arrived = self
+                .network
+                .as_mut()
+                .map(|network| network.exchange(machine.network_frames()))
+                .unwrap_or_default();
+            for frame in &arrived {
+                machine.receive_network_frame(frame);
+            }
             let began = machine.inspect().scheduler().now();
             machine.run_frame_with(input, &self.executor);
             // A machine that is shut down, or has no program, lets no time pass.
             let took = machine.inspect().scheduler().now().saturating_sub(began);
             self.frame_cycles = (took > 0).then_some(took);
-            // The very input the frame ran with, so a replay of the log is this run.
+            // The very input and frames the frame ran with, so a replay of the log is this run.
             if let Some(recorder) = &mut self.recorder {
-                recorder.record(&input, &[]);
+                recorder.record(&input, &arrived);
             }
             if let Some(save) = &mut self.save {
                 save.after_frame(machine);

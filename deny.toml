@@ -20,6 +20,8 @@ allow = [
   "Zlib",
   "Unicode-3.0",
   "CC0-1.0",
+  # smoltcp (the frontend's NAT, #386). Permissive: it asks for nothing, not even attribution.
+  "0BSD",
 ]
 confidence-threshold = 0.9
 

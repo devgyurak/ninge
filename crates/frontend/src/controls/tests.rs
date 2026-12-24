@@ -156,3 +156,19 @@ fn given_a_settings_folder_when_the_default_path_is_asked_for_then_the_file_is_i
     assert!(path.starts_with("/base") && path.ends_with("ninge/controls.conf"));
     assert_eq!(default_path(|_| None), None);
 }
+
+#[test]
+fn given_a_file_that_gives_away_a_key_when_read_then_a_control_it_does_not_name_has_none() {
+    let controls = Controls::parse("key.a = z\npad.lid = East");
+    assert_eq!(controls.keys.of(Control::A), Some(letter('z')));
+    assert_eq!(controls.keys.of(Control::B), None);
+    assert_eq!(controls.keys.control(letter('x')), None);
+    assert_eq!(controls.pad.of(Control::A), None);
+}
+
+#[test]
+fn given_a_file_with_one_key_on_two_controls_when_read_then_the_later_line_has_it() {
+    let controls = Controls::parse("key.a = p\nkey.b = p");
+    let keys = [Control::A, Control::B].map(|control| controls.keys.of(control));
+    assert_eq!(keys, [None, Some(letter('p'))]);
+}

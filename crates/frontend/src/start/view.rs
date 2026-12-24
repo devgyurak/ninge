@@ -126,7 +126,7 @@ pub fn draw(screen: &StartScreen, frame: &mut Frame) {
     let page_height = clear + lines(logo.len()) + clear + form;
 
     let mut page = Buffer::empty(Rect::new(0, 0, width, page_height));
-    let logo_width = text_width(&logo).min(width);
+    let logo_width = text_width(logo).min(width);
     Paragraph::new(logo.iter().map(|line| Line::raw(*line)).collect::<Vec<_>>()).render(
         Rect::new(
             (width - logo_width) / 2,

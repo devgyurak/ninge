@@ -2,6 +2,7 @@
 //! Command-line arguments: an optional ROM path, and the options of the save chip, the network and the run. Pure, so it is tested
 //! without a process.
 
+use crate::audio::volume::Volume;
 use ninge_core::cart::SaveType;
 use std::ffi::OsString;
 use std::fmt;
@@ -9,7 +10,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 /// The usage line shown with every [`UsageError`].
-pub const USAGE: &str = "usage: ninge [--no-audio] [--focus-pause] [--3d-threads N] [<rom> [--save PATH] [--save-type TYPE] [--record PATH] [--network [--dns ADDRESS] [--network-settings PATH]]]";
+pub const USAGE: &str = "usage: ninge [--no-audio] [--volume PERCENT] [--focus-pause] [--3d-threads N] [<rom> [--save PATH] [--save-type TYPE] [--record PATH] [--network [--dns ADDRESS] [--network-settings PATH]]]";
 
 /// Arguments the frontend does not accept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub struct Options {
     pub record: Option<PathBuf>,
     /// `--no-audio`: open no sound device and keep time by the frame period.
     pub no_audio: bool,
+    /// `--volume PERCENT`: how loud the run plays, from 0 to 100; full unless asked.
+    pub volume: Option<Volume>,
     /// `--focus-pause`: pause the run, sound included, while the terminal is not focused.
     pub focus_pause: bool,
     /// `--3d-threads N`: draw the 3D scanlines on N threads; 1 draws them on the emu thread, and
@@ -54,7 +57,8 @@ pub struct Options {
 /// Parses the arguments after the program name: none shows the dummy pattern, one path is the ROM,
 /// `--save PATH` and `--save-type TYPE` (which need a ROM) name the save file and chip,
 /// `--record PATH` (which needs a ROM) records the input log,
-/// `--no-audio` (with or without a ROM) opens no sound device, `--focus-pause` (likewise)
+/// `--no-audio` (with or without a ROM) opens no sound device, `--volume PERCENT` (likewise) sets how loud the run
+/// plays, `--focus-pause` (likewise)
 /// pauses the run while the terminal is not focused, and `--3d-threads N` (likewise) sets how many
 /// threads draw the 3D scanlines, a whole number of at least 1. `--network` (which needs a ROM) turns
 /// the network on, and `--dns ADDRESS` and `--network-settings PATH` (which need `--network`) say who
@@ -68,6 +72,12 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, U
         match text.as_ref() {
             "--no-audio" if !options.no_audio => options.no_audio = true,
             "--focus-pause" if !options.focus_pause => options.focus_pause = true,
+            "--volume" if options.volume.is_none() => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| UsageError("--volume needs a number".to_string()))?;
+                options.volume = Some(volume(&value.to_string_lossy())?);
+            }
             "--3d-threads" if options.threads_3d.is_none() => {
                 let value = args
                     .next()
@@ -151,6 +161,15 @@ fn threads_3d(text: &str) -> Result<usize, UsageError> {
                 "--3d-threads needs a whole number from 1 to {MAX_3D_THREADS}, not {text}"
             ))
         })
+}
+
+/// The volume of `--volume`: a whole number from 0 (silent) to 100.
+fn volume(text: &str) -> Result<Volume, UsageError> {
+    text.parse().ok().and_then(Volume::new).ok_or_else(|| {
+        UsageError(format!(
+            "--volume needs a whole number from 0 to 100, not {text}"
+        ))
+    })
 }
 
 /// The name server of `--dns`: an IPv4 address, the only kind the console's network has.

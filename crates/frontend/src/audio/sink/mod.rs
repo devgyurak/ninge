@@ -4,6 +4,7 @@
 use super::prefill;
 use super::resample::{Resampler, trim_for_fill};
 use super::ring::AudioRing;
+use super::volume::Volume;
 use std::sync::Arc;
 
 /// Takes the audio of one machine frame: interleaved stereo `i16` at the machine's output rate.
@@ -15,6 +16,9 @@ pub trait AudioSink {
     /// The run goes on after a pause, in which nothing was pushed and the device played what was
     /// left. Called before the first frame after it.
     fn resumed(&mut self) {}
+
+    /// Plays what is pushed from now on at `volume`.
+    fn set_volume(&mut self, _volume: Volume) {}
 
     /// Handles one frame's samples. Never called with an empty slice.
     fn push(&mut self, samples: &[i16]);
@@ -39,6 +43,7 @@ pub struct RingSink {
     target: usize,
     /// The ring's fill when the frame started; the target before the first.
     level: usize,
+    volume: Volume,
     scratch: Vec<i16>,
 }
 
@@ -50,6 +55,7 @@ impl RingSink {
             resampler: Resampler::for_machine(device_hz),
             target,
             level: target,
+            volume: Volume::FULL,
             scratch: Vec::new(),
         }
     }
@@ -70,11 +76,16 @@ impl AudioSink for RingSink {
         self.level = self.target;
     }
 
+    fn set_volume(&mut self, volume: Volume) {
+        self.volume = volume;
+    }
+
     fn push(&mut self, samples: &[i16]) {
         self.resampler
             .set_trim_ppm(trim_for_fill(self.level, self.target));
         self.scratch.clear();
         self.resampler.process(samples, &mut self.scratch);
+        self.volume.scale(&mut self.scratch);
         self.ring.push(&self.scratch);
     }
 }

@@ -5,6 +5,7 @@
 //! ones the model chose to show (backlight, cursor overlay), the layout is the model's, and what
 //! it adds is only what it owns: the transfer medium and its label.
 
+use crate::audio::volume::Volume;
 use crate::debugger::{DebugView, GX_LINE_PARAMS, GxLine, Panel};
 use crate::input::FALLBACK_HOLD_FRAMES;
 use crate::kitty;
@@ -52,6 +53,8 @@ pub struct Snapshot {
     pub paused: bool,
     /// What the panel says about the network, `None` while it is off.
     pub network: Option<Status>,
+    /// The volume, for a while after it changed.
+    pub volume: Option<Volume>,
     /// What the debugger panels show, filled on the emu thread from `Inspect`.
     pub debug: DebugView,
 }
@@ -260,6 +263,10 @@ impl<S: ShmSink> Renderer<S> {
             ""
         };
         let network_note = network_text(snapshot.network);
+        let volume_note = match snapshot.volume {
+            Some(volume) => format!("\nvolume {volume}"),
+            None => String::new(),
+        };
         let debug = &snapshot.debug;
         let broken_note = if debug.broken { "\nBREAK" } else { "" };
         let title = |panel: Panel, name: &str| match debug.panel.panel == panel {
@@ -268,7 +275,7 @@ impl<S: ShmSink> Renderer<S> {
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "{}{note}{keys_note}{cursor_note}{pad_note}{network_note}{paused_note}{broken_note}\n{}",
+                "{}{note}{keys_note}{cursor_note}{pad_note}{network_note}{volume_note}{paused_note}{broken_note}\n{}",
                 self.transfer.label(),
                 registers_text(debug)
             ))

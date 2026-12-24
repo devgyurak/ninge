@@ -72,6 +72,8 @@ ninge path/to/program.nds   # ROM 실행
 ninge                       # ROM 없음: 테스트 패턴 표시
 ```
 
+`--volume 60`은 음량을 60%로 시작합니다.
+
 `--focus-pause`를 주면 터미널이 포커스를 잃는 동안 ninge는 소리를 포함해 일시정지하고,
 포커스가 돌아오면 이어서 실행합니다.
 
@@ -123,6 +125,7 @@ ninge --network --dns 192.0.2.53 program.nds   # 시스템 대신 이 네임 서
 | X, Y | `S`, `A` | 위쪽, 왼쪽 버튼 |
 | L, R | `Q`, `W` | 숄더 버튼 |
 | Start, Select | Enter, Backspace | Start, Select |
+| 음량(ninge 기능) | `-` 작게, `=` 크게 | |
 | 터치스크린 | 마우스: 왼쪽 버튼이 펜입니다. 또는 `Tab`으로 커서를 켜서 `h` `j` `k` `l`로 옮기고, Space로 누르고, `d`로 드래그를 켜고 끕니다 | |
 | 마이크 | `M`을 누르고 있는 동안 마이크에 바람을 붑니다 | |
 | 덮개 | `` ` ``로 닫고 엽니다 | |

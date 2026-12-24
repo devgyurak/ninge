@@ -345,3 +345,25 @@ fn given_network_options_that_do_not_fit_when_parsing_then_each_is_a_usage_error
     ];
     assert_eq!(refused, expected);
 }
+
+#[test]
+fn given_a_volume_when_parsing_then_the_options_carry_it() {
+    let volumes = ["0", "60", "100"].map(|percent| {
+        let options = parse(&["--volume", percent, "a.nds"]).expect("a volume");
+        options.volume.map(Volume::percent)
+    });
+    assert_eq!(volumes, [Some(0), Some(60), Some(100)]);
+}
+
+#[test]
+fn given_a_volume_out_of_range_or_missing_when_parsing_then_each_is_a_usage_error() {
+    let message = |args: &[&str]| parse(args).unwrap_err().to_string();
+    let range = |text| format!("--volume needs a whole number from 0 to 100, not {text}\n{USAGE}");
+    assert_eq!(message(&["--volume", "101"]), range("101"));
+    assert_eq!(message(&["--volume", "-5"]), range("-5"));
+    assert_eq!(message(&["--volume", "loud"]), range("loud"));
+    assert_eq!(
+        message(&["--volume"]),
+        format!("--volume needs a number\n{USAGE}")
+    );
+}

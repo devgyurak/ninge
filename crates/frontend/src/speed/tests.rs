@@ -91,13 +91,19 @@ fn given_a_sink_that_misses_sound_when_frames_run_then_what_it_missed_before_or_
     );
 }
 
+/// The silence after frames whose sink had missed `counts` so far; `None` stands for a frame whose
+/// sound goes nowhere.
+fn silence_told(counts: &[Option<u64>]) -> Option<Duration> {
+    let mut meter = Meter::default();
+    counts
+        .iter()
+        .for_each(|count| meter.frame_ran(ms(10), ms(1), count.map(ms)));
+    meter.silence
+}
+
 #[test]
 fn given_a_device_that_fails_when_frames_run_on_then_the_silence_until_then_is_still_told() {
-    let mut meter = Meter::default();
-    [Some(ms(30)), Some(ms(35)), None, None]
-        .into_iter()
-        .for_each(|missed| meter.frame_ran(ms(10), ms(1), missed));
-    assert_eq!(meter.silence, Some(ms(5)));
+    assert_eq!(silence_told(&[Some(30), Some(35), None, None]), Some(ms(5)));
 }
 
 #[test]

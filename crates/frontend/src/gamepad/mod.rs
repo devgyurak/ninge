@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Gamepads through `gilrs`, mapped to console buttons by position (#44). The mapping is pure:
+//! Gamepads through `gilrs`, mapped to console buttons (#44). The mapping is pure:
 //! [`PadEvent`] is what a `gilrs` event means to the console, [`Pad`] the buttons a pad holds, and
 //! only [`Gamepads`] touches the library, as a thin adapter the loop polls once a frame.
 //!
-//! The face buttons go by position, not by label, so the layout feels like the console's whatever
-//! the pad's own markings are: East is A, South B, North X, West Y. The shoulder buttons
-//! (`LeftTrigger`, `RightTrigger`) are L and R; Start and Select are themselves. The D-pad buttons
-//! and the left stick (past [`DEADZONE`]) are the D-pad. The pad's buttons are OR-ed with the
-//! keyboard's (`App::graphics`).
+//! Which button stands for what is in [`crate::controls`], and the user can change it. The left stick
+//! (past [`DEADZONE`]) is always the D-pad. The pad's buttons are OR-ed with the keyboard's
+//! (`App::step`).
 
+use crate::controls::{Bindings, Control};
 use gilrs::{Axis, Button, EventType, Gilrs};
 use ninge_core::Buttons;
 
@@ -38,53 +37,45 @@ pub fn translate(event: &EventType) -> Option<PadEvent> {
     }
 }
 
-/// The console button a pad button stands for, by position; none for the rest.
-pub const fn button_for(button: Button) -> Buttons {
-    match button {
-        Button::East => Buttons::A,
-        Button::South => Buttons::B,
-        Button::North => Buttons::X,
-        Button::West => Buttons::Y,
-        Button::LeftTrigger => Buttons::L,
-        Button::RightTrigger => Buttons::R,
-        Button::Start => Buttons::START,
-        Button::Select => Buttons::SELECT,
-        Button::DPadUp => Buttons::UP,
-        Button::DPadDown => Buttons::DOWN,
-        Button::DPadLeft => Buttons::LEFT,
-        Button::DPadRight => Buttons::RIGHT,
-        _ => Buttons::empty(),
-    }
-}
-
 /// The buttons the pads hold now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pad {
-    /// The buttons held, as bits of [`Buttons`].
-    buttons: u16,
+    /// Whether each control's button is held, a bit each in the order of [`Control::ALL`].
+    held: u16,
     /// The left stick, each axis -1 to 1.
     stick: (f32, f32),
+    /// Which button stands for what.
+    bindings: Bindings<Button>,
 }
 
 impl Pad {
     /// No button held.
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same with the user's own buttons; none held.
+    #[must_use]
+    pub fn with_bindings(self, bindings: Bindings<Button>) -> Self {
         Self {
-            buttons: 0,
-            stick: (0.0, 0.0),
+            bindings,
+            ..Self::default()
         }
     }
 
-    /// Takes an event.
-    pub fn handle(&mut self, event: PadEvent) {
+    /// Takes an event, and says which control's button went down.
+    pub fn handle(&mut self, event: PadEvent) -> Option<Control> {
         match event {
             PadEvent::Button(button, down) => {
-                let bits = button_for(button).bits();
-                self.buttons = if down {
-                    self.buttons | bits
+                let control = self.bindings.control(button)?;
+                let bit = 1 << control.index();
+                let was_up = self.held & bit == 0;
+                if down {
+                    self.held |= bit;
                 } else {
-                    self.buttons & !bits
-                };
+                    self.held &= !bit;
+                }
+                return (down && was_up).then_some(control);
             }
             PadEvent::Axis(Axis::LeftStickX, value) => self.stick.0 = value,
             PadEvent::Axis(Axis::LeftStickY, value) => self.stick.1 = value,
@@ -93,11 +84,12 @@ impl Pad {
             // one set of buttons, and the next event of a pad that is still held re-presses.
             PadEvent::Disconnected => self.release_all(),
         }
+        None
     }
 
     /// Lets every button and the stick go, as when the terminal loses focus.
     pub fn release_all(&mut self) {
-        self.buttons = 0;
+        self.held = 0;
         self.stick = (0.0, 0.0);
     }
 
@@ -106,11 +98,23 @@ impl Pad {
     pub fn buttons(&self) -> Buttons {
         let (x, y) = self.stick;
         let lean = |on: bool, button: Buttons| if on { button } else { Buttons::empty() };
-        Buttons::from_bits_truncate(self.buttons)
-            | lean(x > DEADZONE, Buttons::RIGHT)
+        let held = Control::ALL
+            .iter()
+            .filter(|control| self.is_held(**control))
+            .fold(Buttons::empty(), |all, control| all | control.button());
+        held | lean(x > DEADZONE, Buttons::RIGHT)
             | lean(x < -DEADZONE, Buttons::LEFT)
             | lean(y > DEADZONE, Buttons::UP)
             | lean(y < -DEADZONE, Buttons::DOWN)
+    }
+
+    /// Whether the button of the microphone is held.
+    pub const fn mic(&self) -> bool {
+        self.is_held(Control::Mic)
+    }
+
+    const fn is_held(&self, control: Control) -> bool {
+        self.held & (1 << control.index()) != 0
     }
 }
 

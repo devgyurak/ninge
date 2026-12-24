@@ -19,6 +19,7 @@ use crate::audio::device::{Device, use_audio};
 use crate::audio::paced;
 use crate::audio::volume::Volume;
 use crate::cli::Options;
+use crate::controls::Controls;
 use crate::executor::FrameExecutor;
 use crate::executor::recommend::Measuring;
 use crate::gamepad::Gamepads;
@@ -136,7 +137,16 @@ pub fn start_screen(
         EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    crate::start::run(screen, &mut terminal, &mut Tty, || measuring.poll(), open)
+    // Opened once the page that takes their buttons is.
+    let mut pads = None;
+    crate::start::run(
+        screen,
+        &mut terminal,
+        &mut Tty,
+        || measuring.poll(),
+        || pads.get_or_insert_with(Gamepads::open).poll(),
+        open,
+    )
 }
 
 /// Reads `fd` until the DA1 answer arrives, `timeout` passes, or the other end closes,
@@ -256,6 +266,8 @@ pub struct Run {
     pub focus_pause: bool,
     /// Draws the machine's 3D scanlines.
     pub executor: FrameExecutor,
+    /// The user's keys and gamepad buttons.
+    pub controls: Controls,
 }
 
 /// How a run ended.
@@ -277,6 +289,7 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
         volume,
         focus_pause,
         executor,
+        controls,
     } = run;
     // Before the terminal changes mode: a sound library may print to stderr while it looks for a
     // device, and that should land on the normal screen.
@@ -309,6 +322,7 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
     let mut app = App::new(size)
         .with_mouse_unit(unit)
         .with_key_release(found.key_release)
+        .with_controls(controls)
         .with_focus_pause(focus_pause)
         .with_volume(volume)
         .with_executor(executor)

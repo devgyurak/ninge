@@ -151,6 +151,11 @@ homebrew you built yourself; it ships no ROMs and never needs a BIOS or firmware
 | Volume | `-` and `=`, 5% a press | |
 | Lid | `` ` `` closes and opens it | |
 
+These are the defaults. To change them, run `ninge` without a ROM and press Enter on **Controls**:
+each control can have another key and another gamepad button, the microphone and the lid too. They
+are kept in `ninge/controls.conf` in `~/Library/Application Support` (macOS) or `~/.config`
+(Linux), as lines such as `key.a = X` and `pad.a = East`, and hold for every run.
+
 A cartridge's save is kept in a file beside the ROM, with the extension `.sav`; `--save PATH`
 names another file, and `--save-type TYPE` names the save chip when detecting it gets it
 wrong.

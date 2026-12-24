@@ -6,8 +6,9 @@
 //! one is on is shown, so the screen works in a small terminal too.
 
 use super::edit::Line as Typed;
-use super::{Field, Found, Message, StartScreen, logo};
+use super::{Field, Found, Message, StartScreen, controls, logo};
 use crate::audio::volume::Volume;
+use crate::controls::Controls;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
@@ -49,7 +50,7 @@ impl Panel {
 }
 
 /// A count of lines as a coordinate.
-fn lines(count: usize) -> u16 {
+pub(super) fn lines(count: usize) -> u16 {
     u16::try_from(count).unwrap_or(u16::MAX)
 }
 
@@ -105,7 +106,7 @@ fn columns(screen: &StartScreen, two: bool) -> Vec<Vec<Panel>> {
             "Network",
             &[Field::Network, Field::Dns, Field::NetworkSettings],
         ),
-        panel("Run", &[Field::FocusPause, Field::Threads]),
+        panel("Run", &[Field::FocusPause, Field::Threads, Field::Controls]),
     ];
     if two {
         vec![left, right]
@@ -118,10 +119,24 @@ fn columns(screen: &StartScreen, two: bool) -> Vec<Vec<Panel>> {
 pub fn draw(screen: &StartScreen, frame: &mut Frame) {
     let area = frame.area();
     let width = area.width.saturating_sub(2).min(MAX_WIDTH);
-    let footer = footer_height(screen, width).min((area.height / 2).max(FOOTER));
+    let message = match &screen.page {
+        Some(page) => page.message(),
+        None => screen.message.as_ref(),
+    };
+    let footer = footer_height(message, width).min((area.height / 2).max(FOOTER));
     let above = area.height.saturating_sub(footer);
     if width < LABEL + 4 || above == 0 {
         frame.render_widget(Paragraph::new("terminal too small"), area);
+        return;
+    }
+    let left = (area.width - width) / 2;
+    let below = Rect::new(area.x + left, area.y + above, width, area.height - above);
+    if let Some(open) = &screen.page {
+        let size = Rect::new(0, 0, controls::WIDTH.min(width), controls::HEIGHT);
+        let mut page = Buffer::empty(size);
+        let focused = controls::draw(screen, open, size, &mut page);
+        show(&page, focused, above, frame);
+        draw_footer(message, open.hint(), open.keys(), below, frame.buffer_mut());
         return;
     }
     let mut columns = columns(screen, width >= TWO_COLUMNS);
@@ -174,19 +189,36 @@ pub fn draw(screen: &StartScreen, frame: &mut Frame) {
     }
     draw_button(screen, Rect::new(0, page_height - 1, width, 1), &mut page);
 
-    // Centred when it all fits, else scrolled so that the row one is on is in the middle.
-    let hidden = page_height.saturating_sub(above);
+    show(&page, focused, above, frame);
+    let keys: &[(&str, &str)] = if screen.typing.is_some() {
+        &[("Enter", "accept"), ("Esc", "cancel"), ("Ctrl-U", "empty")]
+    } else {
+        &[
+            ("↑↓", "move"),
+            ("←→", "change"),
+            ("Enter", "choose"),
+            ("Backspace", "reset"),
+            ("q", "quit"),
+        ]
+    };
+    draw_footer(message, hint(screen.focus), keys, below, frame.buffer_mut());
+}
+
+/// Puts `page` in the first `above` lines: centred when it all fits, else scrolled so that its line
+/// `focused` is in the middle.
+fn show(page: &Buffer, focused: u16, above: u16, frame: &mut Frame) {
+    let area = frame.area();
+    let (width, height) = (page.area.width, page.area.height);
+    let hidden = height.saturating_sub(above);
     let scroll = focused.saturating_sub(above / 2).min(hidden);
     let left = (area.width - width) / 2;
-    let down = above.saturating_sub(page_height) / 2;
-    for y in 0..above.min(page_height) {
+    let down = above.saturating_sub(height) / 2;
+    for y in 0..above.min(height) {
         for x in 0..width {
             frame.buffer_mut()[(area.x + left + x, area.y + down + y)] =
                 page[(x, y + scroll)].clone();
         }
     }
-    let footer = Rect::new(area.x + left, area.y + above, width, area.height - above);
-    draw_footer(screen, footer, frame.buffer_mut());
 }
 
 /// Draws a panel, and says on which line the row one is on is, if it is in this one.
@@ -215,11 +247,11 @@ fn draw_panel(screen: &StartScreen, panel: &Panel, area: Rect, page: &mut Buffer
     focused.map(|index| row(index).y)
 }
 
-fn dim() -> Style {
+pub(super) fn dim() -> Style {
     Style::new().add_modifier(Modifier::DIM)
 }
 
-fn accent() -> Style {
+pub(super) fn accent() -> Style {
     Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
 }
 
@@ -254,6 +286,7 @@ fn label_of(field: Field) -> &'static str {
         Field::NetworkSettings => "Settings file",
         Field::FocusPause => "Pause unfocused",
         Field::Threads => "3D threads",
+        Field::Controls => "Controls",
         Field::Recent(_) | Field::Start => "",
     }
 }
@@ -289,6 +322,10 @@ fn value_spans(screen: &StartScreen, field: Field, room: usize) -> Vec<Span<'sta
         Field::NetworkSettings => or(options.network_settings.as_deref().map(path), "your own"),
         Field::FocusPause => toggle(options.focus_pause),
         Field::Threads => threads(options.threads_3d, screen.recommended),
+        Field::Controls if screen.controls == Controls::default() => {
+            vec![Span::styled("default keys and buttons", dim())]
+        }
+        Field::Controls => vec![Span::raw("your own keys and buttons")],
         Field::Recent(_) | Field::Start => Vec::new(),
     };
     // They count only with the network on.
@@ -461,8 +498,8 @@ fn draw_button(screen: &StartScreen, area: Rect, page: &mut Buffer) {
 }
 
 /// The lines the footer needs: its end is where a message says why something was refused.
-fn footer_height(screen: &StartScreen, width: u16) -> u16 {
-    let text = match &screen.message {
+fn footer_height(message: Option<&Message>, width: u16) -> u16 {
+    let text = match message {
         Some(Message::Error(text) | Message::Note(text)) => text,
         None => return FOOTER,
     };
@@ -471,11 +508,18 @@ fn footer_height(screen: &StartScreen, width: u16) -> u16 {
     filled.saturating_add(2).max(FOOTER)
 }
 
-fn draw_footer(screen: &StartScreen, area: Rect, buffer: &mut Buffer) {
-    let (text, style) = match &screen.message {
+/// Draws the lines at the bottom: `message`, or else `hint`, and the `keys` with what they do.
+fn draw_footer(
+    message: Option<&Message>,
+    hint: &str,
+    keys: &[(&str, &str)],
+    area: Rect,
+    buffer: &mut Buffer,
+) {
+    let (text, style) = match message {
         Some(Message::Error(why)) => (why.clone(), Style::new().fg(Color::Red)),
         Some(Message::Note(what)) => (what.clone(), accent()),
-        None => (hint(screen.focus).to_string(), dim()),
+        None => (hint.to_string(), dim()),
     };
     let above_keys = area.height.saturating_sub(1).max(1);
     let about = Rect::new(area.x, area.y, area.width, above_keys.min(area.height));
@@ -487,17 +531,6 @@ fn draw_footer(screen: &StartScreen, area: Rect, buffer: &mut Buffer) {
     if area.height < FOOTER {
         return;
     }
-    let keys: &[(&str, &str)] = if screen.typing.is_some() {
-        &[("Enter", "accept"), ("Esc", "cancel"), ("Ctrl-U", "empty")]
-    } else {
-        &[
-            ("↑↓", "move"),
-            ("←→", "change"),
-            ("Enter", "choose"),
-            ("Backspace", "reset"),
-            ("q", "quit"),
-        ]
-    };
     let spans = keys.iter().flat_map(|(key, what)| {
         [
             Span::styled(format!(" {key} "), accent()),
@@ -539,6 +572,9 @@ fn hint(field: Field) -> &'static str {
         }
         Field::Threads => {
             "How many threads draw 3D. Backspace goes back to the count that is timed as best on this computer."
+        }
+        Field::Controls => {
+            "Press Enter to choose the keys and gamepad buttons. Backspace goes back to the default ones."
         }
         Field::Start => "Enter starts the program. Ctrl-Q ends it.",
     }

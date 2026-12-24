@@ -7,6 +7,7 @@
 //! [`view`] draws it. [`run`] is the loop between the two and the terminal. What it makes is the
 //! [`Options`] the command line would have made, so there is one way to start a program.
 
+mod controls;
 pub mod dropped;
 pub mod edit;
 pub mod logo;
@@ -14,6 +15,8 @@ pub mod view;
 
 use crate::audio::volume::Volume;
 use crate::cli::{MAX_3D_THREADS, Options};
+use crate::controls::Controls;
+use crate::gamepad::PadEvent;
 use crate::remembered::{Recent, Remembered};
 use crate::threads::TerminalInput;
 use anyhow::anyhow;
@@ -51,6 +54,8 @@ pub enum Field {
     FocusPause,
     /// How many threads draw 3D.
     Threads,
+    /// The keys and gamepad buttons, on a page of their own.
+    Controls,
     /// The button.
     Start,
 }
@@ -112,6 +117,10 @@ pub struct StartScreen {
     look: fn(&Path) -> Found,
     /// The recommended count of 3D threads, once it is measured.
     recommended: Option<usize>,
+    /// The user's keys and gamepad buttons.
+    controls: Controls,
+    /// The page they are changed on, while it is open.
+    page: Option<controls::Page>,
 }
 
 impl StartScreen {
@@ -148,6 +157,8 @@ impl StartScreen {
             home,
             look,
             recommended: None,
+            controls: Controls::default(),
+            page: None,
         };
         // A person may have written `~` into the file.
         let full = |path: &PathBuf| match path.to_str() {
@@ -176,6 +187,30 @@ impl StartScreen {
         self
     }
 
+    /// The screen with the user's keys and gamepad buttons.
+    #[must_use]
+    pub fn with_controls(mut self, controls: Controls) -> Self {
+        self.controls = controls;
+        self
+    }
+
+    /// The keys and gamepad buttons as they are set now.
+    pub fn controls(&self) -> Controls {
+        self.controls
+    }
+
+    /// Whether the gamepad matters now: only the page of the controls takes its buttons.
+    pub fn wants_pad(&self) -> bool {
+        self.page.is_some()
+    }
+
+    /// Takes a gamepad event.
+    pub fn handle_pad(&mut self, event: PadEvent) {
+        if let Some(page) = &mut self.page {
+            page.pad(event, &mut self.controls);
+        }
+    }
+
     /// Shows `threads` as the recommended count of 3D threads.
     pub fn recommend(&mut self, threads: usize) {
         self.recommended = Some(threads);
@@ -202,6 +237,7 @@ impl StartScreen {
             Field::NetworkSettings,
             Field::FocusPause,
             Field::Threads,
+            Field::Controls,
             Field::Start,
         ]);
         fields
@@ -212,6 +248,8 @@ impl StartScreen {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
             Event::Paste(text) => {
+                // A dropped file is for the settings.
+                self.page = None;
                 self.paste(text);
                 Next::Stay
             }
@@ -223,6 +261,12 @@ impl StartScreen {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('c' | 'q')) {
             return Next::Quit;
+        }
+        if let Some(page) = &mut self.page {
+            if !page.key(key, &mut self.controls) {
+                self.page = None;
+            }
+            return Next::Stay;
         }
         if self.typing.is_some() {
             self.type_key(key);
@@ -267,6 +311,7 @@ impl StartScreen {
             }
             Field::Start => return self.start(),
             Field::Network | Field::FocusPause | Field::SaveType => self.change(1),
+            Field::Controls => self.page = Some(controls::Page::default()),
             Field::Volume | Field::Threads => {}
         }
         Next::Stay
@@ -322,6 +367,7 @@ impl StartScreen {
         match self.focus {
             Field::SaveType => self.options.save_type = None,
             Field::Threads => self.options.threads_3d = None,
+            Field::Controls => self.controls = Controls::default(),
             Field::Recent(index) => {
                 self.recent.remove(index);
                 self.focus = match self.recent.len() {
@@ -576,7 +622,7 @@ const WAIT: Duration = Duration::from_millis(50);
 
 /// Shows `screen` until the user starts a program that `open` opens, or leaves (`None`). When `open`
 /// refuses, the screen says why and goes on. `recommended` is asked for the count of 3D threads until
-/// it has one.
+/// it has one, and `pads` for what the gamepads did, while the page of the controls is open.
 ///
 /// # Errors
 /// The terminal is gone, or cannot be read or drawn on.
@@ -585,6 +631,7 @@ pub fn run<B: Backend, T: TerminalInput, R, E: std::fmt::Display>(
     terminal: &mut Terminal<B>,
     input: &mut T,
     mut recommended: impl FnMut() -> Option<usize>,
+    mut pads: impl FnMut() -> Vec<PadEvent>,
     mut open: impl FnMut(&Options) -> Result<R, E>,
 ) -> anyhow::Result<Option<R>> {
     let mut changed = true;
@@ -594,6 +641,12 @@ pub fn run<B: Backend, T: TerminalInput, R, E: std::fmt::Display>(
         {
             screen.recommend(threads);
             changed = true;
+        }
+        if screen.wants_pad() {
+            for event in pads() {
+                screen.handle_pad(event);
+                changed = true;
+            }
         }
         if std::mem::take(&mut changed) {
             terminal

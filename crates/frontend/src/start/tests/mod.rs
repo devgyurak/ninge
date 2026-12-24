@@ -7,6 +7,7 @@ use ratatui::backend::TestBackend;
 use std::collections::VecDeque;
 use std::io;
 
+mod controls;
 mod dropped;
 mod edit;
 mod view;
@@ -592,12 +593,22 @@ impl TerminalInput for Script {
 
 /// Runs the loop over `events` with an `open` that refuses `/roms/bad.nds`.
 fn run_over(screen: &mut StartScreen, events: Vec<Event>) -> anyhow::Result<Option<PathBuf>> {
+    run_with_pads(screen, events, Vec::new())
+}
+
+/// The same with gamepads that report `pads` when they are first asked.
+fn run_with_pads(
+    screen: &mut StartScreen,
+    events: Vec<Event>,
+    mut pads: Vec<PadEvent>,
+) -> anyhow::Result<Option<PathBuf>> {
     let mut terminal = Terminal::new(TestBackend::new(100, 40)).expect("test backend");
     run(
         screen,
         &mut terminal,
         &mut Script(events.into()),
         || Some(3),
+        || std::mem::take(&mut pads),
         |options| {
             let rom = options.rom.clone().expect("a start has a program");
             if rom.ends_with("bad.nds") {

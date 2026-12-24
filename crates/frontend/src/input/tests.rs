@@ -316,12 +316,16 @@ fn given_a_new_keys_when_asked_then_it_says_whether_release_is_reported() {
 }
 
 #[test]
-fn given_the_key_table_when_each_key_is_indexed_then_it_finds_its_own_slot() {
-    let misplaced: Vec<usize> = KEYS
-        .iter()
-        .enumerate()
-        .filter(|(slot, key)| key.index() != *slot)
-        .map(|(slot, _)| slot)
-        .collect();
-    assert_eq!(misplaced, Vec::<usize>::new());
+fn given_keys_of_the_users_own_when_pressed_then_they_hold_what_they_were_given() {
+    let mut own = Bindings::default();
+    own.set(Control::Right, Some(KeyCode::Char('d')));
+    own.set(Control::Lid, None);
+    let mut keys = Keys::new(true).with_bindings(own);
+    keys.handle(&press(KeyCode::Char('D')));
+    keys.handle(&press(KeyCode::Char('`')));
+    assert_eq!(keys.buttons(), Buttons::RIGHT);
+    assert!(!keys.hinge_closed());
+    keys.handle(&release(KeyCode::Char('d')));
+    keys.handle(&press(KeyCode::Right));
+    assert_eq!(keys.buttons(), Buttons::empty());
 }

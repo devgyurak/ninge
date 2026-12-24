@@ -136,3 +136,28 @@ fn given_a_host_without_sockets_when_a_datagram_is_sent_then_it_is_lost() {
     nat.exchange(&[sent(console(4000), FAR, b"ping")]);
     assert_eq!(nat.open(), (0, 0));
 }
+
+#[test]
+fn given_a_busy_port_when_another_has_an_answer_too_then_the_next_turn_is_its() {
+    let (mut nat, world) = pinged();
+    nat.exchange(&[sent(console(5000), FAR, b"ping")]);
+    flood(&world, 40);
+    let ports = |nat: &mut Nat<Shared<World>>| {
+        let mut ports: Vec<_> = arrived(&nat.exchange(&[]))
+            .iter()
+            .map(|(_, to, _)| to.port())
+            .collect();
+        ports.dedup();
+        ports
+    };
+    let turns = [ports(&mut nat), ports(&mut nat), ports(&mut nat)];
+    assert_eq!(turns, [[4000], [5000], [4000]]);
+}
+
+#[test]
+fn given_a_host_with_a_public_address_when_the_console_writes_to_it_then_nothing_leaves() {
+    let (mut nat, world) = router(None);
+    world.get().own = Some(*FAR.ip());
+    nat.exchange(&[sent(console(4000), FAR, b"ping")]);
+    assert_eq!(world.get().sockets, 0);
+}

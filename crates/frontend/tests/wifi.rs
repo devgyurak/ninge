@@ -97,6 +97,10 @@ impl Host for EchoHost {
         Ok(Echo::default())
     }
 
+    fn is_own(&mut self, _: Ipv4Addr) -> bool {
+        false
+    }
+
     fn look_up(&mut self, name: &str) -> Receiver<io::Result<Vec<Ipv4Addr>>> {
         assert_eq!(name, "echo.test");
         now(Ok(vec![*FAR.ip()]))

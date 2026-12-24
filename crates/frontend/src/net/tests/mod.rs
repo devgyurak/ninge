@@ -100,6 +100,8 @@ struct World {
     /// How many datagram sockets were opened, and whether opening one fails.
     sockets: usize,
     no_sockets: bool,
+    /// The host's own address.
+    own: Option<Ipv4Addr>,
     sent: Vec<(Vec<u8>, SocketAddrV4)>,
     /// Datagrams for whichever socket asks first.
     arriving: VecDeque<(Vec<u8>, SocketAddrV4)>,
@@ -122,6 +124,10 @@ impl Host for Shared<World> {
         }
         world.sockets += 1;
         Ok(self.clone())
+    }
+
+    fn is_own(&mut self, address: Ipv4Addr) -> bool {
+        self.get().own == Some(address)
     }
 
     fn look_up(&mut self, name: &str) -> Receiver<io::Result<Vec<Ipv4Addr>>> {

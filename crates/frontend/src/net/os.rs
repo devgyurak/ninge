@@ -66,6 +66,17 @@ impl Host for OsHost {
         Ok(socket)
     }
 
+    fn is_own(&mut self, address: Ipv4Addr) -> bool {
+        // Connecting a datagram socket sends nothing: the system only picks the address it would
+        // send from, which is the same one for the host itself.
+        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .and_then(|socket| {
+                socket.connect((address, 9))?;
+                socket.local_addr()
+            })
+            .is_ok_and(|from| from.ip() == address)
+    }
+
     fn look_up(&mut self, name: &str) -> Receiver<io::Result<Vec<Ipv4Addr>>> {
         // The dot at the end: the name is complete, and the host's search domains are not tried.
         let name = format!("{name}.");

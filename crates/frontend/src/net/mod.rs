@@ -17,7 +17,7 @@
 //!
 //! # What is let out
 //!
-//! A program reaches public addresses only ([`is_public`]): the host itself and the network it is
+//! A program reaches public addresses only ([`is_public`]), and not the host's own ([`Host::is_own`]): the host itself and the network it is
 //! in are not a game's business, and a program is not trusted more than a web page. Nothing from
 //! outside reaches the console unless the console wrote to it first.
 //!
@@ -82,6 +82,8 @@ pub trait Host {
     fn connect(&mut self, to: SocketAddrV4) -> Receiver<io::Result<Self::Stream>>;
     /// Opens a socket for datagrams on a port of the host's choice.
     fn datagrams(&mut self) -> io::Result<Self::Datagrams>;
+    /// Whether `address` is the host's own, which can be a public one.
+    fn is_own(&mut self, address: Ipv4Addr) -> bool;
     /// Begins to look up the IPv4 addresses of `name`.
     fn look_up(&mut self, name: &str) -> Receiver<io::Result<Vec<Ipv4Addr>>>;
 }
@@ -188,7 +190,7 @@ impl<H: Host> Nat<H> {
                     .send(&mut self.host, mac, from.port(), (to, server), data),
                 None => arriving.extend(self.names.ask(&mut self.host, mac, from, data)),
             }
-        } else if is_public(*to.ip()) {
+        } else if is_public(*to.ip()) && !self.host.is_own(*to.ip()) {
             self.udp
                 .send(&mut self.host, mac, from.port(), (to, to), data);
         }

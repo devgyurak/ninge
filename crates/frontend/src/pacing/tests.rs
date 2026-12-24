@@ -119,11 +119,16 @@ fn given_a_ring_near_its_target_when_a_frame_starts_then_the_next_is_an_eighth_o
 }
 
 #[test]
-fn given_a_ring_about_to_run_dry_when_a_frame_starts_then_the_next_is_due_at_once() {
-    let slowest_catch_up = FRAME_TIME - Duration::from_micros(3_125);
+fn given_a_ring_below_half_its_target_when_a_frame_starts_then_what_is_missing_is_made_up_for() {
+    // At half the target the ring is 25 ms off; 240 pairs less are 5 ms more.
+    let eighth = Duration::from_micros;
     assert_eq!(
-        [0, TARGET / 2 - 1, TARGET / 2].map(wait_at_fill),
-        [Duration::ZERO, Duration::ZERO, slowest_catch_up]
+        [TARGET / 2, TARGET / 2 - 240, 0].map(wait_at_fill),
+        [
+            FRAME_TIME - eighth(3_125),
+            FRAME_TIME - eighth(3_750) - Duration::from_millis(5),
+            Duration::ZERO
+        ]
     );
 }
 
@@ -324,6 +329,15 @@ fn given_a_device_that_takes_lumps_of_21_ms_when_frames_run_then_none_is_missed(
     let (shortest, longest, missed) = paced_run(1_024);
     assert!(
         shortest > 13_500 && longest < 20_000 && missed == 0,
+        "{shortest} to {longest} us, {missed} pairs missed"
+    );
+}
+
+#[test]
+fn given_a_device_that_takes_lumps_of_43_ms_when_frames_run_then_no_two_start_together() {
+    let (shortest, longest, missed) = paced_run(2_048);
+    assert!(
+        shortest > 7_000 && longest < 25_000 && missed == 0,
         "{shortest} to {longest} us, {missed} pairs missed"
     );
 }

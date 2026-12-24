@@ -32,9 +32,6 @@ pub const FRAME_TIME: Duration =
 /// device has just taken moves the next frame by a millisecond or so.
 const CORRECTION: i64 = 8;
 
-/// The most a frame's wait changes that way: a quarter of a frame.
-const MAX_CORRECTION: i64 = FRAME_NANOS / 4;
-
 /// [`FRAME_TIME`] in nanoseconds, to count with below zero.
 const FRAME_NANOS: i64 = FRAME_TIME.as_nanos() as i64;
 
@@ -139,10 +136,9 @@ impl Pacer for FramePacer {
 }
 
 /// Follows the audio ring: a frame every frame period, as [`FramePacer`], corrected a little by how
-/// far the ring was from `target` pairs when the frame started ([`CORRECTION`]). Two cases do not
-/// wait for that: a ring below half its target is about to run dry, so the next frame is due at once,
-/// and what a ring holds beyond a frame above its target is waited out. The wait is capped at
-/// [`MAX_AUDIO_WAIT`].
+/// far the ring was from `target` pairs when the frame started ([`CORRECTION`]). Two distances are made
+/// up for in full: what the ring lacks to half its target, as it is about to run dry, and what it
+/// holds beyond a frame above its target. The wait is capped at [`MAX_AUDIO_WAIT`].
 ///
 /// `level` reads the ring, so a test gives it a fake.
 #[derive(Clone, Debug)]
@@ -184,11 +180,9 @@ impl<F: Fn() -> Level> AudioPacer<F> {
         // Pair counts are far below i64's range, and a second has 10^9 nanoseconds.
         let nanos = |pairs: i64| pairs.saturating_mul(1_000_000_000) / i64::from(self.device_hz);
         let excess = nanos(fill as i64 - self.target as i64);
-        if fill < self.target / 2 {
-            return -FRAME_NANOS;
-        }
-        let far = (excess - FRAME_NANOS).max(0);
-        (excess / CORRECTION).clamp(-MAX_CORRECTION, MAX_CORRECTION) + far
+        let near_dry = (excess + nanos(self.target as i64 / 2)).min(0);
+        let far_above = (excess - FRAME_NANOS).max(0);
+        excess / CORRECTION + near_dry + far_above
     }
 }
 

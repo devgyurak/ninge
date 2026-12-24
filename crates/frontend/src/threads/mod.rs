@@ -115,7 +115,7 @@ pub struct Pace<'a, P, S> {
 /// the run) a turn runs no frame
 /// and pushes no audio, so the device plays out what it has and falls silent. It publishes a
 /// snapshot only when an event came in (the pause itself, a resize), and waits [`PAUSED_POLL`]
-/// whatever the pacer says: an audio pacer sees an empty ring and would ask for the next frame at
+/// whatever the pacer says: the last frame's time is long over, so it would ask for the next one at
 /// once. A paused turn is not a frame, so the pacer and the sink are not told one started: to a
 /// pacer the whole pause is one long gap between two frames, which never alone makes it give a
 /// device up. The turn the pause begins writes the save file if anything is pending
@@ -161,10 +161,11 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             continue;
         }
         if std::mem::take(&mut was_stopped) {
+            // Fills the ring again, before the pacer looks at how full it is.
+            pace.sink.resumed();
             // This turn began paused, so its start was not announced above.
             pace.pacer.frame_started(now());
             pace.sink.frame_started();
-            pace.sink.resumed();
         }
         app.step();
         if let Some(cycles) = app.frame_cycles() {

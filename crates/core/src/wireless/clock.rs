@@ -120,8 +120,13 @@ impl Clock {
 impl Wireless {
     /// W_US_COUNT at master time `now`: its registers hold it only while it stands.
     fn count(&self, now: u64) -> u64 {
+        self.count_at(microseconds_at(now))
+    }
+
+    /// W_US_COUNT at microsecond `time`.
+    pub(super) fn count_at(&self, time: u64) -> u64 {
         match self.clock.running {
-            Some(running) => microseconds_at(now).wrapping_add(running.offset),
+            Some(running) => time.wrapping_add(running.offset),
             None => self.wide(W_US_COUNT),
         }
     }
@@ -153,6 +158,7 @@ impl Wireless {
                 let count = self.count(now) & !(0xFFFF << shift) | u64::from(value) << shift;
                 self.set_count(count, now);
             }
+            // TODO(hw-unverified): what goes on meanwhile (`wireless.md`, "Unverified").
             W_US_COMPARE => self.clock.blocked = value & COMPARE_BLOCK != 0,
             W_US_COMPARECNT if value & COMPARE_FORCE != 0 => self.beacon(microseconds_at(now)),
             W_BEACON_COUNT | W_PRE_BEACON => self.plan_pre_beacon(microseconds_at(now)),
@@ -191,6 +197,7 @@ impl Wireless {
     }
 
     /// Finds the time before the next beacon; one that is past already does not come.
+    // TODO(hw-unverified): that it does not (`wireless.md`, "Unverified").
     fn plan_pre_beacon(&mut self, time: u64) {
         let ticks = u64::from(self.get(W_BEACON_COUNT));
         let early = u64::from(self.get(W_PRE_BEACON));

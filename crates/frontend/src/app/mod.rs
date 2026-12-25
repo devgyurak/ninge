@@ -66,6 +66,7 @@ use crate::record::Recorder;
 use crate::render::Snapshot;
 use crate::savefile::SaveFile;
 use crate::source::Source;
+use crate::speed::GameSpeed;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use ninge_core::cart::SaveType;
 use ninge_core::{Input, Machine, Screen};
@@ -171,7 +172,7 @@ pub fn map_event(event: &Event) -> Action {
     }
 }
 
-/// Frames the panel shows the volume for after a change: about two seconds.
+/// Frames at the normal speed the panel shows the volume for after a change: about two seconds.
 pub const VOLUME_SHOWN_FRAMES: u32 = 120;
 
 /// Fills `dst` with the pixels of a screen as shown: `src` unchanged while its backlight is on,
@@ -232,6 +233,10 @@ pub struct App {
     volume: Volume,
     /// Frames the panel still shows the volume for.
     volume_shown: u32,
+    /// How fast the machine runs.
+    speed: GameSpeed,
+    /// The speed fast forward goes to: the last that was not the normal one.
+    fast: GameSpeed,
 }
 
 impl App {
@@ -262,6 +267,8 @@ impl App {
             executor: FrameExecutor::sequential(),
             volume: Volume::FULL,
             volume_shown: 0,
+            speed: GameSpeed::NORMAL,
+            fast: GameSpeed::DOUBLE,
         }
     }
 
@@ -280,9 +287,31 @@ impl App {
 
     /// Takes a gamepad event.
     pub fn apply_pad(&mut self, event: PadEvent) {
-        if self.pad.handle(event) == Some(Control::Lid) {
+        let pressed = self.pad.handle(event);
+        // The keyboard toggles its lid itself.
+        if pressed == Some(Control::Lid) {
             self.keys.toggle_lid();
         }
+        self.change_speed(pressed);
+    }
+
+    /// Changes the speed if `pressed` is one of its controls.
+    fn change_speed(&mut self, pressed: Option<Control>) {
+        self.speed = match pressed {
+            Some(Control::Slower) => self.speed.slower(),
+            Some(Control::Faster) => self.speed.faster(),
+            Some(Control::FastForward) if self.speed == GameSpeed::NORMAL => self.fast,
+            Some(Control::FastForward) => GameSpeed::NORMAL,
+            _ => return,
+        };
+        if self.speed != GameSpeed::NORMAL {
+            self.fast = self.speed;
+        }
+    }
+
+    /// How fast the machine is to run.
+    pub fn speed(&self) -> GameSpeed {
+        self.speed
     }
 
     /// Takes the user's own keys and gamepad buttons instead of the default ones.
@@ -424,7 +453,8 @@ impl App {
         match action {
             Action::Quit => self.quit = true,
             Action::Key(key) => {
-                self.keys.handle(&key);
+                let pressed = self.keys.handle(&key);
+                self.change_speed(pressed);
                 self.cursor.handle(&key);
             }
             Action::Mouse(mouse) => {
@@ -451,7 +481,7 @@ impl App {
             Action::FocusGained => self.focused = true,
             Action::Volume(percent) => {
                 self.volume = self.volume.changed(percent);
-                self.volume_shown = VOLUME_SHOWN_FRAMES;
+                self.volume_shown = VOLUME_SHOWN_FRAMES * self.speed.percent() / 100;
             }
             Action::Break => self.broken = true,
             Action::Resume => self.broken = false,
@@ -585,6 +615,7 @@ impl App {
         snapshot.paused = self.paused();
         snapshot.network = self.network_status();
         snapshot.threads_3d = self.executor.threads();
+        snapshot.game_speed = self.speed;
         snapshot.volume = (self.volume_shown > 0).then_some(self.volume);
         let shown = Shown::of(self.areas.is_some(), self.panel);
         snapshot

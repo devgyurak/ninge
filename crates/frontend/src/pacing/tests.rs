@@ -369,3 +369,88 @@ fn given_sleeps_that_end_late_when_a_wait_is_taken_in_steps_then_it_ends_within_
     assert!(sleeps < 10, "{sleeps}");
     assert_eq!(stepped(Duration::ZERO), (Duration::ZERO, 0));
 }
+
+/// How long after the first frame's start, at `now`, the next is due at `speed`.
+fn wait_at_speed(mut pacing: impl Pacer, speed: GameSpeed, now: Instant) -> Duration {
+    pacing.frame_started(now);
+    pacing.set_speed(speed);
+    pacing.frame_ran(FRAME_CYCLES);
+    let first = pacing.remaining(now);
+    // The next frame is timed at that speed too, before it is known how long it is.
+    pacing.frame_started(now + first);
+    let second = pacing.remaining(now + first);
+    // The clock may count in steps of some nanoseconds.
+    assert!(
+        second.abs_diff(first) < Duration::from_micros(1),
+        "{second:?}"
+    );
+    first
+}
+
+#[test]
+fn given_a_speed_when_frames_are_paced_then_each_lasts_as_much_shorter_or_longer() {
+    let double = GameSpeed::DOUBLE;
+    let half = GameSpeed::NORMAL.slower();
+    let ring = ring(TARGET, 0);
+    let now = Instant::now();
+    let frame = |speed| wait_at_speed(FramePacer::new(now), speed, now);
+    let audio = |speed| wait_at_speed(audio_pacer(&ring), speed, now);
+    // The clock may count in steps of some nanoseconds: 8.35 ms, and 33.43.
+    let close = |waits: [Duration; 2]| waits.map(|wait| wait.as_micros() / 10);
+    assert_eq!(close([double, half].map(frame)), [835, 3_343]);
+    assert_eq!(close([double, half].map(audio)), [835, 3_343]);
+}
+
+#[test]
+fn given_a_speed_when_the_device_fails_then_the_run_keeps_it() {
+    let ring = ring(TARGET, 0);
+    let failed = Arc::new(AtomicBool::new(false));
+    let now = Instant::now();
+    let mut pacing = Pacing::audio(audio_pacer(&ring), Arc::clone(&failed), now);
+    pacing.frame_started(now);
+    pacing.set_speed(GameSpeed::DOUBLE);
+    failed.store(true, Ordering::Release);
+    pacing.frame_started(now);
+    assert_eq!(
+        (pacing.feeds_audio(), pacing.remaining(now)),
+        (false, FRAME_TIME / 2)
+    );
+}
+
+#[test]
+fn given_a_long_sleep_when_frames_then_come_fast_then_the_device_has_time_to_call_again() {
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let mut watch = StallWatch::new(start);
+    // The device had not called for some frames when a minute of sleep began. Then a frame comes every
+    // 4 ms, and no pull for 80 ms.
+    let before = [0, 4, 8, 12].map(|at| watch.stalled(1, start + ms(at)));
+    let woke = start + ms(60_000);
+    let early: Vec<bool> = (0..20)
+        .map(|n| watch.stalled(1, woke + ms(4 * n)))
+        .collect();
+    assert_eq!((before, early), ([false; 4], vec![false; 20]));
+    assert!(watch.stalled(1, woke + ms(100)));
+}
+
+/// How long 60 frames take at four times the speed when every fourth costs `heavy` and the rest
+/// nothing.
+fn uneven_run(heavy: Duration) -> Duration {
+    let start = Instant::now();
+    let mut pacer = FramePacer::new(start);
+    pacer.set_speed(GameSpeed::DOUBLE.faster().faster());
+    let mut now = start;
+    (0..60).for_each(|n| {
+        pacer.frame_started(now);
+        now += heavy * u32::from(n % 4 == 0);
+        now += pacer.remaining(now);
+    });
+    now - start
+}
+
+#[test]
+fn given_a_fast_run_with_heavy_frames_when_the_light_ones_follow_then_they_make_up_for_them() {
+    // 60 frames of 4.2 ms are 251; a heavy one takes nearly three of them.
+    let took = uneven_run(Duration::from_millis(12));
+    assert!(took < Duration::from_millis(256), "{took:?}");
+}

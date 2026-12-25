@@ -14,6 +14,7 @@ pub mod sink;
 pub mod volume;
 
 use crate::pacing::{AudioPacer, FRAME_TIME, Level, Pacing};
+use crate::speed::GameSpeed;
 use ring::AudioRing;
 use sink::{AudioSink, NoAudio, RingSink};
 use std::sync::Arc;
@@ -69,6 +70,13 @@ impl AudioSink for Sink {
         match self {
             Self::Ring(sink) => sink.set_volume(volume),
             Self::None(sink) => sink.set_volume(volume),
+        }
+    }
+
+    fn set_speed(&mut self, asked: GameSpeed, reached: Option<f64>) {
+        match self {
+            Self::Ring(sink) => sink.set_speed(asked, reached),
+            Self::None(sink) => sink.set_speed(asked, reached),
         }
     }
 

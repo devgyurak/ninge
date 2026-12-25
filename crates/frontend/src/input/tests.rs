@@ -29,14 +29,18 @@ fn repeat(code: KeyCode) -> KeyEvent {
 /// Keys on a terminal that reports release, with `events` taken in order.
 fn reported(events: &[KeyEvent]) -> Keys {
     let mut keys = Keys::new(true);
-    events.iter().for_each(|e| keys.handle(e));
+    events.iter().for_each(|e| {
+        keys.handle(e);
+    });
     keys
 }
 
 /// Keys on a terminal that does not report release, with `events` taken in order.
 fn legacy(events: &[KeyEvent]) -> Keys {
     let mut keys = Keys::new(false);
-    events.iter().for_each(|e| keys.handle(e));
+    events.iter().for_each(|e| {
+        keys.handle(e);
+    });
     keys
 }
 
@@ -328,4 +332,12 @@ fn given_keys_of_the_users_own_when_pressed_then_they_hold_what_they_were_given(
     keys.handle(&release(KeyCode::Char('d')));
     keys.handle(&press(KeyCode::Right));
     assert_eq!(keys.buttons(), Buttons::empty());
+}
+
+#[test]
+fn given_a_held_key_when_it_repeats_as_a_press_then_only_the_first_says_it_went_down() {
+    let mut keys = Keys::new(false);
+    let bracket = press(KeyCode::Char(']'));
+    let said = [keys.handle(&bracket), keys.handle(&bracket)];
+    assert_eq!(said, [Some(Control::Faster), None]);
 }

@@ -1235,3 +1235,59 @@ fn given_the_volumes_keys_when_mapping_then_a_press_or_a_repeat_changes_it_and_a
     assert_eq!(changes, [-5, 5, 5].map(Action::Volume));
     assert!(others.iter().all(|action| matches!(action, Action::Key(_))));
 }
+
+// -------------------------------------------------------------------------------- speed
+
+/// The speeds in percent after each of `keys` is pressed and let go.
+fn speeds_after(app: &mut App, keys: &str) -> Vec<u32> {
+    keys.chars()
+        .map(|c| {
+            app.apply(key_action(KeyCode::Char(c), KeyEventKind::Press));
+            app.apply(key_action(KeyCode::Char(c), KeyEventKind::Release));
+            app.speed().percent()
+        })
+        .collect()
+}
+
+#[test]
+fn given_the_speed_keys_when_pressed_then_the_speed_steps_and_fast_forward_goes_back_and_forth() {
+    let mut app = App::new(size()).with_key_release(true);
+    assert_eq!(speeds_after(&mut app, "\\\\]"), [200, 100, 150]);
+    assert_eq!(speeds_after(&mut app, "\\\\["), [100, 150, 100]);
+    // Slow motion is a speed to come back to as well.
+    assert_eq!(speeds_after(&mut app, "[\\\\"), [50, 100, 50]);
+}
+
+#[test]
+fn given_a_button_for_fast_forward_when_it_goes_down_then_the_snapshot_has_the_speed() {
+    let mut own = Controls::default();
+    own.pad
+        .set(Control::FastForward, Some(gilrs::Button::RightTrigger2));
+    let mut app = App::new(size()).with_controls(own);
+    app.apply_pad(PadEvent::Button(gilrs::Button::RightTrigger2, true));
+    app.apply_pad(PadEvent::Button(gilrs::Button::RightTrigger2, false));
+    let mut snapshot = Snapshot::default();
+    app.fill(&mut snapshot);
+    assert_eq!(snapshot.game_speed, GameSpeed::DOUBLE);
+}
+
+/// How many frames the panel says the volume for after a change once `keys` were pressed.
+fn frames_volume_is_shown(keys: &str) -> usize {
+    let mut app = App::new(size()).with_key_release(true);
+    speeds_after(&mut app, keys);
+    app.apply(press(KeyCode::Char('-')));
+    let mut snapshot = Snapshot::default();
+    (0..1_000)
+        .take_while(|_| {
+            app.fill(&mut snapshot);
+            app.step();
+            snapshot.volume.is_some()
+        })
+        .count()
+}
+
+#[test]
+fn given_a_speed_when_the_volume_changes_then_the_panel_says_it_for_as_long_as_at_the_normal_one() {
+    let frames = ["", "\\", "["].map(frames_volume_is_shown);
+    assert_eq!(frames, [120, 240, 60]);
+}

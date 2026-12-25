@@ -194,3 +194,15 @@ proptest! {
         prop_assert!((produced as f64 - ideal).abs() <= 1.0);
     }
 }
+
+#[test]
+fn given_a_speed_when_sound_is_resampled_then_it_is_that_many_times_shorter() {
+    let pairs = [500, 1_000, 2_000, 4_000].map(|speed| {
+        let mut resampler = Resampler::new(48_000, 1, 48_000);
+        resampler.set_speed(speed);
+        let mut out = Vec::new();
+        resampler.process(&[7; 2 * 1_200], &mut out);
+        out.len() / 2
+    });
+    assert_eq!(pairs, [2_400, 1_200, 600, 300]);
+}

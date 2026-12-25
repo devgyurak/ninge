@@ -50,10 +50,16 @@ pub enum Control {
     Mic,
     /// The lid: a press toggles it.
     Lid,
+    /// Runs the machine slower.
+    Slower,
+    /// Runs the machine faster.
+    Faster,
+    /// Goes from the normal speed to the last other one, and back.
+    FastForward,
 }
 
 /// How many controls there are.
-pub const COUNT: usize = 14;
+pub const COUNT: usize = 17;
 
 impl Control {
     /// Every control, in the order of the enum.
@@ -72,6 +78,9 @@ impl Control {
         Self::Select,
         Self::Mic,
         Self::Lid,
+        Self::Slower,
+        Self::Faster,
+        Self::FastForward,
     ];
 
     /// The control's place in [`Control::ALL`].
@@ -79,7 +88,7 @@ impl Control {
         self as usize
     }
 
-    /// The console button it stands for, none for the microphone and the lid.
+    /// The console button it stands for, none for what is no button.
     pub const fn button(self) -> Buttons {
         match self {
             Self::Up => Buttons::UP,
@@ -94,7 +103,9 @@ impl Control {
             Self::R => Buttons::R,
             Self::Start => Buttons::START,
             Self::Select => Buttons::SELECT,
-            Self::Mic | Self::Lid => Buttons::empty(),
+            Self::Mic | Self::Lid | Self::Slower | Self::Faster | Self::FastForward => {
+                Buttons::empty()
+            }
         }
     }
 
@@ -115,6 +126,9 @@ impl Control {
             Self::Select => "Select",
             Self::Mic => "Microphone",
             Self::Lid => "Lid",
+            Self::Slower => "Slower",
+            Self::Faster => "Faster",
+            Self::FastForward => "Fast forward",
         }
     }
 }
@@ -152,7 +166,8 @@ impl<T: Copy + PartialEq> Bindings<T> {
 }
 
 /// The keys: the arrows are the D-pad, `X` A, `Z` B, `S` X, `A` Y, `Q` L, `W` R, Enter Start,
-/// Backspace Select, `M` the microphone and the grave accent the lid (#44).
+/// Backspace Select, `M` the microphone and the grave accent the lid (#44). `[` and `]` are slower and
+/// faster, and `\` fast forward.
 impl Default for Bindings<KeyCode> {
     fn default() -> Self {
         Self(
@@ -171,6 +186,9 @@ impl Default for Bindings<KeyCode> {
                 KeyCode::Backspace,
                 KeyCode::Char('m'),
                 KeyCode::Char('`'),
+                KeyCode::Char('['),
+                KeyCode::Char(']'),
+                KeyCode::Char('\\'),
             ]
             .map(Some),
         )
@@ -178,8 +196,8 @@ impl Default for Bindings<KeyCode> {
 }
 
 /// The gamepad's buttons. The face buttons go by position, not by label, so the layout feels like the
-/// console's whatever the pad's own markings are: East is A, South B, North X, West Y (#44). No button
-/// is the microphone or the lid.
+/// console's whatever the pad's own markings are: East is A, South B, North X, West Y (#44). The
+/// microphone, the lid and the speed have no button.
 impl Default for Bindings<Button> {
     fn default() -> Self {
         Self([
@@ -195,6 +213,9 @@ impl Default for Bindings<Button> {
             Some(Button::RightTrigger),
             Some(Button::Start),
             Some(Button::Select),
+            None,
+            None,
+            None,
             None,
             None,
         ])

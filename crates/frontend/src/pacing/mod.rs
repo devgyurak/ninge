@@ -17,6 +17,7 @@
 //! Pacing changes wall-clock time only. What the machine computes, when input is applied (at
 //! frame boundaries) and what a savestate holds do not depend on it.
 
+use crate::speed::GameSpeed;
 use ninge_core::{FRAME_CYCLES, MASTER_CLOCK_HZ};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,9 +46,13 @@ pub const MAX_AUDIO_WAIT: Duration = FRAME_TIME.saturating_mul(2);
 pub const STALL_LIMIT: Duration = Duration::from_millis(250);
 
 /// How many frame starts in a row must see no pull before the device counts as stopped, besides
-/// [`STALL_LIMIT`] passing. One long pause of the whole process (a laptop waking from sleep, a
+/// [`STALL_LIMIT`] passing, and for how long they must see none ([`STALL_SEEN`]). One long pause of the whole process (a laptop waking from sleep, a
 /// debugger) is one frame start, so it never alone condemns a device.
 pub const STALL_FRAMES: u32 = 3;
+
+/// How long frame starts must see no pull before the device counts as stopped. At four times the
+/// speed [`STALL_FRAMES`] of them pass in less time than a device that has just woken needs to call.
+const STALL_SEEN: Duration = Duration::from_millis(100);
 
 /// What the pacer reads of the audio ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +73,9 @@ pub trait Pacer {
     /// "Writing VCOUNT"). A longer frame made more sound, so a pacer that follows sound waits longer too.
     fn frame_ran(&mut self, _cycles: u64) {}
 
+    /// Runs the machine at `speed` from the running frame on.
+    fn set_speed(&mut self, _speed: GameSpeed) {}
+
     /// How long to wait, at `now`, before the next frame; zero when it is already due.
     fn remaining(&self, now: Instant) -> Duration;
 
@@ -87,12 +95,15 @@ pub fn machine_time(cycles: u64) -> Duration {
 /// One frame every [`FRAME_TIME`], or in the time the machine's frame took when that is known
 /// ([`Pacer::frame_ran`]). A frame is timed from when it was due, not from when it started, so a wait
 /// that ends a little late does not slow the run. One that starts a whole frame late or more is not
-/// made up for: the rate never catches up in a burst.
+/// made up for: the rate never catches up in a burst that shows. Above the normal speed that is still a
+/// frame at the normal one, since frames there are short, and some of them take much longer than others.
 #[derive(Clone, Copy, Debug)]
 pub struct FramePacer {
     /// When the running frame was due, or started if it was far too late.
     due: Instant,
     deadline: Instant,
+    /// How fast the machine's time passes.
+    speed: GameSpeed,
 }
 
 impl FramePacer {
@@ -101,11 +112,14 @@ impl FramePacer {
         Self {
             due: now,
             deadline: now,
+            speed: GameSpeed::NORMAL,
         }
     }
 
-    /// The next frame is due `period` after this one was, and `correction` nanoseconds later.
+    /// The next frame is due `period` of the machine's time after this one was, and `correction`
+    /// nanoseconds later.
     fn plan(&mut self, period: Duration, correction: i64) {
+        let period = self.speed.lasts(period);
         let shift = Duration::from_nanos(correction.unsigned_abs());
         self.deadline = if correction < 0 {
             self.due + period.saturating_sub(shift)
@@ -119,13 +133,17 @@ impl Pacer for FramePacer {
     fn frame_started(&mut self, now: Instant) {
         let on_time = now
             .checked_duration_since(self.deadline)
-            .is_some_and(|late| late < FRAME_TIME);
+            .is_some_and(|late| late < self.speed.lasts(FRAME_TIME).max(FRAME_TIME));
         self.due = if on_time { self.deadline } else { now };
         self.plan(FRAME_TIME, 0);
     }
 
     fn frame_ran(&mut self, cycles: u64) {
         self.plan(machine_time(cycles), 0);
+    }
+
+    fn set_speed(&mut self, speed: GameSpeed) {
+        self.speed = speed;
     }
 
     /// The time left until the deadline, or zero once it has passed. Zero still lets the caller
@@ -138,7 +156,8 @@ impl Pacer for FramePacer {
 /// Follows the audio ring: a frame every frame period, as [`FramePacer`], corrected a little by how
 /// far the ring was from `target` pairs when the frame started ([`CORRECTION`]). Two distances are made
 /// up for in full: what the ring lacks to half its target, as it is about to run dry, and what it
-/// holds beyond a frame above its target. The wait is capped at [`MAX_AUDIO_WAIT`].
+/// holds beyond a frame above its target. The wait is capped at [`MAX_AUDIO_WAIT`], or at as much
+/// longer as the machine runs slower.
 ///
 /// `level` reads the ring, so a test gives it a fake.
 #[derive(Clone, Debug)]
@@ -200,10 +219,17 @@ impl<F: Fn() -> Level> Pacer for AudioPacer<F> {
         }
     }
 
+    fn set_speed(&mut self, speed: GameSpeed) {
+        if let Some(frames) = &mut self.frames {
+            frames.set_speed(speed);
+        }
+    }
+
     fn remaining(&self, now: Instant) -> Duration {
-        self.frames
-            .map_or(Duration::ZERO, |frames| frames.remaining(now))
-            .min(MAX_AUDIO_WAIT)
+        self.frames.map_or(Duration::ZERO, |frames| {
+            let longest = frames.speed.lasts(MAX_AUDIO_WAIT).max(MAX_AUDIO_WAIT);
+            frames.remaining(now).min(longest)
+        })
     }
 
     fn feeds_audio(&self) -> bool {
@@ -212,7 +238,8 @@ impl<F: Fn() -> Level> Pacer for AudioPacer<F> {
 }
 
 /// Notices a device that stopped pulling: seen once a frame, the count of pairs it has asked for
-/// has not grown for [`STALL_FRAMES`] frame starts in a row and longer than [`STALL_LIMIT`].
+/// has not grown for [`STALL_FRAMES`] frame starts in a row, for [`STALL_SEEN`] of them, and longer
+/// than [`STALL_LIMIT`].
 ///
 /// It watches what the device does, not how full the ring is: an emulator that runs slower than
 /// real time leaves the fill where it was while the device keeps calling back.
@@ -221,6 +248,10 @@ struct StallWatch {
     last_pulled: Option<u64>,
     last_progress: Instant,
     idle_frames: u32,
+    /// The first of those frame starts.
+    idle_since: Instant,
+    /// The last frame start.
+    seen: Instant,
 }
 
 impl StallWatch {
@@ -229,12 +260,22 @@ impl StallWatch {
             last_pulled: None,
             last_progress: now,
             idle_frames: 0,
+            idle_since: now,
+            seen: now,
         }
     }
 
     /// Notes that the device had asked for `pulled` pairs at `now`; true once it has stopped.
     fn stalled(&mut self, pulled: u64, now: Instant) -> bool {
+        // After a long gap the whole process may have slept, and what was seen before it tells nothing.
+        if now.saturating_duration_since(self.seen) >= STALL_SEEN {
+            self.idle_frames = 0;
+        }
+        self.seen = now;
         if self.last_pulled == Some(pulled) {
+            if self.idle_frames == 0 {
+                self.idle_since = now;
+            }
             self.idle_frames += 1;
         } else {
             self.idle_frames = 0;
@@ -243,6 +284,7 @@ impl StallWatch {
         self.last_pulled = Some(pulled);
         self.idle_frames >= STALL_FRAMES
             && now.saturating_duration_since(self.last_progress) > STALL_LIMIT
+            && now.saturating_duration_since(self.idle_since) >= STALL_SEEN
     }
 }
 
@@ -296,7 +338,12 @@ impl<F: Fn() -> Level> Pacer for Pacing<F> {
             // `stalled` runs every frame, even after `failed`, so its record stays current.
             let stalled = watch.stalled(pacer.level().pulled, now);
             if failed.load(Ordering::Acquire) || stalled {
-                self.0 = Mode::Frame(FramePacer::new(now));
+                let speed = pacer
+                    .frames
+                    .map_or(GameSpeed::NORMAL, |frames| frames.speed);
+                let mut frames = FramePacer::new(now);
+                frames.set_speed(speed);
+                self.0 = Mode::Frame(frames);
             }
         }
         match &mut self.0 {
@@ -309,6 +356,13 @@ impl<F: Fn() -> Level> Pacer for Pacing<F> {
         match &mut self.0 {
             Mode::Audio { pacer, .. } => pacer.frame_ran(cycles),
             Mode::Frame(pacer) => pacer.frame_ran(cycles),
+        }
+    }
+
+    fn set_speed(&mut self, speed: GameSpeed) {
+        match &mut self.0 {
+            Mode::Audio { pacer, .. } => pacer.set_speed(speed),
+            Mode::Frame(pacer) => pacer.set_speed(speed),
         }
     }
 

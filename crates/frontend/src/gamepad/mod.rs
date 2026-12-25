@@ -41,7 +41,7 @@ pub fn translate(event: &EventType) -> Option<PadEvent> {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pad {
     /// Whether each control's button is held, a bit each in the order of [`Control::ALL`].
-    held: u16,
+    held: u32,
     /// The left stick, each axis -1 to 1.
     stick: (f32, f32),
     /// Which button stands for what.

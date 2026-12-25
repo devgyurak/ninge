@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::pacing::Pacer;
+use crate::speed::Reached;
 use std::time::Duration;
 
 /// How many pairs a run's sink makes of 200 frames of sound when every frame starts with `fill`
@@ -116,4 +117,111 @@ fn given_a_device_that_ran_dry_when_the_sink_is_asked_then_it_tells_how_much_sou
     ring.pop_into(&mut [0; 960]);
     assert_eq!(sink.missed(), Duration::from_millis(10));
     assert_eq!(Sink::None(NoAudio).missed(), Duration::ZERO);
+}
+
+/// What a run came to.
+#[derive(Debug, PartialEq)]
+struct Ran {
+    /// The machine's speed in percent.
+    percent: u128,
+    /// The pairs the device missed after the first second.
+    missed: u64,
+    /// The least and the most times as fast as it was made the sound was played after that, in percent.
+    played: (usize, usize),
+}
+
+/// Runs ten seconds at `speed` with a sink and a pacer on one ring, on a host that takes `cost` for
+/// each frame. The device takes `lump` pairs at a time.
+fn run_at(speed: GameSpeed, cost: Duration, lump: u32) -> Ran {
+    let output = device_output();
+    let ring = Arc::clone(&output.0);
+    prefill(&ring, target_pairs(48_000));
+    let start = Instant::now();
+    let (mut pacing, mut sink) = paced(Some(output), start);
+    let mut reached = Reached::new(speed);
+    let lump_time = Duration::from_secs(1) * lump / 48_000;
+    let (mut now, mut lumps, mut early) = (Duration::ZERO, 0, 0);
+    let (mut machine, mut made) = (Duration::ZERO, Vec::new());
+    while now < Duration::from_secs(10) {
+        pacing.frame_started(start + now);
+        sink.frame_started();
+        pacing.set_speed(speed);
+        reached.frame_started(start + now, FRAME_TIME, cost, speed);
+        sink.set_speed(speed, reached.limited_to());
+        now += cost;
+        while lump_time * (lumps + 1) <= now {
+            lumps += 1;
+            ring.pop_into(&mut vec![0; lump as usize * 2]);
+        }
+        pacing.frame_ran(ninge_core::FRAME_CYCLES);
+        let before = ring.fill();
+        sink.push(&[0; 547 * 2]);
+        machine += FRAME_TIME;
+        if now < Duration::from_secs(1) {
+            early = ring.underruns();
+        } else {
+            made.push(ring.fill() - before);
+        }
+        now += pacing.remaining(start + now);
+    }
+    // A frame's 547 pairs are 802 of the device's at the normal speed.
+    let percent = |pairs: Option<&usize>| 80_200 / pairs.expect("frames");
+    Ran {
+        percent: machine.as_micros() * 100 / now.as_micros(),
+        missed: ring.underruns() - early,
+        played: (percent(made.iter().max()), percent(made.iter().min())),
+    }
+}
+
+/// The runs of `rows`, each a speed, a frame's cost in microseconds and a lump, that miss sound, do not
+/// run at between the two speeds in percent, or play their sound at speeds further apart than a part
+/// of `steady`.
+fn bad_runs(
+    rows: &[(GameSpeed, u64, u32, (u128, u128))],
+    steady: usize,
+) -> Vec<(GameSpeed, u64, u32, Ran)> {
+    rows.iter()
+        .map(|(speed, cost, lump, wanted)| {
+            let ran = run_at(*speed, Duration::from_micros(*cost), *lump);
+            (*speed, *cost, *lump, wanted, ran)
+        })
+        .filter(|(_, _, _, wanted, ran)| {
+            let (low, high) = ran.played;
+            let even = high - low <= low / steady + 1;
+            !(wanted.0..=wanted.1).contains(&ran.percent) || ran.missed > 0 || !even
+        })
+        .map(|(speed, cost, lump, _, ran)| (speed, cost, lump, ran))
+        .collect()
+}
+
+const FASTEST: GameSpeed = GameSpeed::DOUBLE.faster().faster();
+
+#[test]
+fn given_a_host_that_is_fast_enough_when_a_speed_is_asked_for_then_it_is_kept_without_gaps() {
+    let half = GameSpeed::NORMAL.slower();
+    let rows = [
+        (half, 4_000, 512, (49, 51)),
+        (GameSpeed::NORMAL, 4_000, 512, (99, 101)),
+        (GameSpeed::DOUBLE, 4_000, 512, (197, 203)),
+        (GameSpeed::DOUBLE, 4_000, 2_048, (197, 203)),
+        (FASTEST, 2_000, 512, (394, 406)),
+        (FASTEST, 2_000, 2_048, (394, 406)),
+    ];
+    assert_eq!(bad_runs(&rows, 50), vec![]);
+}
+
+#[test]
+fn given_a_host_that_is_too_slow_for_the_speed_when_it_runs_then_the_sound_has_no_gaps() {
+    let triple = GameSpeed::DOUBLE.faster();
+    // 16.7 ms of the machine in every 6, 11 or 15 are all the host can do.
+    let rows = [
+        (FASTEST, 6_000, 512, (278, 278)),
+        (FASTEST, 6_000, 2_048, (278, 278)),
+        (FASTEST, 11_000, 512, (151, 152)),
+        (FASTEST, 11_000, 2_048, (151, 152)),
+        (triple, 15_000, 512, (111, 111)),
+        (FASTEST, 15_000, 1_024, (111, 111)),
+        (FASTEST, 15_000, 2_048, (111, 111)),
+    ];
+    assert_eq!(bad_runs(&rows, 20), vec![]);
 }

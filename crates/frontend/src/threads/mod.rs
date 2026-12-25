@@ -20,7 +20,7 @@ use crate::handoff::Handoff;
 use crate::layout::TermSize;
 use crate::pacing::{FRAME_TIME, Pacer, machine_time};
 use crate::render::{Renderer, Snapshot};
-use crate::speed::Meter;
+use crate::speed::{Meter, Reached};
 use crate::transfer::ShmSink;
 use anyhow::Context as _;
 use crossterm::event::Event;
@@ -105,6 +105,10 @@ pub struct Pace<'a, P, S> {
     pub sink: &'a mut S,
 }
 
+/// The shortest time between two pictures while the machine runs faster than normal: every second
+/// frame at twice the speed, every third at four times.
+const FAST_PICTURES: Duration = Duration::from_millis(10);
+
 /// Runs frames until the user quits, the program shuts the console down, or `stop` is set.
 ///
 /// At the start of each frame it applies every event queued since the last one, so input is never
@@ -124,6 +128,9 @@ pub struct Pace<'a, P, S> {
 /// before the focus is back. The first turn after the pause tells the sink
 /// ([`AudioSink::resumed`]).
 ///
+/// The machine runs at [`App::speed`]. Above the normal speed frames come faster than a terminal can
+/// show them, so only every so many are published ([`FAST_PICTURES`]).
+///
 /// A [`Meter`] measures the frames, and each snapshot carries its report.
 pub fn run_emu<P: Pacer, S: AudioSink>(
     app: &mut App,
@@ -136,6 +143,11 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
 ) {
     let mut was_stopped = false;
     let mut meter = Meter::default();
+    let mut reached = Reached::new(app.speed());
+    // The machine's time in the last frame, and the host's for it.
+    let mut last_frame = (Duration::ZERO, Duration::ZERO);
+    // When the last frame that was published started.
+    let mut published = None;
     let fill = |app: &App, meter: &Meter, snapshot: &mut Snapshot| {
         app.fill(snapshot);
         snapshot.speed = meter.report();
@@ -162,6 +174,7 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
                 // end of the run tries again and reports it.
                 let _ = app.finish();
                 meter.paused();
+                reached.paused();
             }
             if changed {
                 handoff.publish(|snapshot| fill(app, &meter, snapshot));
@@ -179,6 +192,10 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             pace.sink.frame_started();
         }
         meter.frame_started(began);
+        let speed = app.speed();
+        pace.pacer.set_speed(speed);
+        reached.frame_started(began, last_frame.0, last_frame.1, speed);
+        pace.sink.set_speed(speed, reached.limited_to());
         app.step();
         if let Some(cycles) = app.frame_cycles() {
             pace.pacer.frame_ran(cycles);
@@ -187,11 +204,16 @@ pub fn run_emu<P: Pacer, S: AudioSink>(
             pace.sink.set_volume(app.volume());
             pace.sink.push(app.audio());
         }
-        handoff.publish(|snapshot| fill(app, &meter, snapshot));
+        let recent = |shown: Instant| began.saturating_duration_since(shown) < FAST_PICTURES;
+        if speed.percent() <= 100 || !published.is_some_and(recent) {
+            published = Some(began);
+            handoff.publish(|snapshot| fill(app, &meter, snapshot));
+        }
         let made = now();
         if let Some(cycles) = app.frame_cycles() {
             let missed = pace.pacer.feeds_audio().then(|| pace.sink.missed());
             let took = made.saturating_duration_since(began);
+            last_frame = (machine_time(cycles), took);
             meter.frame_ran(machine_time(cycles), took, missed);
         }
         sleep(pace.pacer.remaining(made));

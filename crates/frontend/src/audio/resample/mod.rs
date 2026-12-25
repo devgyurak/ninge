@@ -39,6 +39,8 @@ pub struct Resampler {
     /// The input pair before the next one, `(left, right)`.
     previous: [i16; 2],
     trim_ppm: i32,
+    /// How many times as fast as it was made the sound is played, in thousandths.
+    speed: u32,
 }
 
 impl Resampler {
@@ -62,6 +64,7 @@ impl Resampler {
             phase: 0,
             previous: [0, 0],
             trim_ppm: 0,
+            speed: 1_000,
         };
         resampler.step = resampler.step_for(0);
         resampler
@@ -78,13 +81,21 @@ impl Resampler {
         let rate = u128::from(PPM) * u128::from(PPM)
             / u128::from(PPM.saturating_add_signed(i64::from(trim_ppm)));
         // `source_num * PPM` input-pair units at no trim, scaled by the trim.
-        u64::try_from(u128::from(self.source_num) * rate).expect("a step fits 64 bits")
+        let step = u128::from(self.source_num) * rate * u128::from(self.speed) / 1_000;
+        u64::try_from(step).expect("a step fits 64 bits")
     }
 
     /// Trim the output rate by `ppm` parts per million, clamped to ±[`MAX_TRIM_PPM`]. Positive
     /// makes more output pairs from the same input.
     pub fn set_trim_ppm(&mut self, ppm: i32) {
         self.trim_ppm = ppm.clamp(-MAX_TRIM_PPM, MAX_TRIM_PPM);
+        self.step = self.step_for(self.trim_ppm);
+    }
+
+    /// Play the input `thousandths` / 1000 times as fast as it was made: that many times fewer output
+    /// pairs, and as much higher in pitch.
+    pub fn set_speed(&mut self, thousandths: u32) {
+        self.speed = thousandths;
         self.step = self.step_for(self.trim_ppm);
     }
 
@@ -102,6 +113,7 @@ impl Resampler {
                 out.push(self.lerp(self.previous[1], next[1]));
                 self.phase += self.step;
             }
+            // A step longer than an input pair passes some of them by.
             self.phase -= self.scale;
             self.previous = next;
         }

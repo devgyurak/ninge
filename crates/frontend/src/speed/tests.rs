@@ -114,3 +114,120 @@ fn given_a_machine_that_is_shut_down_when_a_second_is_over_then_there_is_no_repo
     meter.frame_started(start + ms(1500));
     assert_eq!(meter.report(), None);
 }
+
+/// Each speed one comes to by `step` from `speed`, in percent, until it stays the same.
+fn steps(speed: GameSpeed, step: fn(GameSpeed) -> GameSpeed) -> Vec<u32> {
+    let next = |speed: &GameSpeed| Some(step(*speed)).filter(|next| next != speed);
+    std::iter::successors(Some(speed), next)
+        .map(GameSpeed::percent)
+        .collect()
+}
+
+#[test]
+fn given_the_normal_speed_when_changed_step_by_step_then_it_goes_to_the_ends_and_stays_there() {
+    assert_eq!(
+        steps(GameSpeed::NORMAL, GameSpeed::faster),
+        [100, 150, 200, 300, 400]
+    );
+    assert_eq!(steps(GameSpeed::NORMAL, GameSpeed::slower), [100, 50]);
+}
+
+#[test]
+fn given_speeds_when_shown_then_they_are_factors() {
+    let speeds = [
+        GameSpeed::NORMAL.slower(),
+        GameSpeed::NORMAL.faster(),
+        GameSpeed::DOUBLE,
+    ];
+    assert_eq!(
+        speeds.map(|speed| speed.to_string()),
+        ["0.5x", "1.5x", "2x"]
+    );
+    let frame = Duration::from_millis(12);
+    assert_eq!(
+        speeds.map(|speed| speed.lasts(frame).as_millis()),
+        [24, 8, 6]
+    );
+}
+
+/// What `limited_to` says in percent after each of `frames` frames at double speed that take the host
+/// `cost` and start `every` so often.
+fn limits(frames: u32, cost: Duration, every: Duration) -> Vec<Option<u32>> {
+    let start = Instant::now();
+    let machine = Duration::from_millis(16);
+    let mut reached = Reached::new(GameSpeed::DOUBLE);
+    (0..frames)
+        .map(|n| {
+            reached.frame_started(start + every * n, machine, cost, GameSpeed::DOUBLE);
+            reached
+                .limited_to()
+                .map(|factor| (factor * 100.0).round() as u32)
+        })
+        .collect()
+}
+
+#[test]
+fn given_a_host_with_time_to_spare_when_frames_come_unevenly_then_its_speed_is_not_limited() {
+    let ms = Duration::from_millis;
+    assert_eq!(limits(60, ms(7), ms(9)), vec![None; 60]);
+}
+
+#[test]
+fn given_a_host_too_slow_for_the_speed_when_it_has_run_a_while_then_the_limit_is_what_it_reaches() {
+    let ms = Duration::from_millis;
+    let limits = limits(200, ms(10), ms(10));
+    // It is taken to be fast enough at first.
+    assert_eq!((limits[0], limits[199]), (None, Some(160)));
+}
+
+/// A frame of 16 ms on the machine that takes the host 10 and starts `at` ms after `start`.
+fn slow_frame(reached: &mut Reached, start: Instant, at: u64, asked: GameSpeed) {
+    let ms = Duration::from_millis;
+    reached.frame_started(start + ms(at), ms(16), ms(10), asked);
+}
+
+/// A run at double speed that has had 50 such frames in a row.
+fn limited(start: Instant) -> Reached {
+    let mut reached = Reached::new(GameSpeed::DOUBLE);
+    (0..50).for_each(|n| slow_frame(&mut reached, start, 10 * n, GameSpeed::DOUBLE));
+    reached
+}
+
+#[test]
+fn given_a_limit_when_the_run_pauses_or_the_speed_changes_then_neither_leaves_a_wrong_one() {
+    let start = Instant::now();
+    let mut reached = limited(start);
+    let before = reached.limited_to();
+    reached.paused();
+    slow_frame(&mut reached, start, 60_000, GameSpeed::DOUBLE);
+    let after = reached.limited_to();
+    slow_frame(&mut reached, start, 60_010, GameSpeed::NORMAL);
+    assert!(before.is_some());
+    assert_eq!((after, reached.limited_to()), (before, None));
+}
+
+#[test]
+fn given_a_slow_host_when_a_faster_speed_is_asked_for_then_the_limit_is_known_at_once() {
+    let start = Instant::now();
+    let mut reached = limited(start);
+    slow_frame(&mut reached, start, 500, GameSpeed::DOUBLE.faster());
+    let percent = reached.limited_to().map(|factor| (factor * 100.0) as u32);
+    assert!(
+        percent.is_some_and(|percent| (150..180).contains(&percent)),
+        "{percent:?}"
+    );
+}
+
+#[test]
+fn given_a_host_with_time_to_spare_when_one_frame_takes_a_second_then_its_speed_is_not_limited() {
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let mut reached = Reached::new(GameSpeed::DOUBLE);
+    let mut frame = |at, busy| {
+        reached.frame_started(start + ms(at), ms(16), ms(busy), GameSpeed::DOUBLE);
+        reached.limited_to()
+    };
+    let limits =
+        [(0, 2), (8, 2), (16, 2), (1_016, 1_000), (1_024, 2)].map(|(at, busy)| frame(at, busy));
+    assert_eq!(limits, [None; 5]);
+}

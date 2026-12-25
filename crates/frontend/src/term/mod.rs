@@ -120,11 +120,12 @@ fn restore_on_panic() {
 }
 
 /// Shows the start screen until the user starts a program, which `open` opens, or leaves (`None`).
-/// It shows the count of 3D threads that `measuring` finds.
+/// It shows the count of 3D threads that `measuring` finds, and opens `pads` when it needs them.
 /// The terminal is as it was before when this returns.
 pub fn start_screen(
     screen: &mut StartScreen,
     measuring: &mut Measuring,
+    pads: &mut Option<Gamepads>,
     open: impl FnMut(&Options) -> Result<Opened, StartError>,
 ) -> anyhow::Result<Option<Opened>> {
     restore_on_panic();
@@ -138,8 +139,6 @@ pub fn start_screen(
         EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    // Opened once the page that takes their buttons is.
-    let mut pads = None;
     crate::start::run(
         screen,
         &mut terminal,
@@ -277,10 +276,14 @@ pub struct Ended {
     pub note: Option<String>,
     /// How loud it played last.
     pub volume: Volume,
+    /// Whether the user left for the start screen, and not ninge.
+    pub to_start_screen: bool,
 }
 
-/// Runs the TUI until the user quits.
-pub fn run(run: Run) -> anyhow::Result<Ended> {
+/// Runs the TUI until the user quits or leaves for the start screen. The terminal is as it was before
+/// when this returns. `pads` is opened unless it is already, and is there for the next run: the
+/// library's threads never end, so it is opened once for the whole process.
+pub fn run(run: Run, pads: &mut Option<Gamepads>) -> anyhow::Result<Ended> {
     let Run {
         source,
         save,
@@ -335,8 +338,10 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
     let mut gfx = io::stdout();
     // Opened here so the model starts knowing whether the library started and how many pads there
     // are; the input thread then owns it.
-    let pads = Gamepads::open();
-    app = app.with_gamepads(pads.available(), pads.connected());
+    let opened = pads.get_or_insert_with(Gamepads::open);
+    // What was pressed on the start screen is not for the program.
+    opened.poll();
+    app = app.with_gamepads(opened.available(), opened.connected());
     // The save file is written by the emu thread, last and even when render or input failed, so a
     // game's save is not lost; a write failure shows once the terminal is restored.
     let result = run_threads(
@@ -347,6 +352,11 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
         pads,
         device.as_ref(),
     );
+    if app.to_start_screen() {
+        // Keys pressed while the run ended are not for the start screen.
+        let mut tty = Tty::default();
+        while !tty.gone(Duration::ZERO) && matches!(tty.next_event(), Ok(Some(_))) {}
+    }
     let failed = device
         .as_ref()
         .is_some_and(|device| device.failed.load(Ordering::Acquire));
@@ -360,6 +370,7 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
     .map(|note| Ended {
         note,
         volume: app.volume(),
+        to_start_screen: app.to_start_screen(),
     })
 }
 
@@ -488,7 +499,8 @@ impl TerminalInput for Tty {
 ///
 /// The input thread is not a scoped one, and is waited for only [`INPUT_GRACE`]: the event
 /// reader can be handed a terminal that hung up between the loop's check and its read, and then
-/// never returns. Such a thread is left behind; the process ends right after the run. Leaving it
+/// never returns. Such a thread is left behind; the process ends right after the run, or the start
+/// screen finds the terminal gone. Leaving it
 /// is not a failure of the run: what ended the run is in the other two threads' results (a
 /// failed write, when the terminal went away).
 fn run_threads<S: ShmSink + Send>(
@@ -496,7 +508,7 @@ fn run_threads<S: ShmSink + Send>(
     renderer: &mut Renderer<S>,
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     gfx: &mut io::Stdout,
-    mut pads: Gamepads,
+    slot: &mut Option<Gamepads>,
     device: Option<&Device>,
 ) -> anyhow::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -519,13 +531,15 @@ fn run_threads<S: ShmSink + Send>(
     };
     let input = {
         let (stop, handoff) = (Arc::clone(&stop), Arc::clone(&handoff));
+        let mut pads = slot.take().unwrap_or_else(Gamepads::open);
         let connected = pads.connected();
         thread::Builder::new()
             .name("input".to_string())
             .spawn(move || {
                 let _stop = StopGuard::new(&stop, &handoff);
                 let poll = || (pads.poll(), pads.connected());
-                run_input(&mut Tty::default(), poll, connected, &tx, &stop)
+                let ended = run_input(&mut Tty::default(), poll, connected, &tx, &stop);
+                (ended, pads)
             })
             .context("starting the input thread")?
     };
@@ -563,9 +577,13 @@ fn run_threads<S: ShmSink + Send>(
         thread::sleep,
     );
     let read = if ended {
-        input
-            .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("the input thread panicked")))
+        match input.join() {
+            Ok((ended, pads)) => {
+                *slot = Some(pads);
+                ended
+            }
+            Err(_) => Err(anyhow::anyhow!("the input thread panicked")),
+        }
     } else {
         Ok(())
     };

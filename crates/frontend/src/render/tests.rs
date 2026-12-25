@@ -655,3 +655,16 @@ fn drawn(snapshot: &Snapshot) -> String {
         .expect("drawn");
     terminal.backend().to_string()
 }
+
+#[test]
+fn given_an_esc_when_drawn_then_the_panel_asks_for_another_on_its_first_line() {
+    let mut app = App::new(size());
+    let before = drawn(&snapshot_of(&mut app));
+    app.apply(Action::Leave);
+    let after = drawn(&snapshot_of(&mut app));
+    let asks = |text: &str| {
+        text.lines()
+            .position(|line| line.contains("Esc again to leave"))
+    };
+    assert_eq!((asks(&before), asks(&after)), (None, Some(1)), "{after}");
+}

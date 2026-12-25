@@ -121,6 +121,11 @@ pub struct StartScreen {
     controls: Controls,
     /// The page they are changed on, while it is open.
     page: Option<controls::Page>,
+    /// What was remembered when the options came from the command line. That stays remembered until
+    /// the user changes a row here.
+    kept: Option<Remembered>,
+    /// The rows the user changed.
+    changed: Vec<Field>,
 }
 
 impl StartScreen {
@@ -159,6 +164,8 @@ impl StartScreen {
             recommended: None,
             controls: Controls::default(),
             page: None,
+            kept: None,
+            changed: Vec::new(),
         };
         // A person may have written `~` into the file.
         let full = |path: &PathBuf| match path.to_str() {
@@ -178,6 +185,53 @@ impl StartScreen {
         screen.recent = recent;
         screen.options.network_settings = network_settings;
         screen
+    }
+
+    /// A screen after a run that the command line started with `options` and that ended at `volume`.
+    /// It is set as that run was, so that Enter starts it again. None of that is remembered but what
+    /// the user changes here: such a run does only what its options say.
+    pub fn after(
+        options: &Options,
+        volume: Volume,
+        remembered: &Remembered,
+        home: Option<PathBuf>,
+        look: fn(&Path) -> Found,
+    ) -> Self {
+        // Its paths may be relative, and a program that is started here is remembered.
+        let full = |path: &PathBuf| std::path::absolute(path).unwrap_or_else(|_| path.clone());
+        let mut screen = Self::new(Options::default(), remembered, home, look);
+        screen.kept = Some(remembered.clone());
+        screen.options = Options {
+            rom: options.rom.as_ref().map(full),
+            save: options.save.as_ref().map(full),
+            network_settings: options.network_settings.as_ref().map(full),
+            ..options.clone()
+        };
+        screen.stand_on_program(volume);
+        screen
+    }
+
+    /// Shows the screen again after a run it started, which ended at `volume`.
+    pub fn back(&mut self, volume: Volume) {
+        self.recent = self.remember_started().recent;
+        self.message = None;
+        let before = self.options.clone();
+        self.stand_on_program(volume);
+        self.note_changes(&before);
+    }
+
+    /// Makes Enter start the program that ran again, at `volume`. No input log is written then unless
+    /// one is chosen: the last one exists, and is not written over.
+    fn stand_on_program(&mut self, volume: Volume) {
+        self.options.volume = Some(volume);
+        self.options.record = None;
+        self.focus = Field::Start;
+        self.look_again();
+    }
+
+    /// Shows `message`, if there is one.
+    pub fn say(&mut self, message: Option<Message>) {
+        self.message = message.or(self.message.take());
     }
 
     /// The screen with a line for the user.
@@ -252,6 +306,39 @@ impl StartScreen {
 
     /// Takes a terminal event.
     pub fn handle(&mut self, event: &Event) -> Next {
+        let before = self.options.clone();
+        let next = self.take(event);
+        self.note_changes(&before);
+        next
+    }
+
+    /// Marks the rows that are not as they were `before`. A key that leaves a row as it is changes
+    /// nothing.
+    fn note_changes(&mut self, before: &Options) {
+        let now = &self.options;
+        // The save of another program is not the command line's.
+        let other = now.rom != before.rom;
+        let rows = [
+            (Field::Volume, now.volume != before.volume),
+            (Field::Network, now.network != before.network),
+            (Field::Dns, now.dns != before.dns),
+            (
+                Field::NetworkSettings,
+                now.network_settings != before.network_settings,
+            ),
+            (Field::FocusPause, now.focus_pause != before.focus_pause),
+            (Field::Threads, now.threads_3d != before.threads_3d),
+            (Field::Save, other || now.save != before.save),
+            (Field::SaveType, other || now.save_type != before.save_type),
+        ];
+        for (field, changed) in rows {
+            if changed && !self.changed.contains(&field) {
+                self.changed.push(field);
+            }
+        }
+    }
+
+    fn take(&mut self, event: &Event) -> Next {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
             Event::Paste(text) => {
@@ -609,6 +696,45 @@ impl StartScreen {
             ..Remembered::default()
         };
         all.set(&self.options);
+        if let Some(kept) = &self.kept {
+            let given = |field| !self.changed.contains(&field);
+            if given(Field::Volume) {
+                all.volume = kept.volume;
+            }
+            if given(Field::Network) {
+                all.network = kept.network;
+            }
+            if given(Field::Dns) {
+                all.dns = kept.dns;
+            }
+            if given(Field::NetworkSettings) {
+                all.network_settings.clone_from(&kept.network_settings);
+            }
+            if given(Field::FocusPause) {
+                all.focus_pause = kept.focus_pause;
+            }
+            if given(Field::Threads) {
+                all.threads_3d = kept.threads_3d;
+            }
+        }
+        all
+    }
+
+    /// What to remember once the program is started: it is the first of those that ran.
+    pub fn remember_started(&self) -> Remembered {
+        let mut all = self.remember();
+        let ran = |recent: &&Recent| Some(&recent.rom) == self.options.rom.as_ref();
+        let before = self.recent.iter().find(ran);
+        all.ran(&self.options);
+        if let Some(first) = all.recent.first_mut().filter(|_| self.kept.is_some()) {
+            // The command line's save is for its own run. The one chosen here before stays.
+            if !self.changed.contains(&Field::Save) {
+                first.save = before.and_then(|recent| recent.save.clone());
+            }
+            if !self.changed.contains(&Field::SaveType) {
+                first.save_type = before.and_then(|recent| recent.save_type);
+            }
+        }
         all
     }
 }

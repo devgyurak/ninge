@@ -78,7 +78,8 @@ ninge path/to/program.nds   # ROM 바로 실행
 
 이 설정과 최근에 실행한 프로그램은 `~/Library/Application Support`(macOS) 또는 `~/.config`(Linux)
 아래의 `ninge/start.conf`에 저장됩니다. 시작 화면에만 적용되며, `ninge program.nds`는 옵션에 적은
-대로만 실행합니다.
+대로만 실행합니다. 그 프로그램에서 시작 화면으로 나가면 옵션이 화면에 그대로 남지만 저장되지는
+않고, 화면에서 직접 바꾼 것만 저장됩니다.
 
 `--volume 60`은 음량을 60%로 시작합니다.
 
@@ -127,7 +128,8 @@ ninge --network --dns 192.0.2.53 program.nds   # 시스템 대신 이 네임 서
 - 다른 탭의 되돌리기는 살리고 ninge만 별도 Ghostty 인스턴스에서 실행합니다:
   `open -na Ghostty.app --args --undo-timeout=0 -e "$(command -v ninge)" /path/to/program.nds`
 
-`Ctrl-C`나 `Ctrl-Q`로 종료합니다. ninge로는 직접 빌드한 홈브루처럼 실행할 권리가 있는
+`Esc`를 두 번 누르면 프로그램을 끝내고 시작 화면으로 돌아가고, `Ctrl-C`나 `Ctrl-Q`를 누르면
+ninge를 종료합니다. 어느 쪽이든 세이브를 먼저 저장합니다. ninge로는 직접 빌드한 홈브루처럼 실행할 권리가 있는
 프로그램을 실행합니다. ninge는 ROM을 포함하지 않으며 BIOS나 펌웨어 파일도 필요하지 않습니다.
 
 | 본체 | 키보드 | 게임패드 |
@@ -142,6 +144,7 @@ ninge --network --dns 192.0.2.53 program.nds   # 시스템 대신 이 네임 서
 | 마이크 | `M`을 누르고 있는 동안 마이크에 바람을 붑니다 | |
 | 덮개 | `` ` ``로 닫고 엽니다 | |
 | 게임 속도 | `[` 느리게, `]` 빠르게: 0.5배~4배. `\`는 보통 속도로 돌아가고, 다시 누르면 마지막 속도로 갑니다 | |
+| 시작 화면으로 나가기 | `Esc`를 약 3초 안에 두 번 | |
 
 위 표는 기본값입니다. 바꾸려면 ROM 없이 `ninge`를 실행하고 **Controls**에서 Enter를 누릅니다.
 마이크, 덮개, 게임 속도를 포함해 각 항목의 키와 게임패드 버튼을 따로 정할 수 있습니다. 설정은

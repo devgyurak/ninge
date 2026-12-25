@@ -660,3 +660,176 @@ fn given_paths_on_the_disk_when_looked_at_then_a_file_a_folder_and_nothing_diffe
     assert_eq!(seen, [Found::File(3), Found::Folder]);
     assert_eq!(look(&file), Found::Nothing);
 }
+
+// ------------------------------------------------------------------------------- after a run
+
+#[test]
+fn given_a_run_that_was_left_when_the_screen_is_back_then_enter_starts_the_same_program_again() {
+    let mut screen = with_two();
+    press(&mut screen, &[KeyCode::Down, KeyCode::Enter]);
+    screen.options.record = path("/roms/run.log");
+    screen.back(Volume::new(30).expect("a volume"));
+    let options = screen.options().clone();
+    assert_eq!(options.rom, path("/roms/two.nds"));
+    // The log exists now, and a run refuses to write over one.
+    assert_eq!(options.record, None);
+    assert_eq!(options.volume, Volume::new(30));
+    assert_eq!(press(&mut screen, &[KeyCode::Enter]), Next::Start);
+}
+
+#[test]
+fn given_a_run_that_was_left_when_the_screen_is_back_then_its_program_is_the_first_that_ran() {
+    let mut screen = with_two();
+    press(&mut screen, &[KeyCode::Down, KeyCode::Enter]);
+    screen.back(Volume::FULL);
+    let two_then_one = vec![
+        recent("/roms/two.nds", None),
+        recent("/roms/one.nds", Some("/roms/other.sav")),
+    ];
+    assert_eq!(screen.remember().recent, two_then_one);
+}
+
+/// What was remembered before a run of the command line: nothing in it is a default.
+fn remembered_before() -> Remembered {
+    Remembered {
+        volume: Volume::new(30).expect("a volume"),
+        network: true,
+        dns: Some(Ipv4Addr::new(192, 0, 2, 53)),
+        network_settings: path("/roms/net.bin"),
+        focus_pause: true,
+        threads_3d: Some(2),
+        recent: vec![recent("/roms/one.nds", Some("/roms/slot-b.sav"))],
+    }
+}
+
+/// The screen after a run of `options` that ended at full volume.
+fn after(options: &Options) -> StartScreen {
+    StartScreen::after(options, Volume::FULL, &remembered_before(), None, disk)
+}
+
+fn only(rom: &str) -> Options {
+    Options {
+        rom: path(rom),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn given_a_run_of_the_command_line_when_it_was_left_then_enter_starts_it_with_the_same_options() {
+    let options = Options {
+        network: true,
+        dns: Some(Ipv4Addr::new(192, 0, 2, 1)),
+        network_settings: path("/roms/other.bin"),
+        threads_3d: Some(4),
+        save: path("/roms/mine.sav"),
+        ..only("/roms/one.nds")
+    };
+    let mut screen = after(&options);
+    let again = Options {
+        volume: Some(Volume::FULL),
+        ..options
+    };
+    assert_eq!(press(&mut screen, &[KeyCode::Enter]), Next::Start);
+    assert_eq!(screen.options(), &again);
+}
+
+#[test]
+fn given_a_run_without_the_network_when_it_was_left_then_the_remembered_network_is_not_turned_on() {
+    let screen = after(&only("/roms/one.nds"));
+    assert!(!screen.options().network);
+}
+
+#[test]
+fn given_a_run_of_the_command_line_when_nothing_is_changed_then_what_was_remembered_stays() {
+    let options = Options {
+        volume: Volume::new(70),
+        save: path("/roms/mine.sav"),
+        ..only("/roms/one.nds")
+    };
+    let mut screen = after(&options);
+    let left = screen.remember();
+    // Started again from here, at the same volume.
+    let started = screen.remember_started();
+    screen.back(Volume::FULL);
+    let all = [left, started, screen.remember()];
+    assert_eq!(all, [(); 3].map(|()| remembered_before()));
+}
+
+#[test]
+fn given_a_run_of_the_command_line_when_rows_are_changed_then_only_those_are_remembered() {
+    let mut screen = after(&only("/roms/one.nds"));
+    screen.focus = Field::Volume;
+    press(&mut screen, &[KeyCode::Left]);
+    screen.focus = Field::Network;
+    press(&mut screen, &[KeyCode::Right, KeyCode::Right]);
+    let expected = Remembered {
+        volume: Volume::FULL.changed(-Volume::STEP),
+        network: false,
+        ..remembered_before()
+    };
+    assert_eq!(screen.remember(), expected);
+}
+
+/// What is remembered after `codes` on `field`, once the command line's program was left.
+fn remembered_after(field: Field, codes: &[KeyCode]) -> Remembered {
+    let mut screen = after(&only("/roms/one.nds"));
+    screen.focus = field;
+    press(&mut screen, codes);
+    screen.remember_started()
+}
+
+#[test]
+fn given_a_run_of_the_command_line_when_a_key_leaves_a_row_as_it_is_then_what_was_remembered_stays()
+{
+    let look = [KeyCode::Enter, KeyCode::Enter];
+    let all = [
+        remembered_after(Field::Volume, &[KeyCode::Right]),
+        remembered_after(Field::Volume, &[KeyCode::Backspace]),
+        remembered_after(Field::Network, &[KeyCode::Backspace]),
+        remembered_after(Field::Threads, &[KeyCode::Right]),
+        remembered_after(Field::Dns, &look),
+        remembered_after(Field::NetworkSettings, &look),
+        remembered_after(Field::Save, &look),
+    ];
+    assert_eq!(all, [(); 7].map(|()| remembered_before()));
+}
+
+#[test]
+fn given_a_run_of_the_command_line_when_the_next_one_changes_the_volume_then_that_is_remembered() {
+    let mut screen = after(&only("/roms/one.nds"));
+    let volume = Volume::new(55).expect("a volume");
+    screen.back(volume);
+    assert_eq!(screen.remember().volume, volume);
+}
+
+#[test]
+fn given_a_save_chosen_on_the_screen_when_its_program_starts_then_that_save_is_remembered() {
+    let mut screen = after(&only("/roms/one.nds"));
+    paste(&mut screen, "/roms/new.sav");
+    let first = screen.remember_started().recent.remove(0);
+    assert_eq!(first, recent("/roms/one.nds", Some("/roms/new.sav")));
+}
+
+#[test]
+fn given_a_message_when_there_is_nothing_new_to_say_then_it_stays() {
+    let mut screen = fresh();
+    screen.refuse("no".to_string());
+    screen.say(None);
+    let kept = is_error(&screen);
+    screen.say(Some(Message::Note("saved".to_string())));
+    assert_eq!((kept, is_error(&screen)), (true, false));
+}
+
+#[test]
+fn given_a_program_of_the_command_line_when_it_was_left_then_its_paths_are_whole_and_its_save_its_own()
+ {
+    let options = Options {
+        save: path("mine.sav"),
+        ..only("one.nds")
+    };
+    let mut screen = after(&options);
+    let left = screen.options().clone();
+    let whole = [&left.rom, &left.save].map(|path| path.as_ref().is_some_and(|p| p.is_absolute()));
+    paste(&mut screen, "/roms/two.nds");
+    assert_eq!((whole, screen.options().save.clone()), ([true; 2], None));
+}

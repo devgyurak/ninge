@@ -247,6 +247,15 @@ pub trait TerminalInput {
     /// The next event that is already waiting, `None` when there is none. Never waits.
     fn next_event(&mut self) -> io::Result<Option<Event>>;
 
+    /// Has the terminal report every key as it does during a run, or as text again. The start screen
+    /// asks for it while it waits for the key to use: the same key can be another character in the two.
+    ///
+    /// # Errors
+    /// The terminal cannot be written to.
+    fn report_all_keys(&mut self, _on: bool) -> io::Result<()> {
+        Ok(())
+    }
+
     /// The terminal's size now.
     fn size(&self) -> io::Result<TermSize>;
 }

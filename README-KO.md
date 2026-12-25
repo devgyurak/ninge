@@ -142,6 +142,11 @@ ninge --network --dns 192.0.2.53 program.nds   # 시스템 대신 이 네임 서
 | 마이크 | `M`을 누르고 있는 동안 마이크에 바람을 붑니다 | |
 | 덮개 | `` ` ``로 닫고 엽니다 | |
 
+위 표는 기본값입니다. 바꾸려면 ROM 없이 `ninge`를 실행하고 **Controls**에서 Enter를 누릅니다.
+마이크와 덮개를 포함해 각 항목의 키와 게임패드 버튼을 따로 정할 수 있습니다. 설정은
+`~/Library/Application Support`(macOS)나 `~/.config`(Linux)의 `ninge/controls.conf`에
+`key.a = X`, `pad.a = East` 같은 줄로 저장되고, 이후 모든 실행에 적용됩니다.
+
 카트리지의 세이브는 ROM 옆에 확장자가 `.sav`인 파일로 저장됩니다. `--save PATH`로 다른 파일을
 지정하고, 세이브 칩 자동 감지가 틀릴 때는 `--save-type TYPE`으로 칩을 지정합니다.
 

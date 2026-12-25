@@ -15,6 +15,7 @@ pub mod app;
 pub mod audio;
 pub mod cli;
 pub mod clock;
+pub mod controls;
 pub mod cursor;
 pub mod debugger;
 mod diacritics;

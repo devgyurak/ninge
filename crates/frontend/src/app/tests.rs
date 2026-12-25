@@ -701,6 +701,28 @@ fn given_the_same_button_on_pad_and_keyboard_when_the_key_is_released_then_the_p
 }
 
 #[test]
+fn given_the_users_own_controls_when_pressed_then_the_machine_gets_what_they_stand_for() {
+    let mut own = Controls::default();
+    own.keys.set(Control::Y, Some(KeyCode::Char('p')));
+    own.pad.set(Control::Lid, Some(gilrs::Button::East));
+    own.pad.set(Control::Mic, Some(gilrs::Button::South));
+    // The keys keep them however the terminal reports a release.
+    let mut app = smoke_app(true).with_controls(own).with_key_release(true);
+    app.apply(key_action(KeyCode::Char('p'), KeyEventKind::Press));
+    app.apply_pad(PadEvent::Button(gilrs::Button::East, true));
+    app.apply_pad(PadEvent::Button(gilrs::Button::South, true));
+    app.step();
+    let first = app.machine().expect("a machine").inspect().input();
+    app.apply_pad(PadEvent::Button(gilrs::Button::East, false));
+    app.apply_pad(PadEvent::Button(gilrs::Button::East, true));
+    app.step();
+    let second = app.machine().expect("a machine").inspect().input();
+    assert_eq!(first.buttons, ninge_core::Buttons::Y);
+    assert_eq!((first.mic, first.hinge_closed), (true, true));
+    assert!(!second.hinge_closed);
+}
+
+#[test]
 fn given_a_held_pad_button_when_focus_is_lost_then_the_machine_gets_no_button() {
     let mut app = smoke_app(true).with_gamepads(true, 1);
     app.apply_pad(PadEvent::Button(gilrs::Button::East, true));

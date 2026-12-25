@@ -52,6 +52,7 @@
 
 use crate::audio::volume::Volume;
 use crate::clock::local_wall_time;
+use crate::controls::{Control, Controls};
 use crate::cursor::{self, Cursor};
 use crate::debugger::{PanelState, Shown};
 use crate::executor::FrameExecutor;
@@ -279,7 +280,17 @@ impl App {
 
     /// Takes a gamepad event.
     pub fn apply_pad(&mut self, event: PadEvent) {
-        self.pad.handle(event);
+        if self.pad.handle(event) == Some(Control::Lid) {
+            self.keys.toggle_lid();
+        }
+    }
+
+    /// Takes the user's own keys and gamepad buttons instead of the default ones.
+    #[must_use]
+    pub fn with_controls(mut self, controls: Controls) -> Self {
+        self.keys = self.keys.with_bindings(controls.keys);
+        self.pad = self.pad.with_bindings(controls.pad);
+        self
     }
 
     /// Tells the app whether to pause the run while the terminal is not focused; it does not
@@ -321,7 +332,7 @@ impl App {
     /// the keys.
     #[must_use]
     pub fn with_key_release(mut self, reported: bool) -> Self {
-        self.keys = Keys::new(reported);
+        self.keys = Keys::new(reported).with_bindings(self.keys.bindings());
         self.cursor = Cursor::new(reported);
         self
     }
@@ -505,6 +516,7 @@ impl App {
                 .keys
                 .input()
                 .with_buttons(self.keys.buttons() | self.pad.buttons())
+                .with_mic(self.keys.mic() || self.pad.mic())
                 // The mouse's pen wins while its button is down; else the cursor's.
                 .with_touch(self.pen.touch().or(self.cursor.touch()))
                 .with_wall_time((self.clock)());

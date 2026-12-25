@@ -7,6 +7,7 @@ use ratatui::backend::TestBackend;
 use std::collections::VecDeque;
 use std::io;
 
+mod controls;
 mod dropped;
 mod edit;
 mod view;
@@ -573,16 +574,22 @@ fn given_remembered_settings_when_the_screen_opens_then_the_command_line_goes_ov
 
 // ------------------------------------------------------------------------------------- the loop
 
-/// A terminal that has `events`, and is gone after them.
-struct Script(VecDeque<Event>);
+/// A terminal that has events, and is gone after them. It notes each time it is asked to report all
+/// keys, or no longer to.
+struct Script<'a>(VecDeque<Event>, &'a mut Vec<bool>);
 
-impl TerminalInput for Script {
+impl TerminalInput for Script<'_> {
     fn gone(&mut self, _wait: Duration) -> bool {
         self.0.is_empty()
     }
 
     fn next_event(&mut self) -> io::Result<Option<Event>> {
         Ok(self.0.pop_front())
+    }
+
+    fn report_all_keys(&mut self, on: bool) -> io::Result<()> {
+        self.1.push(on);
+        Ok(())
     }
 
     fn size(&self) -> io::Result<TermSize> {
@@ -592,12 +599,22 @@ impl TerminalInput for Script {
 
 /// Runs the loop over `events` with an `open` that refuses `/roms/bad.nds`.
 fn run_over(screen: &mut StartScreen, events: Vec<Event>) -> anyhow::Result<Option<PathBuf>> {
+    run_script(screen, Script(events.into(), &mut Vec::new()), Vec::new())
+}
+
+/// The same with the terminal `script`, and gamepads that report `pads` when they are first asked.
+fn run_script(
+    screen: &mut StartScreen,
+    mut script: Script,
+    mut pads: Vec<PadEvent>,
+) -> anyhow::Result<Option<PathBuf>> {
     let mut terminal = Terminal::new(TestBackend::new(100, 40)).expect("test backend");
     run(
         screen,
         &mut terminal,
-        &mut Script(events.into()),
+        &mut script,
         || Some(3),
+        || std::mem::take(&mut pads),
         |options| {
             let rom = options.rom.clone().expect("a start has a program");
             if rom.ends_with("bad.nds") {

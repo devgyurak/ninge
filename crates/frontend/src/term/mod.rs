@@ -19,6 +19,7 @@ use crate::audio::device::{Device, use_audio};
 use crate::audio::paced;
 use crate::audio::volume::Volume;
 use crate::cli::Options;
+use crate::controls::Controls;
 use crate::executor::FrameExecutor;
 use crate::executor::recommend::Measuring;
 use crate::gamepad::Gamepads;
@@ -44,7 +45,8 @@ use crossterm::event::{
     Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, window_size,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement, window_size,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -136,7 +138,16 @@ pub fn start_screen(
         EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    crate::start::run(screen, &mut terminal, &mut Tty, || measuring.poll(), open)
+    // Opened once the page that takes their buttons is.
+    let mut pads = None;
+    crate::start::run(
+        screen,
+        &mut terminal,
+        &mut Tty::default(),
+        || measuring.poll(),
+        || pads.get_or_insert_with(Gamepads::open).poll(),
+        open,
+    )
 }
 
 /// Reads `fd` until the DA1 answer arrives, `timeout` passes, or the other end closes,
@@ -256,6 +267,8 @@ pub struct Run {
     pub focus_pause: bool,
     /// Draws the machine's 3D scanlines.
     pub executor: FrameExecutor,
+    /// The user's keys and gamepad buttons.
+    pub controls: Controls,
 }
 
 /// How a run ended.
@@ -277,6 +290,7 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
         volume,
         focus_pause,
         executor,
+        controls,
     } = run;
     // Before the terminal changes mode: a sound library may print to stderr while it looks for a
     // device, and that should land on the normal screen.
@@ -309,6 +323,7 @@ pub fn run(run: Run) -> anyhow::Result<Ended> {
     let mut app = App::new(size)
         .with_mouse_unit(unit)
         .with_key_release(found.key_release)
+        .with_controls(controls)
         .with_focus_pause(focus_pause)
         .with_volume(volume)
         .with_executor(executor)
@@ -422,7 +437,11 @@ fn terminal_gone(wait: Duration) -> bool {
 }
 
 /// The real terminal as the input loop reads it.
-struct Tty;
+#[derive(Default)]
+struct Tty {
+    /// Whether it has the keyboard protocol, once that was asked for by the start screen.
+    all_keys: Option<bool>,
+}
 
 impl TerminalInput for Tty {
     fn gone(&mut self, wait: Duration) -> bool {
@@ -436,6 +455,23 @@ impl TerminalInput for Tty {
         } else {
             Ok(None)
         }
+    }
+
+    fn report_all_keys(&mut self, on: bool) -> io::Result<()> {
+        if !on {
+            return if KEYBOARD_FLAGS_PUSHED.swap(false, Ordering::SeqCst) {
+                crossterm::execute!(io::stdout(), PopKeyboardEnhancementFlags)
+            } else {
+                Ok(())
+            };
+        }
+        // A terminal that does not answer has no such protocol.
+        let supported = || supports_keyboard_enhancement().unwrap_or(false);
+        if *self.all_keys.get_or_insert_with(supported) {
+            KEYBOARD_FLAGS_PUSHED.store(true, Ordering::SeqCst);
+            crossterm::execute!(io::stdout(), PushKeyboardEnhancementFlags(KEYBOARD_FLAGS))?;
+        }
+        Ok(())
     }
 
     fn size(&self) -> io::Result<TermSize> {
@@ -489,7 +525,7 @@ fn run_threads<S: ShmSink + Send>(
             .spawn(move || {
                 let _stop = StopGuard::new(&stop, &handoff);
                 let poll = || (pads.poll(), pads.connected());
-                run_input(&mut Tty, poll, connected, &tx, &stop)
+                run_input(&mut Tty::default(), poll, connected, &tx, &stop)
             })
             .context("starting the input thread")?
     };

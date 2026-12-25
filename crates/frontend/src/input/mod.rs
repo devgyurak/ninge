@@ -4,9 +4,8 @@
 //! key events and gives back the buttons, so a mapping is tested without a terminal and the poll
 //! can move to an input thread (#218) without touching it.
 //!
-//! The keymap is fixed (#44): the arrow keys are the D-pad, `X` A, `Z` B, `S` X, `A` Y, `Q` L,
-//! `W` R, Enter Start, Backspace Select, `M` the microphone (blow) while held, and the grave
-//! accent key toggles the lid. Letters match in either case, so Shift never drops a button.
+//! Which key stands for what is in [`crate::controls`], and the user can change it. Letters match in
+//! either case, so Shift never drops a button.
 //!
 //! # Key release
 //!
@@ -18,6 +17,7 @@
 //! of the terminal; a terminal with the keyboard protocol has no gap. The lid key toggles on the
 //! press that finds it up, so holding it past the hold toggles it again at the first repeat.
 
+use crate::controls::{Bindings, COUNT, Control, plain};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ninge_core::{Buttons, Input};
 
@@ -26,95 +26,6 @@ use ninge_core::{Buttons, Input};
 /// seen; much longer and a tap feels sticky, because nothing ends it early. A held key is not kept
 /// held across the delay before its first repeat (see the module doc).
 pub const FALLBACK_HOLD_FRAMES: u8 = 6;
-
-/// A key the keymap gives a meaning to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Key {
-    Up,
-    Down,
-    Left,
-    Right,
-    A,
-    B,
-    X,
-    Y,
-    L,
-    R,
-    Start,
-    Select,
-    /// The microphone: blowing while held.
-    Mic,
-    /// The lid: a press toggles it.
-    Lid,
-}
-
-/// Every key, in the order of [`Keys::held`].
-const KEYS: [Key; 14] = [
-    Key::Up,
-    Key::Down,
-    Key::Left,
-    Key::Right,
-    Key::A,
-    Key::B,
-    Key::X,
-    Key::Y,
-    Key::L,
-    Key::R,
-    Key::Start,
-    Key::Select,
-    Key::Mic,
-    Key::Lid,
-];
-
-impl Key {
-    /// The key's place in [`KEYS`].
-    const fn index(self) -> usize {
-        self as usize
-    }
-
-    /// The console button the key stands for, none for the microphone and the lid.
-    const fn button(self) -> Buttons {
-        match self {
-            Self::Up => Buttons::UP,
-            Self::Down => Buttons::DOWN,
-            Self::Left => Buttons::LEFT,
-            Self::Right => Buttons::RIGHT,
-            Self::A => Buttons::A,
-            Self::B => Buttons::B,
-            Self::X => Buttons::X,
-            Self::Y => Buttons::Y,
-            Self::L => Buttons::L,
-            Self::R => Buttons::R,
-            Self::Start => Buttons::START,
-            Self::Select => Buttons::SELECT,
-            Self::Mic | Self::Lid => Buttons::empty(),
-        }
-    }
-
-    /// The key `code` stands for, if the keymap has one.
-    fn from_code(code: KeyCode) -> Option<Self> {
-        match code {
-            KeyCode::Up => Some(Self::Up),
-            KeyCode::Down => Some(Self::Down),
-            KeyCode::Left => Some(Self::Left),
-            KeyCode::Right => Some(Self::Right),
-            KeyCode::Enter => Some(Self::Start),
-            KeyCode::Backspace => Some(Self::Select),
-            KeyCode::Char('`') => Some(Self::Lid),
-            KeyCode::Char(c) => match c.to_ascii_lowercase() {
-                'x' => Some(Self::A),
-                'z' => Some(Self::B),
-                's' => Some(Self::X),
-                'a' => Some(Self::Y),
-                'q' => Some(Self::L),
-                'w' => Some(Self::R),
-                'm' => Some(Self::Mic),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-}
 
 /// How long a key stays held.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,10 +44,12 @@ pub(crate) enum Hold {
 pub struct Keys {
     /// Whether the terminal reports key release (the kitty keyboard protocol is on).
     release_reported: bool,
-    /// The hold of each key of [`KEYS`].
-    held: [Hold; KEYS.len()],
+    /// The hold of each control's key, in the order of [`Control::ALL`].
+    held: [Hold; COUNT],
     /// Whether the lid is closed.
     hinge_closed: bool,
+    /// Which key stands for what.
+    bindings: Bindings<KeyCode>,
 }
 
 impl Hold {
@@ -166,12 +79,28 @@ impl Hold {
 
 impl Keys {
     /// No key held, the lid open, on a terminal that reports key release or not.
-    pub const fn new(release_reported: bool) -> Self {
+    pub fn new(release_reported: bool) -> Self {
         Self {
             release_reported,
-            held: [Hold::Up; KEYS.len()],
+            held: [Hold::Up; COUNT],
             hinge_closed: false,
+            bindings: Bindings::default(),
         }
+    }
+
+    /// The same with the user's own keys; none held.
+    #[must_use]
+    pub fn with_bindings(self, bindings: Bindings<KeyCode>) -> Self {
+        Self {
+            bindings,
+            held: [Hold::Up; COUNT],
+            ..self
+        }
+    }
+
+    /// Which key stands for what.
+    pub const fn bindings(&self) -> Bindings<KeyCode> {
+        self.bindings
     }
 
     /// Whether the terminal reports key release.
@@ -183,7 +112,7 @@ impl Keys {
     /// release lets it go. A repeat changes nothing; a legacy terminal sends its repeats as
     /// presses, which renew the hold. A key with Ctrl, Alt or Super is not the player's.
     pub fn handle(&mut self, event: &KeyEvent) {
-        let Some(key) = Key::from_code(event.code) else {
+        let Some(key) = self.bindings.control(plain(event.code)) else {
             return;
         };
         match event.kind {
@@ -199,8 +128,8 @@ impl Keys {
                 // The lid toggles on the press that finds it up, so a key's repeats that come
                 // within the hold do not flip it back and forth. A hold that has run out before
                 // the first repeat (see the module doc) lets that repeat toggle it again.
-                if key == Key::Lid && self.held[key.index()] == Hold::Up {
-                    self.hinge_closed = !self.hinge_closed;
+                if key == Control::Lid && self.held[key.index()] == Hold::Up {
+                    self.toggle_lid();
                 }
                 self.held[key.index()] = Hold::pressed(self.release_reported);
             }
@@ -210,24 +139,30 @@ impl Keys {
     /// Lets every key go, as when the terminal loses focus: the release of a key held while the
     /// window changed would never arrive. The lid keeps its state.
     pub fn release_all(&mut self) {
-        self.held = [Hold::Up; KEYS.len()];
+        self.held = [Hold::Up; COUNT];
     }
 
     /// The console buttons held.
     pub fn buttons(&self) -> Buttons {
-        KEYS.iter()
+        Control::ALL
+            .iter()
             .filter(|key| self.is_held(**key))
             .fold(Buttons::empty(), |all, key| all | key.button())
     }
 
     /// Whether the player is blowing into the microphone.
     pub fn mic(&self) -> bool {
-        self.is_held(Key::Mic)
+        self.is_held(Control::Mic)
     }
 
     /// Whether the lid is closed.
     pub const fn hinge_closed(&self) -> bool {
         self.hinge_closed
+    }
+
+    /// Closes the lid, or opens it.
+    pub const fn toggle_lid(&mut self) {
+        self.hinge_closed = !self.hinge_closed;
     }
 
     /// The host input for the frame about to run, without the wall time.
@@ -245,7 +180,7 @@ impl Keys {
             .for_each(|hold| *hold = hold.after_frame());
     }
 
-    fn is_held(&self, key: Key) -> bool {
+    fn is_held(&self, key: Control) -> bool {
         self.held[key.index()].is_held()
     }
 }

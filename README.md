@@ -39,9 +39,8 @@ means for where the code comes from is under [How it is made](#how-it-is-made).
 You need no ROM of your own. [Corvane](https://github.com/devgyurak/cleancart.nds/tree/main/games/corvane) is an open-source (Apache-2.0)
 3D shooter from [cleancart.nds](https://github.com/devgyurak/cleancart.nds), a homebrew collection by ninge's maintainer.
 
-3D and sound need version 0.4.0. Until it is on crates.io, replace the first line below with
-`cargo install --git https://github.com/devgyurak/ninge --branch develop ninge`. On Linux,
-install the [system packages](#install) first. Then, in Ghostty or kitty:
+3D and sound need version 0.4.0 or later. On Linux, install the [system packages](#install) first.
+Then, in Ghostty or kitty:
 
 ```sh
 cargo install ninge

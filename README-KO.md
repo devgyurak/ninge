@@ -39,9 +39,7 @@ ninge는 Claude Code와 함께 개발합니다. 병합 커밋을 빼면 거의 �
 가지고 있는 ROM이 없어도 됩니다. [Corvane](https://github.com/devgyurak/cleancart.nds/tree/main/games/corvane)은 ninge 메인테이너가 만드는
 홈브루 모음 [cleancart.nds](https://github.com/devgyurak/cleancart.nds)에 들어 있는 오픈 소스(Apache-2.0) 3D 슈팅 게임입니다.
 
-3D와 소리는 0.4.0부터 나옵니다. 0.4.0이 crates.io에 올라오기 전에는 아래 첫 줄 대신
-`cargo install --git https://github.com/devgyurak/ninge --branch develop ninge`을 쓰세요.
-Linux에서는 [시스템 패키지](#설치)를 먼저 설치해야 합니다. 그다음 Ghostty나 kitty에서 실행하세요.
+3D와 소리는 0.4.0부터 나옵니다. Linux에서는 [시스템 패키지](#설치)를 먼저 설치해야 합니다. 그다음 Ghostty나 kitty에서 실행하세요.
 
 ```sh
 cargo install ninge

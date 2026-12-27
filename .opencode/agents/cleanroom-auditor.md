@@ -31,7 +31,8 @@ git diff --numstat develop...HEAD | awk '$1 == "-"'   # binary files in the chan
 
 ### 1. Nothing that came from a dump
 - No ROM, save, BIOS, or firmware file is tracked, under any name or extension. **Every
-  binary file in the change is a finding.** Built test ROMs are never committed — ours
+  binary file in the change is a finding**, except a recording or screenshot of cleancart.nds
+  under `docs/images/`: look at its frames for anything else on the screen. Built test ROMs are never committed — ours
   included; only their sources in `testroms/` are tracked.
 - No extracted data inside source: a large byte array, a table of addresses, or a string that
   matches a commercial game's header, title, or assets. Test fixtures and golden frames come
@@ -76,7 +77,7 @@ says is unknown, and an Unverified item with no code marker (or the reverse).
   `Machine`.
 - README and docs name the compatible hardware descriptively and minimally; no logo or
   wordmark styled like a company mark; no link to, or instructions for, obtaining ROMs
-  (except linking cleancart.nds, AGENTS.md §3.1) or BIOS. No public claim of a clean-room implementation.
+  (except cleancart.nds, only as AGENTS.md §3.1 allows) or BIOS. No public claim of a clean-room implementation.
 
 ### 7. No monetization
 No `FUNDING.yml`, sponsor badge, donation link, or paid feature.

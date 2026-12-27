@@ -41,7 +41,7 @@
 
 | Rule | Content |
 |---|---|
-| No ROMs | Do not put commercial ROMs, extracted data, or screenshots in the repository, issues, or test fixtures. Do not explain how to obtain ROMs or link to sources; the one exception is the maintainer's own open-source homebrew, cleancart.nds. |
+| No ROMs | Do not put commercial ROMs, data extracted from them, or their screenshots in the repository, issues, or test fixtures. Do not explain how to obtain ROMs or link to sources; the one exception is the maintainer's own open-source homebrew, cleancart.nds, which may be linked, used in a download command, and shown in screenshots and recordings. |
 | No BIOS/firmware | Do not include Nintendo BIOS or firmware dumps. The default is to run without dumps on **HLE BIOS + direct boot + synthetic firmware**. A user's own dump is an optional path. |
 | No ported code | GBATEK is the primary documentation. GPL code such as melonDS is read **only to understand how a problem was solved**; code is not copied or translated line by line. AI agents do not read it at all. This is not claimed to be a clean-room implementation. |
 | Trademarks | Do not put Nintendo, DS, Pokémon, or other trademarks in the project, crate, or binary names. The README uses them only descriptively and minimally (to describe compatibility). |

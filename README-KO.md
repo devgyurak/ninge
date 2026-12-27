@@ -20,6 +20,10 @@
 [바로 해 보기](#바로-해-보기) · [현재 상태](#현재-상태) · [설치](#설치) · [실행](#실행) · [문서](#문서) · [기여](#기여) ·
 [English](README.md)
 
+<img src="docs/images/corvane.gif" width="640" alt="Ghostty 창에서 실행 중인 ninge: 위 화면에는 3D 슈팅 게임, 아래 화면에는 레이더, 옆에는 레지스터와 역어셈블">
+
+<sub>오픈 소스 게임 [Corvane](https://github.com/devgyurak/cleancart.nds/tree/main/games/corvane)이 Ghostty에서 데모를 플레이하는 모습.</sub>
+
 </div>
 
 **ninge**("닌지"라고 읽습니다. 두 화면을 잇는 경첩, *hinge*를 비튼 이름입니다)는 Nintendo
@@ -237,7 +241,7 @@ ninge는 Claude Code로 작성합니다. 메인테이너가 목표와 설계 결
   표시하며, 아직 많이 남아 있습니다.
 - **실기에서 확인한 프로그램을 돌려 보았습니다.** ninge 자체를 실기와 나란히 비교한 적은 없습니다.
   [cleancart.nds](https://github.com/devgyurak/cleancart.nds)의 자가 판정 ROM은 DS Lite에서 실행해 본 것이고, 기대값은 대부분 GBATEK에서,
-  일부는 그 실기에서 잰 값입니다. 이 ROM들을 ninge에서 돌려 찾은 문제를 #368~#385에서 고쳤습니다.
+  일부는 그 실기에서 잰 값입니다. 이 ROM들을 ninge에서 돌려 찾은 차이를 #368~#385에서 반영했습니다.
   아직 자동 테스트에는 들어 있지 않습니다.
 - **자동 테스트**는 직접 만든 것과, ARMv4T 명령을 확인하는
   [SingleStepTests](https://github.com/SingleStepTests/ARM7TDMI)의 ARM7TDMI 테스트입니다.

@@ -20,6 +20,10 @@
 [Try it](#try-it) · [Status](#status) · [Install](#install) · [Run](#run) · [Documentation](#documentation) ·
 [Contributing](#contributing) · [Korean](README-KO.md)
 
+<img src="docs/images/corvane.gif" width="640" alt="ninge in a Ghostty window: a 3D shooter on the top screen, its radar on the bottom screen, and the registers and disassembly beside them">
+
+<sub>[Corvane](https://github.com/devgyurak/cleancart.nds/tree/main/games/corvane), an open-source game, playing its own demo in Ghostty.</sub>
+
 </div>
 
 **ninge** (said "ninji"; a twist on *hinge*, the joint between two screens) emulates a
@@ -244,7 +248,7 @@ tries the result; the agent writes most of the code, the tests and the notes.
 - **It has been run against programs checked on a console.** ninge itself has not been compared with a
   console side by side. The self-judging ROMs of [cleancart.nds](https://github.com/devgyurak/cleancart.nds) were run on a DS Lite; most of
   their expected values come from GBATEK and some were measured on it. Running them in ninge led to
-  the fixes in #368 to #385; they are not part of the automatic tests yet.
+  the changes in #368 to #385; they are not part of the automatic tests yet.
 - **The automatic tests** are our own, plus the
   [SingleStepTests](https://github.com/SingleStepTests/ARM7TDMI) ARM7TDMI suite for the ARMv4T
   instructions.

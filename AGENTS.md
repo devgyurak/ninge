@@ -497,7 +497,7 @@ the `commit` skill (`.claude/skills/commit/SKILL.md`); read it before committing
 ## 10. Do not
 
 - Add, read, or describe how to get a ROM, BIOS, firmware dump, or anything extracted from one
-  (linking cleancart.nds is the one exception, §3.1).
+  (cleancart.nds is the one exception, only as §3.1 allows).
 - Open GPL emulator source, or copy or translate any emulator's code.
 - Guess hardware behavior — write it down as Unverified instead.
 - Put IO, time, randomness, threads, `Rc`/`RefCell`, or `dyn` in ninge-core.

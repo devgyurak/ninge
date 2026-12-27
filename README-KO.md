@@ -17,15 +17,37 @@
 [![Terminals: Ghostty · kitty](https://img.shields.io/badge/terminals-Ghostty%20%C2%B7%20kitty-informational)](#실행)
 [![Last commit](https://img.shields.io/github/last-commit/devgyurak/ninge/develop)](https://github.com/devgyurak/ninge/commits/develop)
 
-[현재 상태](#현재-상태) · [설치](#설치) · [실행](#실행) · [문서](#문서) · [기여](#기여) ·
+[바로 해 보기](#바로-해-보기) · [현재 상태](#현재-상태) · [설치](#설치) · [실행](#실행) · [문서](#문서) · [기여](#기여) ·
 [English](README.md)
 
 </div>
 
 **ninge**("닌지"라고 읽습니다. 두 화면을 잇는 경첩, *hinge*를 비튼 이름입니다)는 Nintendo
 DS 호환 휴대용 게임기를 터미널 안에서 에뮬레이션합니다. 두 화면을 kitty 그래픽 프로토콜로
-그리기 때문에 **Ghostty와 kitty**에서만 동작합니다. 코어는 직접 만들었고 다른 에뮬레이터의
-코드는 들어 있지 않으며, BIOS나 펌웨어 덤프 없이 부팅합니다.
+그리기 때문에 **Ghostty와 kitty**에서만 동작합니다. 코어는 다른 에뮬레이터를 이식하거나 감싼 것이
+아니라 따로 구현한 것이며, BIOS나 펌웨어 덤프 없이 부팅합니다.
+
+ninge는 Claude Code와 함께 개발합니다. 병합 커밋을 빼면 거의 모든 커밋에 Claude가 공동 작성자로 들어 있습니다. 코드의
+출처에 대해 이것이 무엇을 뜻하는지는 [만드는 방법](#만드는-방법)에 적었습니다.
+
+## 바로 해 보기
+
+가지고 있는 ROM이 없어도 됩니다. [Corvane](https://github.com/devgyurak/cleancart.nds/tree/main/games/corvane)은 ninge 메인테이너가 만드는
+홈브루 모음 [cleancart.nds](https://github.com/devgyurak/cleancart.nds)에 들어 있는 오픈 소스(Apache-2.0) 3D 슈팅 게임입니다.
+
+3D와 소리는 0.4.0부터 나옵니다. 0.4.0이 crates.io에 올라오기 전에는 아래 첫 줄 대신
+`cargo install --git https://github.com/devgyurak/ninge --branch develop ninge`을 쓰세요.
+Linux에서는 [시스템 패키지](#설치)를 먼저 설치해야 합니다. 그다음 Ghostty나 kitty에서 실행하세요.
+
+```sh
+cargo install ninge
+curl -LO https://github.com/devgyurak/cleancart.nds/releases/download/corvane-v1.0.0/corvane-v1.0.0.zip
+unzip corvane-v1.0.0.zip -d corvane
+ninge corvane/corvane.nds
+```
+
+`X`가 A(발사), `Z`가 B(부스트)이고, 방향키로 움직이며 Enter가 Start입니다. 타이틀 화면에서 20초 동안
+그대로 두면 게임이 저절로 플레이됩니다.
 
 ## 현재 상태
 
@@ -34,12 +56,16 @@ ninge는 초기 단계입니다. 작업은 [`docs/PLAN.md`](docs/PLAN.md)의 단
 
 | 지금 되는 것 | 아직 안 되는 것 |
 |---|---|
-| 두 CPU(ARMv5TE, ARMv4T)와 결정적(deterministic) 이벤트 스케줄러 | 사운드: 레지스터는 응답하지만 소리는 나지 않음 |
-| 두 화면의 2D: 배경, 스프라이트, 윈도우, 블렌딩, 디스플레이 캡처 | 3D: 지오메트리 명령은 받지만 아무것도 그리지 않음 |
-| 키보드, 게임패드, 마우스 입력과 터치스크린, 마이크, 덮개 | 성능 작업: 마지막 단계에서 진행 |
-| 카트리지 읽기, 세이브 칩(EEPROM, FLASH, FRAM)과 세이브 파일 | 디버거 |
-| 실시간 시계(호스트 시계에 맞춤) | 두 화면을 위아래로 놓는 것 외의 레이아웃 |
+| 두 CPU(ARMv5TE, ARMv4T)와 결정적(deterministic) 이벤트 스케줄러 | 성능 작업: 이후 단계에서 진행하므로, 프로그램이 제 속도보다 느릴 수 있음 |
+| 두 화면의 2D: 배경, 스프라이트, 윈도우, 블렌딩, 디스플레이 캡처 | 디버거의 나머지: 중단점과 단계 실행, 메모리, 비디오 메모리, 이벤트 보기 |
+| 3D: 지오메트리 엔진과 소프트웨어 래스터라이저(텍스처, 조명, 그림자, 안개, 외곽선, 안티앨리어싱) | 두 화면을 위아래로 놓는 것 외의 레이아웃 |
+| 사운드: 16채널(PCM, ADPCM, PSG, 노이즈)과 캡처. 기본 출력 장치로 재생하며, 이 장치가 실행 속도도 정함 | 본체끼리의 근거리 무선 플레이 |
+| 키보드, 게임패드, 마우스 입력과 터치스크린, 마이크, 덮개 | |
+| 카트리지 읽기, 세이브 칩(EEPROM, FLASH, FRAM)과 세이브 파일 | |
+| 실시간 시계(호스트 시계에 맞춤) | |
 | HLE BIOS 호출, 직접 부팅, 합성 펌웨어: 덤프 불필요 | |
+| 프로그램의 인터넷 접속. 옵션을 줄 때만 켜지며, 새 기능이라 실제 프로그램으로는 거의 시험하지 못함 | |
+| 기초 디버거: 레지스터, 역어셈블, 3D 명령, 폴리곤 와이어프레임 | |
 
 이 표는 `develop` 브랜치 기준입니다. 배포된 릴리스는 이보다 오래됐을 수 있으며, 릴리스별로
 되는 것과 안 되는 것은 [`docs/release-notes/`](docs/release-notes/)에 있습니다.
@@ -60,8 +86,8 @@ cargo install --locked --path crates/frontend
 ```
 
 macOS(Apple Silicon 우선)와 Linux를 지원하고, Windows는 지원 예정입니다. Linux에서는 게임패드
-지원을 빌드하려면 libudev 헤더가 필요하므로 `libudev-dev`와 `pkg-config`(Debian·Ubuntu 패키지
-이름)를 먼저 설치하세요.
+지원에 libudev 헤더가, 소리 출력에 ALSA 헤더가 필요하므로 `libudev-dev`, `libasound2-dev`,
+`pkg-config`(Debian·Ubuntu 패키지 이름)를 먼저 설치하세요.
 
 ## 실행
 
@@ -82,6 +108,9 @@ ninge path/to/program.nds   # ROM 바로 실행
 않고, 화면에서 직접 바꾼 것만 저장됩니다.
 
 `--volume 60`은 음량을 60%로 시작합니다.
+
+소리는 기본 출력 장치로 재생하고, 그 장치의 클록에 실행 속도를 맞춥니다. `--no-audio`를 주거나 장치를
+열 수 없으면 아무 소리도 내지 않고 본체의 프레임 속도(약 59.83Hz)로 실행합니다.
 
 `--focus-pause`를 주면 터미널이 포커스를 잃는 동안 ninge는 소리를 포함해 일시정지하고,
 포커스가 돌아오면 이어서 실행합니다.
@@ -191,15 +220,30 @@ cargo run -p ninge-runner -- testroms/build/smoke.nds --frames 3
 [`docs/release-notes/`](docs/release-notes/)의 노트로 GitHub Release를 만듭니다.
 `ninge-runner`와 `ninge-tracediff`는 저장소용 도구라 배포하지 않습니다.
 
-## 클린룸
+## 만드는 방법
 
+ninge는 Claude Code로 작성합니다. 메인테이너가 목표와 설계 결정을 정하고 결과를 직접 써 보며, 코드와
+테스트, 노트는 대부분 에이전트가 씁니다.
+
+- **다른 에뮬레이터의 코드를 복사하거나 이식·번역하지 않습니다.** 코딩 에이전트는 GPL 에뮬레이터의
+  소스를 열 수 없고, 잘 알려진 프로젝트는 훅이 막습니다. 사람은 문제를 어떻게 풀었는지 이해하려고 읽을 수 있습니다
+  ([계획 §2](docs/PLAN-KO.md#2-법적라이선스-원칙-모든-작업에-우선-적용)). 참조 에뮬레이터의 릴리스
+  바이너리는 비교용 블랙박스로만 쓸 수 있습니다.
+- **이것을 클린룸 구현이라고 부르지 않습니다.** 언어 모델이 학습 데이터에서 에뮬레이터 소스를 보았을 수
+  있고, 보지 않았다고 증명할 수 없습니다. 직접 확인할 수 있는 것은 저장소에 있습니다. 코드의 바탕이 된
+  노트, 테스트, 커밋 기록입니다.
+- **하드웨어 동작은 노트에서 구현합니다.** 주로 GBATEK을 바탕으로 우리 자신의 표현으로 쓴
+  [`docs/hw/`](docs/hw/)의 노트입니다. 확실하지 않은 동작은 추측하지 않고 미확인(unverified)으로
+  표시하며, 아직 많이 남아 있습니다.
+- **실기에서 확인한 프로그램을 돌려 보았습니다.** ninge 자체를 실기와 나란히 비교한 적은 없습니다.
+  [cleancart.nds](https://github.com/devgyurak/cleancart.nds)의 자가 판정 ROM은 DS Lite에서 실행해 본 것이고, 기대값은 대부분 GBATEK에서,
+  일부는 그 실기에서 잰 값입니다. 이 ROM들을 ninge에서 돌려 찾은 문제를 #368~#385에서 고쳤습니다.
+  아직 자동 테스트에는 들어 있지 않습니다.
+- **자동 테스트**는 직접 만든 것과, ARMv4T 명령을 확인하는
+  [SingleStepTests](https://github.com/SingleStepTests/ARM7TDMI)의 ARM7TDMI 테스트입니다.
 - 상용 ROM, 세이브, BIOS나 펌웨어 덤프, 또는 거기서 추출한 어떤 것도 이 저장소에 없습니다.
   직접 만든 테스트 ROM의 빌드 결과물조차 넣지 않습니다. 테스트는
-  [`testroms/`](testroms/)에서 빌드한 프로그램만 씁니다.
-- 하드웨어 동작은 주로 GBATEK을 바탕으로 우리 자신의 표현으로 쓴 [`docs/hw/`](docs/hw/)의
-  노트에서 구현합니다. 확실하지 않은 동작은 추측하지 않고 미확인(unverified)으로 표시합니다.
-- 다른 에뮬레이터의 코드는 복사하거나 이식·번역하지 않습니다. 참조 에뮬레이터의 릴리스 바이너리는
-  블랙박스 오라클로만 씁니다.
+  [`testroms/`](testroms/)에서 빌드한 프로그램과 위의 CPU 테스트만 씁니다.
 
 전체 규칙은 [`AGENTS.md`](AGENTS.md) §3에 있습니다.
 
@@ -225,15 +269,15 @@ AGENTS.md          모든 코딩 에이전트와 기여자를 위한 프로젝�
 | [`docs/PLAN-KO.md`](docs/PLAN-KO.md) ([English](docs/PLAN.md)) | 목표, 아키텍처, 단계별 로드맵([§5](docs/PLAN-KO.md#5-로드맵)), 레퍼런스([§9](docs/PLAN-KO.md#9-레퍼런스)) |
 | [`docs/STATUS.md`](docs/STATUS.md) | 현재 단계, 단계별 완료 조건, 확정된 결정 |
 | [`docs/release-notes/`](docs/release-notes/) | 릴리스마다 되는 것과 안 되는 것 |
-| [`docs/hw/`](docs/hw/README.md) | 자체 표현으로 쓴 하드웨어 노트: 클린룸의 경계 |
-| [`AGENTS.md`](AGENTS.md) | 아키텍처 규칙([§2](AGENTS.md#2-architecture--never-violate)), 클린룸([§3](AGENTS.md#3-clean-room-and-legal-invariants--the-most-dangerous-part)), 테스트([§5](AGENTS.md#5-tests--enforced-rules)) |
+| [`docs/hw/`](docs/hw/README.md) | 자체 표현으로 쓴 하드웨어 노트: 코드의 바탕 |
+| [`AGENTS.md`](AGENTS.md) | 아키텍처 규칙([§2](AGENTS.md#2-architecture--never-violate)), 출처와 법적 규칙([§3](AGENTS.md#3-clean-room-and-legal-invariants--the-most-dangerous-part)), 테스트([§5](AGENTS.md#5-tests--enforced-rules)) |
 | [`testroms/README.md`](testroms/README.md) | 테스트 ROM 각각과 그것이 확인하는 것 |
 | [`tests/golden/README.md`](tests/golden/README.md) | 골든 프레임 해시를 만드는 법과 바꿀 수 있는 때 |
 | [`decision` 라벨 이슈](https://github.com/devgyurak/ninge/issues?q=label%3Adecision) | 맥락과 대안을 함께 남긴 설계 결정 |
 
 ## 기여
 
-먼저 [`AGENTS.md`](AGENTS.md)를 읽어 주세요. 아키텍처 규칙, 클린룸 규칙, 테스트 규칙이 모두
+먼저 [`AGENTS.md`](AGENTS.md)를 읽어 주세요. 아키텍처 규칙, 출처와 법적 규칙, 테스트 규칙이 모두
 여기에 있고, 풀 리퀘스트 전에 `./scripts/verify.sh`가 통과해야 합니다. 풀 리퀘스트는
 `develop`으로 보냅니다.
 

@@ -68,7 +68,8 @@ says is unknown, and an Unverified item with no code marker (or the reverse).
   `Pokémon`, … — hardware register and part names are exempt. The top-level struct is
   `Machine`.
 - README and docs name the compatible hardware descriptively and minimally; no logo or
-  wordmark styled like a company mark; no link to, or instructions for, obtaining ROMs or BIOS.
+  wordmark styled like a company mark; no link to, or instructions for, obtaining ROMs
+  (except linking cleancart.nds, AGENTS.md §3.1) or BIOS. No public claim of a clean-room implementation.
 
 ### 7. No monetization
 No `FUNDING.yml`, sponsor badge, donation link, or paid feature.

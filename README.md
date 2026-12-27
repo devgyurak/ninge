@@ -17,15 +17,37 @@
 [![Terminals: Ghostty · kitty](https://img.shields.io/badge/terminals-Ghostty%20%C2%B7%20kitty-informational)](#run)
 [![Last commit](https://img.shields.io/github/last-commit/devgyurak/ninge/develop)](https://github.com/devgyurak/ninge/commits/develop)
 
-[Status](#status) · [Install](#install) · [Run](#run) · [Documentation](#documentation) ·
+[Try it](#try-it) · [Status](#status) · [Install](#install) · [Run](#run) · [Documentation](#documentation) ·
 [Contributing](#contributing) · [Korean](README-KO.md)
 
 </div>
 
 **ninge** (said "ninji"; a twist on *hinge*, the joint between two screens) emulates a
 Nintendo DS–compatible handheld inside the terminal. Both screens are drawn with the kitty
-graphics protocol, so it runs in **Ghostty and kitty** only. The core is our own, with no
-code from another emulator, and it boots without any BIOS or firmware dump.
+graphics protocol, so it runs in **Ghostty and kitty** only. The core is its own implementation, not
+a port or a wrapper of another emulator, and it boots without any BIOS or firmware dump.
+
+ninge is co-developed with Claude Code: nearly every non-merge commit has Claude as its co-author. What that
+means for where the code comes from is under [How it is made](#how-it-is-made).
+
+## Try it
+
+You need no ROM of your own. [Corvane](https://github.com/devgyurak/cleancart.nds/tree/main/games/corvane) is an open-source (Apache-2.0)
+3D shooter from [cleancart.nds](https://github.com/devgyurak/cleancart.nds), a homebrew collection by ninge's maintainer.
+
+3D and sound need version 0.4.0. Until it is on crates.io, replace the first line below with
+`cargo install --git https://github.com/devgyurak/ninge --branch develop ninge`. On Linux,
+install the [system packages](#install) first. Then, in Ghostty or kitty:
+
+```sh
+cargo install ninge
+curl -LO https://github.com/devgyurak/cleancart.nds/releases/download/corvane-v1.0.0/corvane-v1.0.0.zip
+unzip corvane-v1.0.0.zip -d corvane
+ninge corvane/corvane.nds
+```
+
+`X` is A (fire), `Z` is B (boost), the arrow keys move and Enter is Start. Left alone on its title
+screen for 20 seconds, the game plays by itself.
 
 ## Status
 
@@ -34,13 +56,16 @@ in [`docs/STATUS.md`](docs/STATUS.md).
 
 | Works today | Not yet |
 |---|---|
-| Both CPUs (ARMv5TE and ARMv4T) on a deterministic event scheduler | 3D: geometry commands are accepted, nothing is drawn |
-| Both screens in 2D: backgrounds, sprites, windows, blending, display capture | Performance work: it is the last phase |
-| Sound: 16 channels (PCM, ADPCM, PSG, noise) and capture, played through the default output device, which also sets the speed | The debugger |
-| Keyboard, gamepad and mouse input; the touch screen, the microphone and the lid | Layouts other than one screen above the other |
+| Both CPUs (ARMv5TE and ARMv4T) on a deterministic event scheduler | Performance work: it is a later phase, so a program may run below full speed |
+| Both screens in 2D: backgrounds, sprites, windows, blending, display capture | The rest of the debugger: breakpoints and stepping, memory, video memory and event views |
+| 3D: the geometry engine and a software rasterizer with textures, lighting, shadows, fog, edge marking and anti-aliasing | Layouts other than one screen above the other |
+| Sound: 16 channels (PCM, ADPCM, PSG, noise) and capture, played through the default output device, which also sets the speed | Local wireless play between consoles |
+| Keyboard, gamepad and mouse input; the touch screen, the microphone and the lid | |
 | Cartridge reads, save chips (EEPROM, FLASH, FRAM) and save files | |
 | The real-time clock, set from the host's clock | |
 | HLE BIOS calls, direct boot and synthetic firmware: no dump needed | |
+| Internet access for programs, off unless you ask for it; new, and little tested with real programs | |
+| A first debugger: registers, disassembly, 3D commands and a polygon wireframe | |
 
 The table describes the `develop` branch. A published release can be older: what each one
 can and cannot do is in [`docs/release-notes/`](docs/release-notes/).
@@ -202,16 +227,30 @@ crates.io after the maintainer approves it, and creates the GitHub Release with 
 from [`docs/release-notes/`](docs/release-notes/). `ninge-runner` and `ninge-tracediff` are
 repository tools and are not published.
 
-## Clean room
+## How it is made
 
+ninge is written with Claude Code. The maintainer sets the goals, settles the design decisions and
+tries the result; the agent writes most of the code, the tests and the notes.
+
+- **No code from another emulator is copied, ported or translated.** The coding agents may not open
+  GPL emulator source, and a hook blocks the best-known projects. People may read it to understand how a problem was
+  solved ([plan §2](docs/PLAN.md#2-legal-and-licensing-principles-apply-before-everything-else)).
+  A reference emulator's release binary may be used only as a black box to compare with.
+- **We do not call this a clean-room implementation.** A language model may have seen emulator source
+  in its training data, and we cannot show that it did not. What you can check is in the repository:
+  the notes the code is written from, the tests, and the history.
+- **Hardware behavior comes from notes** in our own words in [`docs/hw/`](docs/hw/), mainly from
+  GBATEK. Uncertain behavior is marked unverified, not guessed, and there is still a lot of it.
+- **It has been run against programs checked on a console.** ninge itself has not been compared with a
+  console side by side. The self-judging ROMs of [cleancart.nds](https://github.com/devgyurak/cleancart.nds) were run on a DS Lite; most of
+  their expected values come from GBATEK and some were measured on it. Running them in ninge led to
+  the fixes in #368 to #385; they are not part of the automatic tests yet.
+- **The automatic tests** are our own, plus the
+  [SingleStepTests](https://github.com/SingleStepTests/ARM7TDMI) ARM7TDMI suite for the ARMv4T
+  instructions.
 - No commercial ROM, save, BIOS or firmware dump, or anything extracted from one, is in this
   repository — not even our own built test ROMs. Tests use only programs built from
-  [`testroms/`](testroms/).
-- Hardware behavior is implemented from notes written in our own words in
-  [`docs/hw/`](docs/hw/), mainly from GBATEK. Uncertain behavior is marked unverified, not
-  guessed.
-- No code from another emulator is copied or translated. A reference emulator's release
-  binary is used only as a black-box oracle.
+  [`testroms/`](testroms/) and the CPU suite above.
 
 The full rules are in [`AGENTS.md`](AGENTS.md) §3.
 
@@ -237,16 +276,16 @@ AGENTS.md          project conventions for every coding agent and contributor
 | [`docs/PLAN.md`](docs/PLAN.md) ([Korean](docs/PLAN-KO.md)) | Goals, architecture, the phased roadmap ([§5](docs/PLAN.md#5-roadmap)), references ([§9](docs/PLAN.md#9-references)) |
 | [`docs/STATUS.md`](docs/STATUS.md) | The current phase, each phase's done-when, settled decisions |
 | [`docs/release-notes/`](docs/release-notes/) | What each release can and cannot do |
-| [`docs/hw/`](docs/hw/README.md) | Hardware notes in our own words: the clean-room boundary |
-| [`AGENTS.md`](AGENTS.md) | Architecture rules ([§2](AGENTS.md#2-architecture--never-violate)), clean room ([§3](AGENTS.md#3-clean-room-and-legal-invariants--the-most-dangerous-part)), tests ([§5](AGENTS.md#5-tests--enforced-rules)) |
+| [`docs/hw/`](docs/hw/README.md) | Hardware notes in our own words, which the code is written from |
+| [`AGENTS.md`](AGENTS.md) | Architecture rules ([§2](AGENTS.md#2-architecture--never-violate)), source and legal rules ([§3](AGENTS.md#3-clean-room-and-legal-invariants--the-most-dangerous-part)), tests ([§5](AGENTS.md#5-tests--enforced-rules)) |
 | [`testroms/README.md`](testroms/README.md) | Each test ROM and what it checks |
 | [`tests/golden/README.md`](tests/golden/README.md) | How golden-frame hashes are made and when they may change |
 | [Issues labeled `decision`](https://github.com/devgyurak/ninge/issues?q=label%3Adecision) | Design decisions with their context and alternatives |
 
 ## Contributing
 
-Read [`AGENTS.md`](AGENTS.md) first: it holds the architecture rules, the clean-room rules
-and the test conventions, and `./scripts/verify.sh` must pass before a pull request. Pull
+Read [`AGENTS.md`](AGENTS.md) first: it holds the architecture rules, the source and legal
+rules and the test conventions, and `./scripts/verify.sh` must pass before a pull request. Pull
 requests go to `develop`.
 
 ## License

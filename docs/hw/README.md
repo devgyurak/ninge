@@ -2,7 +2,7 @@
 
 One note per hardware feature, written **in our own words** from GBATEK (plan §7.1 step 1).
 Code in `ninge-core` implements what a note says; a behavior with no note is not
-implemented yet. These notes are also the clean-room boundary: they carry *facts about the
+implemented yet. These notes are also the boundary to other emulators' code: they carry *facts about the
 hardware*, never code or structure from another emulator (AGENTS.md §3).
 
 File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,

@@ -158,12 +158,19 @@ A mistake here cannot be undone. Once a commercial ROM, a BIOS byte, or a transl
 function is in git history, every clone and fork keeps it; a force-push recalls nothing.
 These rules come before every other consideration (plan §2, §8 rules 1, 2, 8, 10).
 
+"Clean-room" in this repository is the name of these rules, **not a claim to make in public**: a
+model's training data may hold emulator source. The README, release notes, and posts say that no
+code was copied, ported, or translated, and that the code is written with AI.
+
 ### 3.1 No dumps, no extracted data
 
 - Never add a commercial ROM (`.nds` `.srl` `.dsi` `.ids` `.gba`), a save (`.sav` `.dsv`),
   data extracted from either, or a screenshot of a commercial game — not to the repo, a test
   fixture, an issue, a PR, or a commit message.
-- Never describe where to obtain ROMs, and never link to such a source.
+- Never describe where to obtain ROMs, and never link to such a source. **One exception:** the
+  maintainer's own open-source homebrew, `github.com/devgyurak/cleancart.nds`, may be linked,
+  used in a download command, and shown in screenshots and recordings. Its ROMs are still
+  never committed.
 - Golden frames and fixtures come **only from our own test ROMs** in `testroms/`.
 - **Built test ROMs are never committed — ours included.** Only their sources in `testroms/`
   are tracked; tests build the ROMs from source with BlocksDS, locally and in CI. The guard
@@ -489,7 +496,8 @@ the `commit` skill (`.claude/skills/commit/SKILL.md`); read it before committing
 
 ## 10. Do not
 
-- Add, read, or describe how to get a ROM, BIOS, firmware dump, or anything extracted from one.
+- Add, read, or describe how to get a ROM, BIOS, firmware dump, or anything extracted from one
+  (cleancart.nds is the one exception, only as §3.1 allows).
 - Open GPL emulator source, or copy or translate any emulator's code.
 - Guess hardware behavior — write it down as Unverified instead.
 - Put IO, time, randomness, threads, `Rc`/`RefCell`, or `dyn` in ninge-core.

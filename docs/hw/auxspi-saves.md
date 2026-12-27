@@ -84,6 +84,11 @@ continues. With hold = 1 the chip stays selected, and the next transfer belongs 
 session. With hold = 0 the chip is deselected when this transfer completes, and the session ends.
 That is why software clears hold *before* the last byte of a command (GBATEK, AUXSPICNT).
 
+The session also ends when the program turns the SPI side of the slot off (bit 13 or bit 15 = 0),
+whatever the hold bit was. The EEPROM functions of libnds work this way: they keep hold set for
+every byte and end each command by writing hold alone (`0040h`). The console's own SPI bus is known
+to behave like this on a DS Lite (`spi.md`, "Chip select and hold"); the card slot was not measured.
+
 A command's effect on the chip's registers (WEL, the write-protect bits) happens when the session
 ends. A byte of data is written to memory as soon as it arrives.
 
@@ -318,9 +323,11 @@ hardware, or a trace against the reference emulator used as an oracle.
   time). Verify by timing a transfer.
 - **AUXSPIDATA written while busy** is ignored here; the real chip may corrupt the byte or queue
   it. `io/cart/`.
-- **A write to AUXSPIDATA with the slot mode or enable off**, and a change of mode or enable during
-  a session, are not described; the model ignores the first and leaves a session running through
-  the second. `io/cart/`.
+- **A write to AUXSPIDATA with the slot mode or enable off** is not described; the model ignores
+  it. `io/cart/`.
+- **Turning the slot's SPI side off during a session** ends it in the model, for the mode bit and
+  the enable bit alike. GBATEK does not describe it; the evidence is that libnds relies on it, with
+  both bits cleared together. `io/cart/` (`write_byte`).
 - **The 128K EEPROM**: its page size (the model uses 256), its address width (GBATEK has a "?"),
   and whether its command set is the 16-bit one with one more address byte. `cart/save/`.
 - **Writing into a write-protected region** (WP bits): the model ignores the bytes and still clears

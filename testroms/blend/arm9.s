@@ -26,6 +26,7 @@
 @
 @ Steps: nine rows of four words, written in VBlank: BLDCNT | BLDALPHA << 16 and BLDY of engine A,
 @ then the same of engine B.
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ DISPCNT_B, 0x04001000
@@ -59,6 +60,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     ldr r1, =0x8203

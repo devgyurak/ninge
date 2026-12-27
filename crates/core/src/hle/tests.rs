@@ -429,6 +429,7 @@ fn given_a_booted_program_when_loading_another_then_registers_are_the_new_progra
 #[test]
 fn given_a_counting_loop_when_running_one_frame_then_r0_is_560190() {
     let mut machine = booted(&loop_image());
+    machine.cache_everything();
     machine.run_frame(crate::Input::new());
     // 263 * 355 * 6 * 2 = 1,120,380 steps; the loop is two instructions per count.
     assert_eq!(machine.inspect().arm9().regs().get(0), 560_190);
@@ -437,6 +438,7 @@ fn given_a_counting_loop_when_running_one_frame_then_r0_is_560190() {
 #[test]
 fn given_a_counting_loop_when_running_two_frames_then_r0_is_1120380() {
     let mut machine = booted(&loop_image());
+    machine.cache_everything();
     machine.run_frame(crate::Input::new());
     machine.run_frame(crate::Input::new());
     assert_eq!(machine.inspect().arm9().regs().get(0), 1_120_380);
@@ -445,6 +447,7 @@ fn given_a_counting_loop_when_running_two_frames_then_r0_is_1120380() {
 #[test]
 fn given_a_booted_program_when_running_a_frame_then_frame_count_is_one() {
     let mut machine = booted(&loop_image());
+    machine.cache_everything();
     machine.run_frame(crate::Input::new());
     assert_eq!(machine.frame_count(), 1);
 }
@@ -452,9 +455,11 @@ fn given_a_booted_program_when_running_a_frame_then_frame_count_is_one() {
 #[test]
 fn given_a_booted_program_when_cloned_after_one_frame_then_both_copies_agree_after_the_next() {
     let mut straight = booted(&loop_image());
+    straight.cache_everything();
     straight.run_frame(crate::Input::new());
     straight.run_frame(crate::Input::new());
     let mut resumed = booted(&loop_image());
+    resumed.cache_everything();
     resumed.run_frame(crate::Input::new());
     let mut copy = resumed.clone();
     copy.run_frame(crate::Input::new());
@@ -601,12 +606,26 @@ fn trap_table_failures() -> Vec<u32> {
         (0x0000_0014, None, None),
         (0x0000_0018, None, None),
         (0x0000_002C, None, Some(Trap::IntrWaitLoop)),
-        (0x0000_0030, None, None),
+        // The four addresses of a WaitByLoop pass, `+28h`-`+34h`; only the last ends the pass.
+        (0x0000_0030, None, Some(Trap::WaitLoop { last: false })),
+        (0x0000_0034, None, Some(Trap::WaitLoop { last: false })),
+        (0x0000_0038, None, Some(Trap::WaitLoop { last: false })),
+        (0x0000_003C, None, Some(Trap::WaitLoop { last: true })),
+        (0x0000_0032, None, None),
+        (0x0000_0040, None, None),
+        // R15 below the pipeline distance: the address 8 less wraps, and must match nothing.
+        (0x0000_0000, None, None),
+        (0x0000_0004, None, None),
+        (0xFFFF_0000, None, None),
+        (0xFFFF_0004, None, None),
         (0x0200_0010, None, None),
         (0xFFFF_0010, Some(Trap::Swi), None),
         (0xFFFF_0020, Some(Trap::Irq), None),
         (0xFFFF_0028, Some(Trap::IrqReturn), None),
         (0xFFFF_002C, Some(Trap::IntrWaitLoop), None),
+        (0xFFFF_0030, Some(Trap::WaitLoop { last: false }), None),
+        (0xFFFF_003C, Some(Trap::WaitLoop { last: true }), None),
+        (0xFFFF_0040, None, None),
         (0xFFFF_0024, None, None),
         (0xFFFE_0010, None, None),
     ];

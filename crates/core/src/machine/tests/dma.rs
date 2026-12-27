@@ -4,9 +4,9 @@
 //! enable write retires, VBlank at line 192, HBlank in lines 0-191, channels 0 to 3 in order;
 //! "Transferring": through the owning CPU's bus with the TCM off; "Fill"; "The end of a
 //! transfer": IF bit 8 + n; "Edge cases": a register or an IPC FIFO as source or destination;
-//! "Model": one DMA-start event per channel, atomic transfer, an ARM7 start fires at the end of
+//! "Model": one event per channel, the units moved at the start, an ARM7 start fires at the end of
 //! the round), `docs/hw/display-timing.md` (line 192 begins at `192 * LINE_CYCLES`; "Hooks for
-//! later features"), `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle;
+//! later features"), `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle from its cache;
 //! "Interleaving"; "Savestate checks"), `docs/hw/ipc.md` ("Sending", "Error", "Disabled FIFO")
 //! and `docs/hw/arm9-memory-map.md` (main RAM mirrors every 4 MiB), never from running the code.
 //! Tests named `..._unverified` pin a modeled choice from "Unverified".
@@ -56,9 +56,9 @@ const fn fill_addr(n: u32) -> u32 {
     0x0400_00E0 + 4 * n
 }
 
-const B_SELF: u32 = 0xEAFF_FFFE;
+pub(super) const B_SELF: u32 = 0xEAFF_FFFE;
 /// `mov r0, #0x55`, `mov r1, #0x66`, `b .`.
-const SPIN: [u32; 3] = [0xE3A0_0055, 0xE3A0_1066, B_SELF];
+pub(super) const SPIN: [u32; 3] = [0xE3A0_0055, 0xE3A0_1066, B_SELF];
 /// `MCR p15, 0, R0, C9, C1, 0` (DTCM region register) and `MCR p15, 0, R1, C1, C0, 0` (control).
 const MCR_DTCM_REGION: u32 = 0xEE09_0F11;
 const MCR_CONTROL_R1: u32 = 0xEE01_1F10;
@@ -67,16 +67,22 @@ const DTCM: u32 = 0x0210_0000;
 /// The same main-RAM byte one 4 MiB mirror up, outside the 16 KiB DTCM.
 const DTCM_BEHIND: u32 = DTCM + 0x40_0000;
 
-fn rom_with(arm9: &[u32], arm7: &[u32]) -> Vec<u8> {
+pub(super) fn rom_with(arm9: &[u32], arm7: &[u32]) -> Vec<u8> {
     let mut image = Image::valid();
     image.arm9_code = words(arm9);
     image.arm7_code = words(arm7);
     image.build()
 }
 
+/// Whole rounds, until every transfer these tests start has had its time on the bus.
+fn finish_dma(m: &mut Machine) {
+    rounds(m, 10);
+}
+
 pub(super) fn machine() -> Machine {
     let mut m = Machine::new();
     m.load_rom(rom_with(&SPIN, &SPIN)).expect("synthetic image");
+    m.cache_everything();
     m
 }
 
@@ -85,6 +91,7 @@ fn machine_with_dtcm() -> Machine {
     let mut m = Machine::new();
     m.load_rom(rom_with(&[MCR_DTCM_REGION, MCR_CONTROL_R1, B_SELF], &SPIN))
         .expect("synthetic image");
+    m.cache_everything();
     m.arm9.regs_mut().set(0, DTCM | 5 << 1);
     m.arm9.regs_mut().set(1, 1 << 16);
     m.step_arm9();
@@ -151,17 +158,20 @@ pub(super) fn run_frames(m: &mut Machine, frames: u32) {
 }
 
 /// The pending DMA start events as `(time, arm9, channel)`, in firing order.
-fn dma_events(m: &Machine) -> Vec<(u64, bool, u8)> {
+pub(super) fn dma_events(m: &Machine) -> Vec<(u64, bool, u8)> {
+    slot_events(m, DeviceId::Dma)
+}
+
+/// The events of `of`'s slots in the queue, in firing order: when, whose, and which slot.
+pub(super) fn slot_events(m: &Machine, of: DeviceId) -> Vec<(u64, bool, u8)> {
     m.inspect()
         .scheduler()
         .pending()
         .iter()
         .filter_map(|event| match event.kind {
-            EventKind::Slot {
-                device: DeviceId::Dma,
-                arm9,
-                slot: channel,
-            } => Some((event.time, arm9, channel)),
+            EventKind::Slot { device, arm9, slot } if device == of => {
+                Some((event.time, arm9, slot))
+            }
             _ => None,
         })
         .collect()
@@ -189,7 +199,7 @@ fn immediate9() -> Machine {
 #[test]
 fn given_an_immediate_write_to_dma0cnt_when_the_write_retires_then_a_start_event_is_queued_at_the_floor()
  {
-    // The write runs at master time 0; an ARM9 instruction costs one master cycle
+    // The write runs at master time 0; a cached ARM9 instruction costs one master cycle
     // (`scheduler.md`, "Cost per instruction"), so the start is queued at 1 and never before.
     let m = immediate9();
     assert_eq!(dma_events(&m), vec![(1, true, 0)]);
@@ -220,9 +230,10 @@ fn given_a_queued_immediate_start_when_one_round_runs_then_the_words_are_copied(
 }
 
 #[test]
-fn given_a_queued_immediate_start_when_one_round_runs_then_enable_clears_and_no_start_remains() {
+fn given_a_queued_immediate_start_when_its_time_has_passed_then_enable_clears_and_no_start_remains()
+{
     let mut m = immediate9();
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (busy9(&m, 0), m.inspect().dma9().pending(0), dma_events(&m)),
         (0, false, vec![])
@@ -295,14 +306,14 @@ fn given_an_arm7_start_written_while_it_lags_the_clock_when_the_round_ends_then_
 }
 
 #[test]
-fn given_an_arm7_start_queued_late_when_the_next_round_runs_then_the_words_are_copied_and_enable_clears()
+fn given_an_arm7_start_queued_late_when_its_time_has_passed_then_the_words_are_copied_and_enable_clears()
  {
     let mut m = machine();
     run_round(&mut m);
     poke_words(&mut m, SRC, &[0x0BAD_CAFE]);
     set7(&mut m, 10, 0, SRC, DST, ENABLE | WORD | 1);
     let before = (peek_words(&m, DST, 1), m.inspect().dma7().pending(0));
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (
             before,
@@ -323,7 +334,7 @@ fn arm9_irq_failures() -> Vec<(u32, u32)> {
         .filter_map(|ch| {
             let mut m = machine();
             set9(&mut m, ch, SRC, DST, ENABLE | IRQ | WORD | 1);
-            rounds(&mut m, 1);
+            finish_dma(&mut m);
             let got = m.inspect().irq9().if_();
             (got != if_dma(ch)).then_some((ch, got))
         })
@@ -335,13 +346,27 @@ fn given_each_arm9_channel_with_the_irq_bit_when_its_transfer_ends_then_if_bit_8
     assert_eq!(arm9_irq_failures(), vec![]);
 }
 
+#[test]
+fn given_an_arm7_ahead_of_the_clock_when_its_dma_starts_a_timer_then_the_timer_starts_at_the_clock()
+{
+    // The unit moves at the event's time, 0, whatever instruction the ARM7 is in: an F/1 timer with
+    // 16 ticks to go overflows 32 master cycles later (`timers.md`, "Clock").
+    let mut m = machine();
+    m.bus9().write32(SRC, 0x00C0_FFF0);
+    set7(&mut m, 0, 0, SRC, 0x0400_0100, ENABLE | WORD | 1);
+    m.arm7_clock = 100;
+    run_round(&mut m);
+    let times: Vec<u64> = m.scheduler.pending().iter().map(|e| e.time).collect();
+    assert!(times.contains(&32), "{times:?}");
+}
+
 /// `(channel, IF)` for each ARM7 channel that does not raise exactly IF bit 8 + n on the ARM7.
 fn arm7_irq_failures() -> Vec<(u32, u32)> {
     (0..4)
         .filter_map(|ch| {
             let mut m = machine();
             set7(&mut m, 0, ch, SRC, DST, ENABLE | IRQ | WORD | 1);
-            rounds(&mut m, 1);
+            finish_dma(&mut m);
             let got = m.inspect().irq7().if_();
             (got != if_dma(ch) || m.inspect().irq9().if_() != 0).then_some((ch, got))
         })
@@ -407,11 +432,11 @@ fn given_a_vblank_channel_when_line_192_starts_then_its_start_is_queued_at_that_
 }
 
 #[test]
-fn given_a_vblank_channel_when_the_round_after_line_192_runs_then_the_words_are_copied_and_enable_clears()
+fn given_a_vblank_channel_when_its_time_after_line_192_has_passed_then_the_words_are_copied_and_enable_clears()
  {
     let mut m = vblank9();
     run_until(&mut m, 0, 192);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (peek_words(&m, DST, 4), busy9(&m, 0), dma_events(&m).len()),
         (vec![1, 2, 3, 4], 0, 0)
@@ -419,7 +444,7 @@ fn given_a_vblank_channel_when_the_round_after_line_192_runs_then_the_words_are_
 }
 
 #[test]
-fn given_an_arm7_vblank_channel_when_line_192_starts_and_a_round_runs_then_the_words_are_copied_with_the_arm7_irq()
+fn given_an_arm7_vblank_channel_when_line_192_starts_and_its_time_has_passed_then_the_words_are_copied_with_the_arm7_irq()
  {
     let mut m = machine();
     poke_words(&mut m, SRC, &[7, 8]);
@@ -433,7 +458,7 @@ fn given_an_arm7_vblank_channel_when_line_192_starts_and_a_round_runs_then_the_w
     );
     run_until(&mut m, 0, 192);
     let queued = dma_events(&m);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (
             queued,
@@ -499,7 +524,7 @@ fn given_a_vblank_channel_enabled_during_vblank_when_the_next_line_192_starts_th
     run_until(&mut m, 0, 200);
     set9(&mut m, 0, SRC, DST, ENABLE | WORD | ARM9_VBLANK | 4);
     run_until(&mut m, 1, 192);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(
         (peek_words(&m, DST, 4), busy9(&m, 0)),
         (vec![1, 2, 3, 4], 0)
@@ -622,7 +647,7 @@ fn given_four_vblank_channels_enabled_in_reverse_when_line_192_runs_then_they_ru
 {
     let mut m = chained_vblank9();
     run_until(&mut m, 0, 192);
-    run_round(&mut m);
+    finish_dma(&mut m);
     assert_eq!(peek_words(&m, DST, 4), vec![0x1234_5678; 4]);
 }
 
@@ -662,12 +687,13 @@ fn given_a_mapped_dtcm_when_a_dma_reads_from_its_window_then_it_reads_the_ram_be
 // ---------------------------------------------------- registers and FIFOs as endpoints
 
 #[test]
-fn given_a_dma_writing_another_channels_control_when_it_ends_then_that_channel_is_armed_and_queued()
-{
+fn given_a_dma_writing_another_channels_control_when_its_unit_moves_then_that_channel_is_armed_and_queued()
+ {
     // Channel 0 stores the word `ENABLE | 1` into DMA1CNT: a register write like any other
     // (`dma.md`, "Edge cases"), so channel 1 starts as if a CPU had enabled it. The write lands
     // at the master time the transfer ran (1); a DMA unit's write is floored at `now`, not one
-    // instruction later, so the start is queued at 1 (`dma.md`, "Model").
+    // instruction later, so the start is queued at 1 (`dma.md`, "Model"). Channel 0 itself has the bus
+    // for 2 + 9 + 4 bus cycles, to 31.
     let mut m = machine();
     poke_words(&mut m, SRC, &[ENABLE | 1]);
     poke_halfwords(&mut m, SRC + 0x100, &[0xABCD]);
@@ -681,19 +707,18 @@ fn given_a_dma_writing_another_channels_control_when_it_ends_then_that_channel_i
             peek_halfwords(&m, DST, 1),
             busy9(&m, 0)
         ),
-        (true, vec![(1, true, 1)], vec![0], 0)
+        (true, vec![(1, true, 1), (31, true, 0)], vec![0], 1)
     );
 }
 
 #[test]
-fn given_a_dma_that_armed_another_channel_when_the_next_round_runs_then_that_channel_moves_its_data()
- {
+fn given_a_dma_that_armed_another_channel_when_both_have_ended_then_that_channel_moves_its_data() {
     let mut m = machine();
     poke_words(&mut m, SRC, &[ENABLE | 1]);
     poke_halfwords(&mut m, SRC + 0x100, &[0xABCD]);
     set9(&mut m, 1, SRC + 0x100, DST, 1);
     set9(&mut m, 0, SRC, cnt_addr(1), ENABLE | WORD | 1);
-    rounds(&mut m, 2);
+    finish_dma(&mut m);
     assert_eq!(
         (
             peek_halfwords(&m, DST, 1),
@@ -724,7 +749,7 @@ fn given_a_dma_whose_destination_is_its_own_registers_when_it_runs_then_the_tran
     let mut m = machine();
     poke_words(&mut m, SRC, &[DST + 0x40, 0]);
     set9(&mut m, 0, SRC, dad_addr(0), ENABLE | WORD | 2);
-    rounds(&mut m, 1);
+    finish_dma(&mut m);
     assert_eq!(
         (
             m.inspect().dma9().destination(0),
@@ -963,10 +988,11 @@ fn given_a_machine_with_waiting_channels_when_saved_mid_frame_and_continued_then
     assert!(resumed.save_state() == uninterrupted.save_state());
 }
 
-// The setup writes the registers without running the clock, so the original's starts sit one
-// instruction past `now`; a real run is settled, and a load queues each waiting start at `now`.
+// A channel keeps the time its start is queued for, so a load queues the start there again: the
+// ARM9's one instruction past `now`, the floor of the write that made it, and the ARM7's at `now`
+// (`scheduler.md`, "Savestate checks").
 #[test]
-fn given_a_saved_machine_with_pending_channels_when_loaded_then_the_channels_match_and_each_waiting_start_is_queued_at_now()
+fn given_a_saved_machine_with_pending_channels_when_loaded_then_the_channels_match_and_each_waiting_start_is_queued_where_it_was()
  {
     let original = busy_machine();
     let mut loaded = machine();
@@ -976,12 +1002,14 @@ fn given_a_saved_machine_with_pending_channels_when_loaded_then_the_channels_mat
         (
             loaded.inspect().dma9().clone(),
             loaded.inspect().dma7().clone(),
-            dma_events(&loaded)
+            dma_events(&loaded),
+            dma_events(&loaded) == dma_events(&original)
         ),
         (
             original.inspect().dma9().clone(),
             original.inspect().dma7().clone(),
-            vec![(now, true, 0), (now, false, 1)]
+            vec![(now, false, 1), (now + 1, true, 0)],
+            true
         )
     );
 }

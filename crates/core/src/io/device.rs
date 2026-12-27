@@ -64,11 +64,18 @@ pub(crate) enum Signal {
     CardWordArm9,
     /// A word of the cartridge slot is ready for the ARM7.
     CardWordArm7,
+    /// The geometry command FIFO is less than half full: the ARM9's mode 7 DMA channels take a
+    /// burst (`geometry-engine.md`, "The FIFO IRQ, the DMA start and the stall").
+    GeometryFifoHalf,
 }
 
 impl Signal {
     /// Every signal, in the fixed order `Io` routes a set of them: the bit order of [`Signals`].
-    pub(crate) const ALL: [Self; 2] = [Self::CardWordArm9, Self::CardWordArm7];
+    pub(crate) const ALL: [Self; 3] = [
+        Self::CardWordArm9,
+        Self::CardWordArm7,
+        Self::GeometryFifoHalf,
+    ];
 
     const fn bit(self) -> u8 {
         1 << self as u8
@@ -109,10 +116,33 @@ pub(crate) struct Effect {
     pub(crate) reschedule: SlotMask,
     /// What the device tells the others; `Io` routes it after the IF bits and the slots.
     pub(crate) signals: Signals,
-    /// The access changed what a device waits for, so `Io` asks every device of the CPU that wrote
-    /// for its [`Device::levels`] and routes them: a DMA write may enable a channel whose start
-    /// condition already holds (`dma.md`, "Starting").
-    pub(crate) recheck_levels: bool,
+    /// The access may have enabled a device that waits for a signal another holds, so `Io` asks
+    /// every device of the CPU that wrote for its [`Device::held_signals`] and routes them: a DMA
+    /// write may enable a channel whose start condition already holds (`dma.md`, "Starting").
+    pub(crate) recheck_held_signals: bool,
+    /// The access may have changed what an IF bit that is a level needs, so `Io` asks every device
+    /// of the CPU that wrote for its [`Device::held_requests`] and raises them: a write to the
+    /// geometry block or to the interrupt controller may leave the FIFO IRQ's condition true after
+    /// an acknowledge (`gx-stub.md`, "GXSTAT and the FIFO IRQ"). Kept apart from the signals so a
+    /// write that cannot change a signal does not route it again (an acknowledge would advance a
+    /// stalled card DMA channel).
+    pub(crate) recheck_held_requests: bool,
+    /// Master cycles the access held its CPU: a write to a full geometry FIFO waits for the engine
+    /// (`geometry-engine.md`, "The FIFO IRQ, the DMA start and the stall"). The caller adds them
+    /// to the access's CPU as part of its cost.
+    pub(crate) stall: u64,
+    /// The access asked its CPU to halt: a write of the halt mode to HALTCNT (`interrupts.md`,
+    /// "HALTCNT"). It travels with the access to the CPU whose bus carried it, so no caller polls a
+    /// device for it.
+    pub(crate) halt: bool,
+}
+
+/// What a write through `Io` hands back to the bus that carried it: the cycles it held its CPU and
+/// whether it asked the CPU to halt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) stall: u64,
+    pub(crate) halt: bool,
 }
 
 impl Effect {
@@ -130,7 +160,10 @@ impl Effect {
             requests: self.requests.merge(other.requests),
             reschedule: self.reschedule | other.reschedule,
             signals: self.signals.merge(other.signals),
-            recheck_levels: self.recheck_levels || other.recheck_levels,
+            recheck_held_signals: self.recheck_held_signals || other.recheck_held_signals,
+            recheck_held_requests: self.recheck_held_requests || other.recheck_held_requests,
+            stall: self.stall.saturating_add(other.stall),
+            halt: self.halt || other.halt,
         }
     }
 }
@@ -149,11 +182,18 @@ impl Effect {
 pub(crate) struct Cx<'a> {
     /// Master time of the access, as the CPU's own clock has it.
     pub(crate) now: u64,
+    /// The earliest master time an event the access queues may fire ([`At::floor`]): the least an
+    /// instruction costs after an ARM9 instruction began, the master clock for the ARM7, and `now`
+    /// for an access that is not an instruction's. A device that keeps the time of its own event (a
+    /// DMA start) keeps this one.
+    ///
+    /// [`At::floor`]: crate::io::At::floor
+    pub(crate) floor: u64,
     /// The host's data, as latched when the frame began.
     pub(crate) host: &'a Input,
     /// The cartridge image, empty before a ROM is loaded.
     pub(crate) rom: &'a [u8],
-    /// The levels one device presents to another, read by `Io` when the access began.
+    /// The signals one device presents to another, read by `Io` when the access began.
     pub(crate) lines: Lines,
 }
 
@@ -166,9 +206,14 @@ pub(crate) struct Lines {
     /// (`touch-power.md`, "The pen bit").
     pub(crate) pen_irq_enabled: bool,
     /// POWCNT1 bit 3 powers the geometry engine: with it clear its ports (`0400_0400h`-`0400_06FFh`)
-    /// are read-only (`gx-stub.md`, "Power control"). The bit 2 of the rendering engine gates ports
-    /// that hold no state in the stub, so it has no line.
+    /// are read-only (`gx-stub.md`, "Power control").
     pub(crate) geometry_powered: bool,
+    /// POWCNT1 bit 2 powers the rendering engine: with it clear its registers (`0400_0320h`-
+    /// `0400_03BFh`) are read-only.
+    pub(crate) rendering_powered: bool,
+    /// POWCNT2 bit 1 powers the wireless block: with it clear neither its registers and RAM nor
+    /// WIFIWAITCNT answer the ARM7 (`wireless.md`, "Power and wait states").
+    pub(crate) wireless_powered: bool,
 }
 
 /// The wires at power-on: the touch controller starts in power-down mode 0, so the pen output is
@@ -178,6 +223,8 @@ impl Default for Lines {
         Self {
             pen_irq_enabled: true,
             geometry_powered: true,
+            rendering_powered: true,
+            wireless_powered: true,
         }
     }
 }
@@ -195,13 +242,18 @@ pub(crate) fn cx_with_rom(now: u64, rom: &[u8]) -> Cx<'_> {
     const NOTHING_HELD: Input = Input::new();
     Cx {
         now,
+        floor: now,
         host: &NOTHING_HELD,
         rom,
         lines: Lines::default(),
     }
 }
 
-/// A register device. `offset` is into the device's own register space ([`Port::base`] is
+/// A register device. A device cannot reach the bus, so work that needs memory goes back to the
+/// machine as data in what an access returns, and the machine does it through the CPU's own bus
+/// view: the DMA's `Transfer` ([`Fired::transfer`]) is the pattern for "work on a bus the device
+/// does not own", and [`Effect::halt`] is the same idea for a request to the CPU that wrote.
+/// `offset` is into the device's own register space ([`Port::base`] is
 /// offset 0) and `cx` is the access's time and the host's data. `ARM9` is the CPU asking: a device that
 /// serves one CPU (or two copies of one) is implemented for that CPU's value alone
 /// (`AGENTS.md` §4, "Per-CPU devices").
@@ -231,12 +283,21 @@ pub(crate) trait Device<const ARM9: bool> {
         None
     }
 
-    /// The signals the device holds as a level right now, for the CPU `ARM9` that just wrote a
+    /// The signals the device holds up as a level right now, for the CPU `ARM9` that just wrote a
     /// register: a condition that stays true until something takes it, as a word waiting in the
-    /// cartridge slot. `Io` asks only when an [`Effect`] sets [`Effect::recheck_levels`]. A device
-    /// with no level has none.
-    fn levels(&self) -> Signals {
+    /// cartridge slot. `Io` asks only when an [`Effect`] sets [`Effect::recheck_held_signals`]. A device
+    /// that holds none has none.
+    fn held_signals(&self) -> Signals {
         Signals::default()
+    }
+
+    /// The IF bits the device holds up as a level while its condition is true, for the CPU `ARM9`
+    /// that just wrote a register: an acknowledge clears the bit, and the device raises it again
+    /// at once while the condition holds. `Io` asks only when an [`Effect`] sets
+    /// [`Effect::recheck_held_requests`], and raising a bit that is already set changes nothing. A device
+    /// with no level IRQ has none.
+    fn held_requests(&self) -> Requests {
+        Requests::default()
     }
 
     /// Slot `slot`'s event fired at master time `now`. Whatever it changes comes back in the
@@ -246,13 +307,40 @@ pub(crate) trait Device<const ARM9: bool> {
     }
 }
 
+/// The times a decoded state holds, for the check a savestate load runs ([`Checked::well_formed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StateTimes {
+    /// The master time.
+    pub(crate) now: u64,
+    /// The time the line events have reached: `now`, or `now - 1` in a round a stop interrupted
+    /// after the ARM9 ran (`Machine::events_from`). `None` for a machine with no program, which
+    /// runs no events, so its time says nothing about the line (`state-contents.md`).
+    pub(crate) lines: Option<u64>,
+}
+
+impl StateTimes {
+    /// A state at master time `now` with no program, as a device's own test builds it.
+    #[cfg(test)]
+    pub(crate) const fn at(now: u64) -> Self {
+        Self { now, lines: None }
+    }
+}
+
 /// Whether a device holds only values that exist, for the check a savestate load runs. The
 /// default is yes: a device whose registers take every bit pattern has nothing to check.
 pub(crate) trait Checked {
-    /// Whether the state is one the device can reach, at master time `now`.
-    fn well_formed(&self, _now: u64) -> bool {
+    /// Whether the state is one the device can reach, at the times it holds.
+    fn well_formed(&self, _times: StateTimes) -> bool {
         true
     }
+
+    /// What a load must rebuild once the state has been checked: a buffer the decoder left at
+    /// exactly its length, a value derived from the saved ones. `Io` walks every device (the
+    /// registry), so a device that adds derived state registers its repair here and
+    /// `Machine::load_state` names no device. A derived value is either rebuilt here or compared with
+    /// its source in [`Checked::well_formed`]; it is never trusted as saved. `now` is the master
+    /// time the state holds, for a device whose derived value depends on it (none does yet).
+    fn restore(&mut self, _now: u64) {}
 }
 
 /// What a fired event asks of its caller: an [`Effect`], like a register access, and for DMA the

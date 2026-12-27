@@ -12,9 +12,11 @@ NDSTOOL := $(WONDERFUL)/thirdparty/blocksds/core/tools/ndstool/ndstool
 # The libnds ROMs (C, built with the SDK in the pinned image). They use BlocksDS's stock ARM7 core.
 BLOCKSDS := $(WONDERFUL)/thirdparty/blocksds/core
 CC := $(GCC_BIN)/arm-none-eabi-gcc
-CROMS := console
+CROMS := console wifi
+# The SDK's libraries a ROM links besides libnds: LIBS_<rom>, by their names.
+LIBS_wifi := dswifi
 
-ROMS := smoke boot memmap vramdisp vrambanks bgtext bgengb bgaffine bgext bglarge bgmosaic bgextpal objtext objprio objaffine objbmp objmosaic objlimit objextpal win objwin blend mbright capture capblend mmdisp sched wramcnt irq disptime ipc timers dma swi keypad divsqrt cartread savechip firmware rtc touch sound gx poweroff keyirq
+ROMS := smoke boot memmap memtime vramdisp vrambanks bgtext bgengb bgaffine bgext bglarge bgmosaic bgextpal objtext objprio objaffine objbmp objmosaic objlimit objextpal win objwin blend mbright capture capblend mmdisp sched wramcnt irq disptime ipc timers dma swi keypad divsqrt cartread savechip firmware rtc touch sound gx gxfifo gxmtx gxpoly gxedge gxdepth gxalpha gxshadow gxtoon gxedgemark gxfog gxaa gxtexpal gxtexwrap gxtexalpha gxtex4x4 gxrearbmp gxlight gxblend gxtest poweroff keyirq spupcm spuadpcm spupsg spumix spucap
 OUT := build
 
 # Per-ROM load and entry addresses: ARM9_RAM_<rom>, ARM9_ENTRY_<rom>, ARM7_RAM_<rom> and
@@ -56,7 +58,7 @@ $(OUT):
 
 # One ROM: <name>/arm9.s + arm7.s + arm9.ld + arm7.ld -> build/<name>.nds
 define ROM
-$(OUT)/$(1).nds: $(1)/arm9.s $(1)/arm7.s $(1)/arm9.ld $(1)/arm7.ld | $(OUT)
+$(OUT)/$(1).nds: $(1)/arm9.s $(1)/arm7.s $(1)/arm9.ld $(1)/arm7.ld $(wildcard common/*.inc $(1)/*.inc) | $(OUT)
 	$(AS) -march=armv5te -o $(OUT)/$(1)-arm9.o $(1)/arm9.s
 	$(AS) -march=armv4t -o $(OUT)/$(1)-arm7.o $(1)/arm7.s
 	$(LD) -T $(1)/arm9.ld -o $(OUT)/$(1)-arm9.elf $(OUT)/$(1)-arm9.o
@@ -77,8 +79,9 @@ CFLAGS_ARM9 := -Wall -O2 -mthumb -mcpu=arm946e-s+nofp -ffunction-sections -fdata
   -specs=$(BLOCKSDS)/sys/crts/ds_arm9.specs
 define CROM
 $(OUT)/$(1).nds: $(1)/main.c | $(OUT)
-	$(CC) $(CFLAGS_ARM9) -o $(OUT)/$(1)-arm9.elf $(1)/main.c -L$(BLOCKSDS)/libs/libnds/lib \
-	  -Wl,--start-group -lnds9 -lc -Wl,--end-group
+	$(CC) $(CFLAGS_ARM9) $(LIBS_$(1):%=-I$(BLOCKSDS)/libs/%/include) -o $(OUT)/$(1)-arm9.elf $(1)/main.c \
+	  $(LIBS_$(1):%=-L$(BLOCKSDS)/libs/%/lib) -L$(BLOCKSDS)/libs/libnds/lib \
+	  -Wl,--start-group $(LIBS_$(1):%=-l%9) -lnds9 -lc -Wl,--end-group
 	$(NDSTOOL) -c $$@ -7 $(BLOCKSDS)/sys/default_arm7/arm7.elf -9 $(OUT)/$(1)-arm9.elf
 endef
 $(foreach r,$(CROMS),$(eval $(call CROM,$(r))))

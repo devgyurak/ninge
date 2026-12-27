@@ -5,6 +5,7 @@
 use super::{BUSY, Checked, ENABLE, HOLD, IRQ, PowerManagement, SPICNT_MASK, Spi, Tsc, WIDE};
 use crate::cpu::Bus;
 use crate::input::{Input, Touch};
+use crate::io::device::StateTimes;
 use crate::io::device::{Cx, Device, Effect, Lines, Width, cx_at};
 use crate::io::irq::{Requests, SPI_IRQ};
 use crate::io::map::{Owner, Port, decode};
@@ -170,6 +171,54 @@ fn given_a_held_session_when_the_next_byte_is_sent_then_it_belongs_to_the_same_c
     let replies = session(&mut spi, FIRMWARE, &[WREN]);
     let status = session(&mut spi, FIRMWARE, &[RDSR, 0, 0]);
     assert_eq!((replies.len(), &status[1..]), (1, &[0x02, 0x02][..]));
+}
+
+/// Sends `bytes` to device `select` with hold on for every one of them, then turns the bus off with
+/// a write of 0 to SPICNT, and returns the replies. This is how libnds ends a firmware read.
+fn held_session(spi: &mut Spi, select: u16, bytes: &[u8]) -> Vec<u8> {
+    let cnt = ENABLE | HOLD | select << 8;
+    let replies = bytes
+        .iter()
+        .map(|&byte| {
+            let now = spi.done_at() + GAP;
+            write(spi, now, SPICNT, Width::Half, u32::from(cnt));
+            write(spi, now, SPIDATA, Width::Byte, u32::from(byte));
+            peek(spi, now + GAP - 1, SPIDATA, Width::Byte) as u8
+        })
+        .collect();
+    let now = spi.done_at() + GAP;
+    write(spi, now, SPICNT, Width::Half, 0);
+    replies
+}
+
+#[test]
+fn given_a_held_firmware_read_ended_by_turning_the_bus_off_when_read_again_then_it_is_a_new_command()
+ {
+    let mut spi = Spi::new();
+    held_session(&mut spi, 1, &[READ, 0, 0, 0x20, 0, 0]);
+    let again = held_session(&mut spi, 1, &[READ, 0, 0, 0x20, 0, 0]);
+    // The header's user-settings offset, 7FC0h (`firmware.md`).
+    assert_eq!(
+        (&again[4..], spi.firmware().selected()),
+        (&[0xC0, 0x7F][..], false)
+    );
+}
+
+#[test]
+fn given_a_held_power_session_ended_by_turning_the_bus_off_when_a_byte_is_sent_then_it_is_an_index()
+{
+    let mut spi = Spi::new();
+    // Select 0: write 1 to register 2 (the amplifier), then read register 2.
+    held_session(&mut spi, 0, &[0x02, 0x01]);
+    assert_eq!(held_session(&mut spi, 0, &[0x82, 0x00]), [0, 1]);
+}
+
+#[test]
+fn given_a_touch_reply_on_the_wire_when_the_bus_is_turned_off_then_the_rest_is_dropped() {
+    let mut spi = Spi::new();
+    // Select 2: a conversion of Y (untouched: FFFh) whose reply is not read.
+    held_session(&mut spi, 2, &[0x90]);
+    assert_eq!(held_session(&mut spi, 2, &[0x00, 0x00]), [0, 0]);
 }
 
 #[test]
@@ -390,6 +439,7 @@ const PANEL: Option<Touch> = Some(Touch { x: 100, y: 50 });
 fn write_with(spi: &mut Spi, now: u64, offset: u32, value: u32, input: &Input) {
     let cx = Cx {
         now,
+        floor: now,
         host: input,
         rom: &[],
         lines: Lines {
@@ -504,7 +554,10 @@ fn given_a_touch_or_power_state_the_hardware_cannot_reach_when_checked_then_the_
     let bad_power =
         Spi::with_devices_for_test(PowerManagement::with_control_for_test(0x80), Tsc::new());
     assert_eq!(
-        (bad_touch.well_formed(0), bad_power.well_formed(0)),
+        (
+            bad_touch.well_formed(StateTimes::at(0)),
+            bad_power.well_formed(StateTimes::at(0))
+        ),
         (false, false)
     );
 }
@@ -528,7 +581,7 @@ fn given_a_fresh_bus_when_inspected_then_it_is_idle_with_the_firmware_chip_fitte
 
 #[test]
 fn given_a_fresh_bus_when_checked_then_it_is_well_formed() {
-    assert!(Spi::new().well_formed(0));
+    assert!(Spi::new().well_formed(StateTimes::at(0)));
 }
 
 #[test]
@@ -542,8 +595,8 @@ fn given_state_a_register_cannot_reach_when_checked_then_it_is_not_well_formed()
     let mut short_image = Spi::new();
     short_image.firmware =
         crate::cart::save::SaveChip::blank(crate::cart::save::SaveType::Flash512K);
-    let verdicts =
-        [stray_bits, far_future, orphan_event, short_image].map(|spi| spi.well_formed(0));
+    let verdicts = [stray_bits, far_future, orphan_event, short_image]
+        .map(|spi| spi.well_formed(StateTimes::at(0)));
     assert_eq!(verdicts, [false; 4]);
 }
 

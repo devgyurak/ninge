@@ -251,7 +251,7 @@ fn crc_of_digits() -> u32 {
 }
 
 /// The rows both CPUs share (`hle-swi.md`, "The copy, math and decompression SWIs"). Everything
-/// is derived from the note: units copied or filled, the fast set's round-up to 8 words,
+/// is derived from the note: units copied or filled, the fast set's exact count,
 /// truncating signed division, the floor square root, the CRC and the LZ77 stream "ABABABABAB".
 fn shared_results() -> Vec<ResultRow> {
     let mut rows: Vec<ResultRow> = vec![
@@ -261,16 +261,6 @@ fn shared_results() -> Vec<ResultRow> {
         (0x14, "CpuSet fill32, second word", 0xDEAD_BEEF),
         (0x18, "CpuSet fill32, third word", 0xDEAD_BEEF),
         (0x1C, "CpuSet fill32, fourth word untouched", FILLER),
-        (
-            0x60,
-            "CpuFastSet copy of 9 words rounds to 16: the 17th is untouched",
-            FILLER,
-        ),
-        (
-            0xA0,
-            "CpuFastSet fill of 1 word writes 8: the 9th is untouched",
-            FILLER,
-        ),
         (0xC0, "CpuSet with a count of 0 writes nothing", FILLER),
         (0xD0, "Div -7 / 2 quotient", 0xFFFF_FFFD),
         (0xD4, "Div -7 / 2 remainder", 0xFFFF_FFFF),
@@ -300,10 +290,12 @@ fn shared_results() -> Vec<ResultRow> {
         ),
         (0x13C, "LZ77 halfword writes, nothing past the size", FILLER),
     ];
-    // CpuFastSet copy: the source words 1..=16 land at +20h.
-    rows.extend((0..16).map(|i| (0x20 + 4 * i, "CpuFastSet copy word", i + 1)));
-    // CpuFastSet fill: eight words of DEADBEEFh at +80h.
-    rows.extend((0..8).map(|i| (0x80 + 4 * i, "CpuFastSet fill word", 0xDEAD_BEEF)));
+    // CpuFastSet copy of 9 words: the source words 1..=9 land at +20h and the next 8 stay.
+    rows.extend((0..9).map(|i| (0x20 + 4 * i, "CpuFastSet copy word", i + 1)));
+    rows.extend((9..17).map(|i| (0x20 + 4 * i, "past the CpuFastSet copy", FILLER)));
+    // CpuFastSet fill of 1 word: DEADBEEFh at +80h, and the next 8 words stay.
+    rows.push((0x80, "CpuFastSet fill word", 0xDEAD_BEEF));
+    rows.extend((1..9).map(|i| (0x80 + 4 * i, "past the CpuFastSet fill", FILLER)));
     rows
 }
 

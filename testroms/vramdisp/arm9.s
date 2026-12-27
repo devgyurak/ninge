@@ -19,6 +19,7 @@
 @   rows  96..127  green ramp: channel = x >> 3
 @   rows 128..159  blue ramp:  channel = x >> 3
 @   rows 160..191  grey ramp:  all three channels = x >> 3
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT, 0x04000000
     .equ VRAMCNT_A, 0x04000240
@@ -43,6 +44,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     mov r1, #3

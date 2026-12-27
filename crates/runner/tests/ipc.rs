@@ -281,16 +281,17 @@ fn given_ipc_rom_when_a_17th_word_was_sent_to_a_full_fifo_then_the_arm7_never_se
     assert_eq!(arm7_mismatches(&rows), Vec::<Mismatch>::new());
 }
 
-// `ipc.md`, "Behavior" (Clear): the sender's flush empties the receiver's FIFO and the last word
-// reads as 0 afterwards.
+// `ipc.md`, "Behavior" (Clear): the sender's flush empties the receiver's FIFO, and an empty read
+// then shows the 16th entry of the ring. The ROM has sent 3 words (entries 0-2), then 100h-10Fh
+// (entry 3 on, so entry 15 took 10Ch), then 3 more (entries 3-5).
 #[test]
-fn given_ipc_rom_when_the_arm9_flushes_its_send_fifo_then_the_arm7_receive_fifo_is_empty_and_reads_zero()
+fn given_ipc_rom_when_the_arm9_flushes_its_send_fifo_then_the_arm7_receive_fifo_is_empty_and_reads_the_rings_last_entry()
  {
     let arm9 = exact(&[(14, "ARM9 CNT after the flush (clear bit reads 0)", ON_EMPTY)]);
     let arm7 = exact(&[
         (37, "the word taken before the flush", 0x41),
         (38, "ARM7 CNT after the flush", ON_EMPTY),
-        (39, "read after the flush returns 0", 0),
+        (39, "read after the flush returns entry 15", 0x10C),
         (40, "ARM7 CNT after it: error bit set", 0xC101),
     ]);
     assert_eq!(

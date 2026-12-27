@@ -5,35 +5,55 @@
 //! and input, #218) and joins them; what each does is in [`crate::threads`], tested with a test
 //! backend and no thread. OS-specific pieces stay here so a Windows backend is an addition
 //! (AGENTS.md §2).
+//!
+//! # A terminal that goes away
+//!
+//! A terminal that closes normally sends a hangup signal and the process dies with it. When the
+//! signal is ignored (`nohup`) or never sent, the terminal is simply gone: writes fail and reads
+//! return nothing. The input loop asks for that before it reads an event (`hung_up`,
+//! [`crate::threads::run_input`]) and ends the run, and the run does not depend on the input
+//! thread ending (`run_threads`).
 
 use crate::app::App;
+use crate::audio::device::{Device, use_audio};
+use crate::audio::paced;
+use crate::audio::volume::Volume;
+use crate::cli::Options;
+use crate::controls::Controls;
+use crate::executor::FrameExecutor;
+use crate::executor::recommend::Measuring;
 use crate::gamepad::Gamepads;
 use crate::handoff::Handoff;
 use crate::kitty;
 use crate::layout::TermSize;
-use crate::pacing::FramePacer;
+use crate::net::Online;
 use crate::pen::Unit;
+use crate::record::Recorder;
 use crate::render::{Renderer, Snapshot};
 use crate::savefile::SaveFile;
-use crate::source::Source;
+use crate::source::{Opened, Source, StartError};
+use crate::start::StartScreen;
 use crate::threads::{
-    HostEvent, INPUT_POLL, StopGuard, forward_event, forward_pads, run_emu_and_save, run_render,
+    INPUT_GRACE, Pace, StopGuard, TerminalInput, finishes_within, run_emu_and_save, run_input,
+    run_render,
 };
 use crate::transfer::{ShmSink, Transfer};
 use anyhow::Context as _;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    self, DisableFocusChange, EnableFocusChange, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
+    Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, window_size,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement, window_size,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
+use std::sync::{Arc, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 #[cfg(unix)]
@@ -41,6 +61,7 @@ use {
     crate::shm::ShmWriter,
     rustix::event::{PollFd, PollFlags, Timespec, poll},
     rustix::io::Errno,
+    std::io::IsTerminal as _,
     std::os::fd::AsFd,
 };
 
@@ -70,7 +91,13 @@ fn restore() {
         let _ = crossterm::execute!(out, PopKeyboardEnhancementFlags);
     }
     let _ = out.write_all(kitty::mouse_disable());
-    let _ = crossterm::execute!(out, DisableFocusChange, Show, LeaveAlternateScreen);
+    let _ = crossterm::execute!(
+        out,
+        DisableBracketedPaste,
+        DisableFocusChange,
+        Show,
+        LeaveAlternateScreen
+    );
     let _ = disable_raw_mode();
 }
 
@@ -78,6 +105,48 @@ impl Drop for Restore {
     fn drop(&mut self) {
         restore();
     }
+}
+
+/// Has a panic restore the terminal before it prints, however often this is called.
+fn restore_on_panic() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            restore();
+            previous(info);
+        }));
+    });
+}
+
+/// Shows the start screen until the user starts a program, which `open` opens, or leaves (`None`).
+/// It shows the count of 3D threads that `measuring` finds, and opens `pads` when it needs them.
+/// The terminal is as it was before when this returns.
+pub fn start_screen(
+    screen: &mut StartScreen,
+    measuring: &mut Measuring,
+    pads: &mut Option<Gamepads>,
+    open: impl FnMut(&Options) -> Result<Opened, StartError>,
+) -> anyhow::Result<Option<Opened>> {
+    restore_on_panic();
+    enable_raw_mode().context("enabling raw mode")?;
+    let _restore = Restore;
+    // A file dropped on the window comes as a paste, whole and told apart from typing.
+    crossterm::execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        Hide,
+        EnableBracketedPaste
+    )?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    crate::start::run(
+        screen,
+        &mut terminal,
+        &mut Tty::default(),
+        || measuring.poll(),
+        || pads.get_or_insert_with(Gamepads::open).poll(),
+        open,
+    )
 }
 
 /// Reads `fd` until the DA1 answer arrives, `timeout` passes, or the other end closes,
@@ -178,13 +247,61 @@ pub fn size() -> io::Result<TermSize> {
     Ok(TermSize::from_window(w.columns, w.rows, w.width, w.height))
 }
 
-/// Runs the TUI until the user quits, showing frames from `source`.
-pub fn run(source: Source, save: Option<SaveFile>) -> anyhow::Result<Option<String>> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore();
-        previous(info);
-    }));
+/// What to run, and how.
+pub struct Run {
+    /// Where the frames come from.
+    pub source: Source,
+    /// The file of the machine's save chip.
+    pub save: Option<SaveFile>,
+    /// What is behind the machine's access point.
+    pub network: Option<Online>,
+    /// The input log being written.
+    pub recorder: Option<Recorder>,
+    /// Whether to open the default sound device (it takes a ROM too) and keep time by it; with no
+    /// device the run keeps time by the machine's frame period.
+    pub audio: bool,
+    /// How loud the run starts.
+    pub volume: Volume,
+    /// Whether the run pauses while the terminal is not focused ([`App::with_focus_pause`]).
+    pub focus_pause: bool,
+    /// Draws the machine's 3D scanlines.
+    pub executor: FrameExecutor,
+    /// The user's keys and gamepad buttons.
+    pub controls: Controls,
+}
+
+/// How a run ended.
+pub struct Ended {
+    /// What to tell the user.
+    pub note: Option<String>,
+    /// How loud it played last.
+    pub volume: Volume,
+    /// Whether the user left for the start screen, and not ninge.
+    pub to_start_screen: bool,
+}
+
+/// Runs the TUI until the user quits or leaves for the start screen. The terminal is as it was before
+/// when this returns. `pads` is opened unless it is already, and is there for the next run: the
+/// library's threads never end, so it is opened once for the whole process.
+pub fn run(run: Run, pads: &mut Option<Gamepads>) -> anyhow::Result<Ended> {
+    let Run {
+        source,
+        save,
+        network,
+        recorder,
+        audio,
+        volume,
+        focus_pause,
+        executor,
+        controls,
+    } = run;
+    // Before the terminal changes mode: a sound library may print to stderr while it looks for a
+    // device, and that should land on the normal screen.
+    let mut refused = None;
+    let device = use_audio(audio, matches!(source, Source::Machine(_)), || {
+        Device::open().inspect_err(|error| refused = Some(error.to_string()))
+    });
+    restore_on_panic();
     enable_raw_mode().context("enabling raw mode")?;
     let _restore = Restore;
     let found = negotiate();
@@ -209,18 +326,70 @@ pub fn run(source: Source, save: Option<SaveFile>) -> anyhow::Result<Option<Stri
     let mut app = App::new(size)
         .with_mouse_unit(unit)
         .with_key_release(found.key_release)
+        .with_controls(controls)
+        .with_focus_pause(focus_pause)
+        .with_volume(volume)
+        .with_executor(executor)
         .with_source(source)
-        .with_save(save);
+        .with_save(save)
+        .with_network(network)
+        .with_recorder(recorder);
     let mut renderer = Renderer::new(found.sink, found.transfer);
     let mut gfx = io::stdout();
     // Opened here so the model starts knowing whether the library started and how many pads there
     // are; the input thread then owns it.
-    let pads = Gamepads::open();
-    app = app.with_gamepads(pads.available(), pads.connected());
+    let opened = pads.get_or_insert_with(Gamepads::open);
+    // What was pressed on the start screen is not for the program.
+    opened.poll();
+    app = app.with_gamepads(opened.available(), opened.connected());
     // The save file is written by the emu thread, last and even when render or input failed, so a
     // game's save is not lost; a write failure shows once the terminal is restored.
-    let result = run_threads(&mut app, &mut renderer, &mut terminal, &mut gfx, pads);
-    outcome(result, app.save_note())
+    let result = run_threads(
+        &mut app,
+        &mut renderer,
+        &mut terminal,
+        &mut gfx,
+        pads,
+        device.as_ref(),
+    );
+    if app.to_start_screen() {
+        // Keys pressed while the run ended are not for the start screen.
+        let mut tty = Tty::default();
+        while !tty.gone(Duration::ZERO) && matches!(tty.next_event(), Ok(Some(_))) {}
+    }
+    let failed = device
+        .as_ref()
+        .is_some_and(|device| device.failed.load(Ordering::Acquire));
+    outcome(
+        result,
+        join_notes(
+            join_notes(sound_note(refused.as_deref(), failed), app.save_note()),
+            app.recording_note(),
+        ),
+    )
+    .map(|note| Ended {
+        note,
+        volume: app.volume(),
+        to_start_screen: app.to_start_screen(),
+    })
+}
+
+/// What to tell the user about the sound once the terminal is restored: why no device was used, or
+/// that the one in use reported an error and the run went on without sound.
+fn sound_note(refused: Option<&str>, failed: bool) -> Option<String> {
+    match (refused, failed) {
+        (Some(why), _) => Some(format!("no sound: {why}")),
+        (None, true) => Some("the sound device reported an error; ran without sound".to_string()),
+        (None, false) => None,
+    }
+}
+
+/// Two notes as one, one per line.
+fn join_notes(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}\n{second}")),
+        (first, second) => first.or(second),
+    }
 }
 
 /// The run's result with the save note: on success the note is handed back to print; on failure it
@@ -233,76 +402,192 @@ fn outcome(result: anyhow::Result<()>, note: Option<String>) -> anyhow::Result<O
     }
 }
 
-/// Reads terminal events and the pads and sends them to the emu thread until `stop` is set.
+/// Waits up to `wait` (a short one: the input loop's poll) for `fd` to become readable and says
+/// whether what it leads to has hung up: the terminal's window closed or the connection dropped
+/// (the other end of a pipe, in a test). An error on the descriptor counts as gone; an
+/// interrupted wait does not, and the caller asks again.
 ///
-/// The poll's timeout is [`INPUT_POLL`]: it bounds how fast the thread sees `stop` and how late a
-/// pad event is seen.
-fn input_loop(
-    pads: &mut Gamepads,
-    tx: &Sender<HostEvent>,
-    stop: &AtomicBool,
-) -> anyhow::Result<()> {
-    let mut connected = pads.connected();
-    while !stop.load(Ordering::SeqCst) {
-        if event::poll(INPUT_POLL)? && !forward_event(&event::read()?, size, tx)? {
-            break;
-        }
-        if !forward_pads(pads.poll(), pads.connected(), &mut connected, tx) {
-            break;
-        }
+/// A descriptor `poll` cannot watch (some terminal devices cannot be) tells nothing: the wait is
+/// slept out and the answer is no, so a healthy run is never ended by a guess.
+#[cfg(unix)]
+fn hung_up(fd: impl AsFd, wait: Duration) -> bool {
+    let timeout = Timespec {
+        tv_sec: wait.as_secs().cast_signed(),
+        tv_nsec: i64::from(wait.subsec_nanos()),
+    };
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    let ready = poll(&mut fds, Some(&timeout));
+    let state = fds[0].revents();
+    if state.contains(PollFlags::NVAL) {
+        thread::sleep(wait);
+        return false;
     }
-    Ok(())
+    matches!(ready, Ok(count) if count > 0) && state.intersects(PollFlags::HUP | PollFlags::ERR)
 }
 
-/// Runs the emu, render and input threads until one of them ends, then joins all three.
+/// Whether the terminal is gone, after waiting up to `wait` for input from it. The event reader
+/// reads the standard input when that is a terminal, so that is what is asked; when it is not,
+/// the reader opens the terminal itself and there is nothing here to ask, so this only waits. A
+/// terminal that goes away is then noticed by the render thread's failed write alone.
+#[cfg(unix)]
+fn terminal_gone(wait: Duration) -> bool {
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        hung_up(&stdin, wait)
+    } else {
+        thread::sleep(wait);
+        false
+    }
+}
+
+/// No hangup check off POSIX yet (Windows is planned, AGENTS.md §2): this only waits.
+#[cfg(not(unix))]
+fn terminal_gone(wait: Duration) -> bool {
+    thread::sleep(wait);
+    false
+}
+
+/// The real terminal as the input loop reads it.
+#[derive(Default)]
+struct Tty {
+    /// Whether it has the keyboard protocol, once that was asked for by the start screen.
+    all_keys: Option<bool>,
+}
+
+impl TerminalInput for Tty {
+    fn gone(&mut self, wait: Duration) -> bool {
+        terminal_gone(wait)
+    }
+
+    fn next_event(&mut self) -> io::Result<Option<Event>> {
+        // A zero wait: `gone` has done the waiting, and has seen the terminal alive.
+        if event::poll(Duration::ZERO)? {
+            event::read().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn report_all_keys(&mut self, on: bool) -> io::Result<()> {
+        if !on {
+            return if KEYBOARD_FLAGS_PUSHED.swap(false, Ordering::SeqCst) {
+                crossterm::execute!(io::stdout(), PopKeyboardEnhancementFlags)
+            } else {
+                Ok(())
+            };
+        }
+        // A terminal that does not answer has no such protocol.
+        let supported = || supports_keyboard_enhancement().unwrap_or(false);
+        if *self.all_keys.get_or_insert_with(supported) {
+            KEYBOARD_FLAGS_PUSHED.store(true, Ordering::SeqCst);
+            crossterm::execute!(io::stdout(), PushKeyboardEnhancementFlags(KEYBOARD_FLAGS))?;
+        }
+        Ok(())
+    }
+
+    fn size(&self) -> io::Result<TermSize> {
+        size()
+    }
+}
+
+/// Runs the emu, render and input threads until one of them ends, then joins them. The emu
+/// thread keeps time by `device`'s ring when there is one; the device's own thread is `cpal`'s.
 ///
 /// A thread that returns, fails or panics sets `stop` through its [`StopGuard`], so the other two
 /// end too; the emu thread still writes the save first. The first failure of render, input and
 /// emu, in that order, is the result.
+///
+/// The input thread is not a scoped one, and is waited for only [`INPUT_GRACE`]: the event
+/// reader can be handed a terminal that hung up between the loop's check and its read, and then
+/// never returns. Such a thread is left behind; the process ends right after the run, or the start
+/// screen finds the terminal gone. Leaving it
+/// is not a failure of the run: what ended the run is in the other two threads' results (a
+/// failed write, when the terminal went away).
 fn run_threads<S: ShmSink + Send>(
     app: &mut App,
     renderer: &mut Renderer<S>,
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     gfx: &mut io::Stdout,
-    mut pads: Gamepads,
+    slot: &mut Option<Gamepads>,
+    device: Option<&Device>,
 ) -> anyhow::Result<()> {
-    let stop = AtomicBool::new(false);
-    let handoff = Handoff::new(Snapshot::default);
+    let stop = Arc::new(AtomicBool::new(false));
+    let handoff = Arc::new(Handoff::new(Snapshot::default));
     let (tx, rx) = mpsc::channel();
-    let mut pacer = FramePacer::new(Instant::now());
+    let (mut pacer, mut sink) = paced(
+        device.map(|device| {
+            (
+                Arc::clone(&device.ring),
+                Arc::clone(&device.failed),
+                device.rate,
+            )
+        }),
+        Instant::now(),
+    );
     let joined = |handle: thread::ScopedJoinHandle<'_, anyhow::Result<()>>, name: &str| {
         handle
             .join()
             .unwrap_or_else(|_| Err(anyhow::anyhow!("the {name} thread panicked")))
     };
-    thread::scope(|scope| {
+    let input = {
+        let (stop, handoff) = (Arc::clone(&stop), Arc::clone(&handoff));
+        let mut pads = slot.take().unwrap_or_else(Gamepads::open);
+        let connected = pads.connected();
+        thread::Builder::new()
+            .name("input".to_string())
+            .spawn(move || {
+                let _stop = StopGuard::new(&stop, &handoff);
+                let poll = || (pads.poll(), pads.connected());
+                let ended = run_input(&mut Tty::default(), poll, connected, &tx, &stop);
+                (ended, pads)
+            })
+            .context("starting the input thread")?
+    };
+    let (stop, handoff) = (&*stop, &*handoff);
+    let (rendered, saved) = thread::scope(|scope| {
         let emu = scope.spawn(|| {
-            let _stop = StopGuard::new(&stop, &handoff);
+            let _stop = StopGuard::new(stop, handoff);
             // A `Receiver` is `Send` but not `Sync`: the emu thread takes it by value.
             let rx = rx;
             run_emu_and_save(
                 app,
                 &rx,
-                &handoff,
-                &mut pacer,
-                &stop,
+                handoff,
+                &mut Pace {
+                    pacer: &mut pacer,
+                    sink: &mut sink,
+                },
+                stop,
                 Instant::now,
-                thread::sleep,
+                |wait| crate::pacing::wait_in_steps(wait, Instant::now, thread::sleep),
             )
         });
         let render = scope.spawn(|| {
-            let _stop = StopGuard::new(&stop, &handoff);
-            run_render(renderer, terminal, gfx, &handoff, &stop)
+            let _stop = StopGuard::new(stop, handoff);
+            run_render(renderer, terminal, gfx, handoff, stop)
         });
-        let input = scope.spawn(|| {
-            let _stop = StopGuard::new(&stop, &handoff);
-            input_loop(&mut pads, &tx, &stop)
-        });
-        let rendered = joined(render, "render");
-        let read = joined(input, "input");
-        let saved = joined(emu, "emu");
-        rendered.and(read).and(saved)
-    })
+        (joined(render, "render"), joined(emu, "emu"))
+    });
+    // Both have ended, so `stop` is set and the input thread is on its way out, unless the
+    // event reader holds it.
+    let ended = finishes_within(
+        || input.is_finished(),
+        INPUT_GRACE,
+        Instant::now,
+        thread::sleep,
+    );
+    let read = if ended {
+        match input.join() {
+            Ok((ended, pads)) => {
+                *slot = Some(pads);
+                ended
+            }
+            Err(_) => Err(anyhow::anyhow!("the input thread panicked")),
+        }
+    } else {
+        Ok(())
+    };
+    rendered.and(read).and(saved)
 }
 
 #[cfg(all(test, unix))]

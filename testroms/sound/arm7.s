@@ -11,7 +11,8 @@
 @   5  The write-only registers of channel 4 (SAD, TMR, PNT, LEN), all written with all ones, ORed
 @      together as read back.
 @   6  Timer counts until a one-shot PCM8 channel of 4 words at TMR FC00h stops being busy. A sample
-@      takes 4 * 400h master cycles, 16 samples last 65,536 master cycles = 32,768 ARM7 cycles.
+@      takes 4 * 400h master cycles; the bit clears when the last of 16 samples begins, 3 (the start
+@      delay) + 15 samples after the start: 73,728 master cycles = 36,864 ARM7 cycles.
 @   7  Bit 31 of a loop channel (same length) read after the one-shot has ended (still busy).
 @   8  SOUNDBIAS after SoundBias with r0 = 1.               9  The same with r0 = 0.
 @  10  Timer counts until a one-shot PCM16 capture of LEN 0 (taken as 1 word, 2 samples at channel 1's

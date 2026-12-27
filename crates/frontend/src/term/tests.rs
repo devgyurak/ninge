@@ -71,3 +71,80 @@ fn given_a_failed_run_with_no_note_when_the_outcome_is_made_then_the_error_is_un
     let error = outcome(Err(anyhow::anyhow!("draw failed")), None).expect_err("failed");
     assert_eq!(format!("{error:#}"), "draw failed");
 }
+
+#[test]
+fn given_a_refused_device_when_the_sound_note_is_made_then_it_says_why_there_is_no_sound() {
+    assert_eq!(
+        sound_note(Some("no sound output device"), false),
+        Some("no sound: no sound output device".to_string())
+    );
+}
+
+#[test]
+fn given_a_device_that_failed_when_the_sound_note_is_made_then_it_says_the_run_went_on_silent() {
+    assert_eq!(
+        sound_note(None, true),
+        Some("the sound device reported an error; ran without sound".to_string())
+    );
+}
+
+#[test]
+fn given_a_working_device_or_none_wanted_when_the_sound_note_is_made_then_there_is_none() {
+    assert_eq!(sound_note(None, false), None);
+}
+
+#[test]
+fn given_two_notes_when_joined_then_they_are_on_two_lines_and_one_alone_is_kept() {
+    assert_eq!(
+        (
+            join_notes(Some("a".into()), Some("b".into())),
+            join_notes(None, Some("b".into())),
+            join_notes(Some("a".into()), None),
+            join_notes(None, None)
+        ),
+        (
+            Some("a\nb".to_string()),
+            Some("b".to_string()),
+            Some("a".to_string()),
+            None
+        )
+    );
+}
+
+#[test]
+fn given_a_dropped_writer_when_hung_up_is_asked_then_it_is_true_well_before_the_wait() {
+    let (reader, writer) = pipe().expect("pipe");
+    drop(writer);
+    let started = Instant::now();
+    let gone = hung_up(&reader, Duration::from_secs(30));
+    assert_eq!(
+        (gone, started.elapsed() < Duration::from_secs(10)),
+        (true, true)
+    );
+}
+
+#[test]
+fn given_an_open_silent_writer_when_hung_up_is_asked_then_it_is_false_after_the_wait() {
+    let (reader, _writer) = pipe().expect("pipe");
+    assert!(!hung_up(&reader, Duration::from_millis(50)));
+}
+
+#[test]
+fn given_data_waiting_and_an_open_writer_when_hung_up_is_asked_then_it_is_false_at_once() {
+    let (reader, mut writer) = pipe().expect("pipe");
+    writer.write_all(b"x").expect("write");
+    let started = Instant::now();
+    let gone = hung_up(&reader, Duration::from_secs(30));
+    assert_eq!(
+        (gone, started.elapsed() < Duration::from_secs(10)),
+        (false, true)
+    );
+}
+
+#[test]
+fn given_data_waiting_and_a_dropped_writer_when_hung_up_is_asked_then_it_is_true() {
+    let (reader, mut writer) = pipe().expect("pipe");
+    writer.write_all(b"x").expect("write");
+    drop(writer);
+    assert!(hung_up(&reader, Duration::from_secs(30)));
+}

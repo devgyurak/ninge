@@ -20,8 +20,8 @@
 @
 @ Data SWIs, results at RES (one word per line, offsets in bytes; the area starts as AAh bytes):
 @   +00 CpuSet copy of three halfwords: 22221111h, AAAA3333h   +10 a 32-bit fill, count 3: DEADBEEFh x3
-@   +20 CpuFastSet copy, count 9: words 1-16 (the 17th stays AAAAAAAAh at +60)
-@   +80 CpuFastSet fill, count 1: DEADBEEFh x8 (+A0 stays AAAAAAAAh)   +C0 CpuSet count 0: untouched
+@   +20 CpuFastSet copy, count 9: words 1-9 (the 10th stays AAAAAAAAh at +44)
+@   +80 CpuFastSet fill, count 1: DEADBEEFh (+84 stays AAAAAAAAh)   +C0 CpuSet count 0: untouched
 @   +D0 Div -7/2: quotient, remainder, absolute quotient   +DC Div 7/-2: the same
 @   +F0 Sqrt(1000000)   +F4 Sqrt(FFFFFFFFh)   +F8 Sqrt(0)
 @   +100 GetCRC16 of "12345678" from FFFFh   +104 IsDebugger (r0 preset to 55h)
@@ -165,12 +165,12 @@ fill_results:
     add r1, r10, #0x10
     ldr r2, =0x05000003
     swi 0x0B0000
-    @ CpuFastSet: a count of 9 copies 16 words
+    @ CpuFastSet: a count of 9 copies 9 words
     ldr r0, =fast_src
     add r1, r10, #0x20
     mov r2, #9
     swi 0x0C0000
-    @ CpuFastSet: a fill of count 1 writes 8 words
+    @ CpuFastSet: a fill of count 1 writes 1 word
     ldr r0, =fill_word
     add r1, r10, #0x80
     ldr r2, =0x01000001

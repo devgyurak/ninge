@@ -24,7 +24,7 @@ mod spec;
 mod text;
 mod window;
 
-use crate::io::device::{Checked, Cx, Device, Effect, Width, read_bytes, write_bytes};
+use crate::io::device::{Checked, Cx, Device, Effect, StateTimes, Width, read_bytes, write_bytes};
 use crate::{SCREEN_HEIGHT, SCREEN_WIDTH};
 pub use affine::{AffineBg, AffineFormat};
 use brightness::{BRIGHT_BLOCK_BYTES as ENGINE_BRIGHT_BYTES, BRIGHT_OFFSET};
@@ -44,7 +44,7 @@ pub use fifo::DisplayFifo;
 use fifo::{FIFO_BYTES, FIFO_OFFSET};
 pub use obj::{OBJ_COUNT, ObjAttrs};
 use serde::{Deserialize, Serialize};
-pub(crate) use spec::EngineInputs;
+pub(crate) use spec::{EngineInputs, Line3d, Pixel3d, TRANSPARENT_LINE};
 use spec::{EngineSpec, MAIN_SPEC, SUB_SPEC};
 pub use text::TextBg;
 pub use window::{LayerSet, WindowRect, Windows};
@@ -135,6 +135,8 @@ const DISPCNT_BLOCK_SHIFT: u32 = 18;
 const DISPCNT_BLOCK_MASK: u32 = 0x3;
 /// POWCNT1 bit 3: the 3D geometry engine (`gx-stub.md`, "Power control").
 const POWCNT1_GEOMETRY: u16 = 1 << 3;
+/// POWCNT1 bit 2: the 3D rendering engine.
+const POWCNT1_RENDERING: u16 = 1 << 2;
 /// POWCNT1 bit 9: engine B (2D) power.
 const POWCNT1_ENGINE_B: u16 = 1 << 9;
 /// POWCNT1 bit 15: display swap. Set sends engine A to the upper screen.
@@ -356,10 +358,14 @@ impl Gpu2d {
         self.powcnt1 & POWCNT1_SWAP != 0
     }
 
+    /// Whether POWCNT1 bit 2 powers the 3D rendering engine: with it clear its registers
+    /// (`0400_0320h`-`0400_03BFh`) are read-only (`gx-stub.md`, "Power control").
+    pub fn rendering_engine_on(&self) -> bool {
+        self.powcnt1 & POWCNT1_RENDERING != 0
+    }
+
     /// Whether POWCNT1 bit 3 powers the 3D geometry engine: with it clear the ports
     /// `0400_0400h`-`0400_06FFh` are read-only (`gx-stub.md`, "Power control").
-    // TODO(phase7): bit 2, the rendering engine, gates ports that hold no state until the
-    // rasterizer (#49-#52) gives them some.
     pub fn geometry_engine_on(&self) -> bool {
         self.powcnt1 & POWCNT1_GEOMETRY != 0
     }
@@ -430,7 +436,6 @@ impl Gpu2d {
     // capture reads them whatever the mode (`windows.md`, "Unverified").
     // TODO(hw-unverified): source A is still the composed layers with display mode 0 or the screen
     // forced blank (`display-capture.md`, "Unverified").
-    // TODO(phase7): the 3D layer joins BG0 here.
     pub(crate) fn compose_line_a(
         &self,
         y: usize,
@@ -549,7 +554,7 @@ impl Device<true> for Gpu2d {
 }
 
 impl Checked for Gpu2d {
-    fn well_formed(&self, _now: u64) -> bool {
+    fn well_formed(&self, _times: StateTimes) -> bool {
         self.capture.well_formed() && self.fifo.well_formed()
     }
 }

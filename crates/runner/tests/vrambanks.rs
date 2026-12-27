@@ -64,7 +64,7 @@ fn expected_table() -> Vec<(u32, &'static str, u32)> {
     );
     table.push((45, "all banks off reads zero", 0));
     table.push((46, "contents survive off and on", first_marker(0)));
-    table.push((47, "VRAMCNT reads zero", 0));
+    table.push((47, "VRAMCNT_A reads back", 0x80));
     table.extend(window_table());
     table.extend(arm7_table());
     table.push((48, "progress", 10));
@@ -304,8 +304,8 @@ fn given_vrambanks_rom_when_run_then_a_disabled_bank_reads_zero_and_keeps_its_by
 }
 
 #[test]
-fn given_vrambanks_rom_when_run_then_vramcnt_reads_zero_as_the_note_models_unverified() {
-    // TODO(hw-unverified): vram-banks.md "Unverified", the VRAMCNT registers read 0.
+fn given_vrambanks_rom_with_only_bank_a_on_when_the_word_at_vramcnt_a_is_read_then_it_is_what_was_written()
+ {
     assert_eq!(mismatches_in(47, 47), Vec::<Mismatch>::new());
 }
 

@@ -29,14 +29,18 @@ fn repeat(code: KeyCode) -> KeyEvent {
 /// Keys on a terminal that reports release, with `events` taken in order.
 fn reported(events: &[KeyEvent]) -> Keys {
     let mut keys = Keys::new(true);
-    events.iter().for_each(|e| keys.handle(e));
+    events.iter().for_each(|e| {
+        keys.handle(e);
+    });
     keys
 }
 
 /// Keys on a terminal that does not report release, with `events` taken in order.
 fn legacy(events: &[KeyEvent]) -> Keys {
     let mut keys = Keys::new(false);
-    events.iter().for_each(|e| keys.handle(e));
+    events.iter().for_each(|e| {
+        keys.handle(e);
+    });
     keys
 }
 
@@ -316,12 +320,24 @@ fn given_a_new_keys_when_asked_then_it_says_whether_release_is_reported() {
 }
 
 #[test]
-fn given_the_key_table_when_each_key_is_indexed_then_it_finds_its_own_slot() {
-    let misplaced: Vec<usize> = KEYS
-        .iter()
-        .enumerate()
-        .filter(|(slot, key)| key.index() != *slot)
-        .map(|(slot, _)| slot)
-        .collect();
-    assert_eq!(misplaced, Vec::<usize>::new());
+fn given_keys_of_the_users_own_when_pressed_then_they_hold_what_they_were_given() {
+    let mut own = Bindings::default();
+    own.set(Control::Right, Some(KeyCode::Char('d')));
+    own.set(Control::Lid, None);
+    let mut keys = Keys::new(true).with_bindings(own);
+    keys.handle(&press(KeyCode::Char('D')));
+    keys.handle(&press(KeyCode::Char('`')));
+    assert_eq!(keys.buttons(), Buttons::RIGHT);
+    assert!(!keys.hinge_closed());
+    keys.handle(&release(KeyCode::Char('d')));
+    keys.handle(&press(KeyCode::Right));
+    assert_eq!(keys.buttons(), Buttons::empty());
+}
+
+#[test]
+fn given_a_held_key_when_it_repeats_as_a_press_then_only_the_first_says_it_went_down() {
+    let mut keys = Keys::new(false);
+    let bracket = press(KeyCode::Char(']'));
+    let said = [keys.handle(&bracket), keys.handle(&bracket)];
+    assert_eq!(said, [Some(Control::Faster), None]);
 }

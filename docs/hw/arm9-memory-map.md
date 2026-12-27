@@ -136,8 +136,6 @@ a read returns 0 and a write is ignored. Guest accesses never fault.
 - **Unmapped reads** return 0 and writes are ignored; GBATEK says "undefined" for memory and
   gives zero only for I/O ports. — `read_registers` in `bus/view.rs` — verify
   likewise. The `memmap` ROM records the I/O case (slot 32) only.
-- **Write-only registers read.** The VRAMCNT registers are marked write-only; a read returns 0 here. —
-  `read_registers` in `bus/view.rs` — verify likewise.
 - **Wider writes to a byte register.** The VRAMCNT registers sit next to each other; a halfword
   or word write there is split into bytes, each byte goes to the register at its own address,
   and a byte that lands on no register (`0400_024Ah` and up) is dropped. —

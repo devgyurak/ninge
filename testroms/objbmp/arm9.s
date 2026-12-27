@@ -26,6 +26,7 @@
 @ OAM: all 256 entries of both engines are first disabled (attr0 bit 9); then the entries listed
 @ at the end of this file are written to entry 0 and up, and the parameter groups to the fourth
 @ halfword of entries 4g to 4g+3 (group g's PA, PB, PC, PD), with halfword stores.
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ DISPCNT_B, 0x04001000
@@ -74,6 +75,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     ldr r1, =0x8203

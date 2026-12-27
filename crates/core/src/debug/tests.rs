@@ -9,10 +9,10 @@ use crate::cpu::Bus;
 use crate::io::dma::DMA0SAD_ADDR;
 use crate::io::ipc::{IPCFIFOCNT_ADDR, IPCFIFORECV_ADDR, IPCFIFOSEND_ADDR};
 use crate::io::irq::{IE_ADDR, IME_ADDR, VBLANK_IRQ};
-use crate::io::power::POSTFLG_ADDR;
 use crate::io::timers::TM0CNT_L_ADDR;
 use crate::io::timing::{DISPSTAT_ADDR, VBLANK_IRQ_ENABLE};
 use crate::scheduler::{HBLANK_START_CYCLES, LINE_CYCLES};
+use crate::spu::OUTPUT_SAMPLE_CYCLES;
 
 const VRAMCNT_A: u32 = 0x0400_0240;
 const WRAMCNT: u32 = 0x0400_0247;
@@ -23,8 +23,6 @@ const TM0CNT_H: u32 = TM0CNT_L_ADDR + 2;
 const TIMER_START: u16 = 0x80;
 /// IPCFIFOCNT bit 15: the FIFOs are switched on.
 const FIFO_ENABLE: u16 = 0x8000;
-/// HALTCNT mode 2 (bits 6-7): halt until an interrupt.
-const HALT_MODE: u8 = 0x80;
 /// VRAMCNT_A: the bank on, MST 0, offset 0.
 const BANK_ON: u8 = 0x80;
 /// The timer's reload, 16 ticks from overflow.
@@ -145,6 +143,7 @@ fn given_a_new_machine_when_inspected_then_pending_lists_the_line_events_in_firi
     assert_eq!(
         kinds,
         vec![
+            (OUTPUT_SAMPLE_CYCLES, EventKind::Sample),
             (HBLANK_START_CYCLES, EventKind::Line(LineEvent::HBlank)),
             (LINE_CYCLES, EventKind::Line(LineEvent::Start)),
         ]
@@ -169,6 +168,7 @@ fn given_a_running_arm9_timer_when_inspected_then_pending_lists_its_overflow_fir
                 arm9: true,
                 slot: 0
             },
+            EventKind::Sample,
             EventKind::Line(LineEvent::HBlank),
             EventKind::Line(LineEvent::Start),
         ]
@@ -272,13 +272,6 @@ fn given_a_source_written_by_the_arm9_when_inspected_then_only_the_arm9_dma_has_
 }
 
 #[test]
-fn given_a_halt_written_by_the_arm7_when_inspected_then_power_shows_the_request() {
-    let mut m = Machine::new();
-    m.bus7(0).write8(POSTFLG_ADDR + 1, HALT_MODE);
-    assert!(m.inspect().power().halt_requested());
-}
-
-#[test]
 fn given_vramcnt_a_written_when_inspected_then_vram_a_shows_the_bank_enabled() {
     let m = after_arm9_write8(VRAMCNT_A, BANK_ON);
     assert_eq!(
@@ -363,4 +356,92 @@ fn given_a_running_arm9_timer_and_an_advanced_clock_when_the_arm9_peeks_its_coun
     let mut m = with_timer_started(true);
     m.scheduler.advance(THREE_TICKS);
     assert_eq!(m.inspect().arm9_peek16(TM0CNT_L_ADDR), RELOAD_16_TICKS + 3);
+}
+
+/// An ARM9 about to run the instruction at `pc` in ARM state (or Thumb state when `thumb`), with
+/// `words` written from `pc` in main RAM.
+fn arm9_at(pc: u32, thumb: bool, words: &[u32]) -> Machine {
+    let mut m = Machine::new();
+    words
+        .iter()
+        .zip(0u32..)
+        .for_each(|(&word, n)| m.bus9().write32(pc + 4 * n, word));
+    let (ahead, t_bit) = if thumb { (4, 1 << 5) } else { (8, 0) };
+    m.arm9.regs_mut().set_cpsr(0x1F | t_bit);
+    m.arm9.regs_mut().set(15, pc + ahead);
+    m
+}
+
+/// The text of the lines `disassemble_arm9(scroll, count)` gives.
+fn listing(m: &Machine, scroll: i32, count: usize) -> Vec<(u32, String)> {
+    m.inspect()
+        .disassemble_arm9(scroll, count)
+        .map(|line| (line.addr, line.instruction.to_string()))
+        .collect()
+}
+
+#[test]
+fn given_the_arm9_in_arm_state_when_disassembled_then_lines_are_four_bytes_apart() {
+    // `mov r1, #5` then `mov r2, #6`.
+    let m = arm9_at(0x0200_0000, false, &[0xE3A0_1005, 0xE3A0_2006]);
+    assert_eq!(
+        listing(&m, 0, 2),
+        vec![
+            (0x0200_0000, "mov r1, #0x5".to_string()),
+            (0x0200_0004, "mov r2, #0x6".to_string())
+        ]
+    );
+}
+
+#[test]
+fn given_the_arm9_in_thumb_state_when_disassembled_then_lines_are_two_bytes_apart() {
+    // `movs r1, #5` and `movs r2, #6` as halfwords 2105h and 2206h (the disassembler writes `mov`).
+    let m = arm9_at(0x0200_0000, true, &[0x2206_2105]);
+    assert_eq!(
+        listing(&m, 0, 2),
+        vec![
+            (0x0200_0000, "mov r1, #0x5".to_string()),
+            (0x0200_0002, "mov r2, #0x6".to_string())
+        ]
+    );
+}
+
+#[test]
+fn given_a_scroll_when_disassembled_in_thumb_state_then_the_start_moves_by_halfwords() {
+    let m = arm9_at(0x0200_0000, true, &[0x2206_2105]);
+    assert_eq!(
+        listing(&m, 1, 1),
+        vec![(0x0200_0002, "mov r2, #0x6".to_string())]
+    );
+}
+
+#[test]
+fn given_a_negative_scroll_when_disassembled_then_the_start_is_before_the_next_instruction() {
+    // The next instruction is the second word; the one before it is `mov r1, #5`.
+    let mut m = arm9_at(0x0200_0004, false, &[0xE3A0_2006]);
+    m.bus9().write32(0x0200_0000, 0xE3A0_1005);
+    assert_eq!(
+        listing(&m, -1, 1),
+        vec![(0x0200_0000, "mov r1, #0x5".to_string())]
+    );
+}
+
+#[test]
+fn given_a_thumb_bl_pair_when_disassembled_then_the_first_half_reads_as_the_whole_instruction() {
+    // `bl` is two halfwords, F000h then F800h (offset 0): the first line is the whole branch.
+    let m = arm9_at(0x0200_0000, true, &[0xF800_F000]);
+    let lines = listing(&m, 0, 1);
+    assert!(lines[0].1.starts_with("bl"));
+}
+
+#[test]
+fn given_the_arm9_in_thumb_state_when_asked_then_the_cpu_says_it_is_thumb() {
+    let m = arm9_at(0x0200_0000, true, &[]);
+    assert!(m.inspect().arm9().is_thumb());
+}
+
+#[test]
+fn given_the_arm9_in_arm_state_when_asked_then_the_cpu_says_it_is_not_thumb() {
+    let m = arm9_at(0x0200_0000, false, &[]);
+    assert!(!m.inspect().arm9().is_thumb());
 }

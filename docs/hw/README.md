@@ -2,7 +2,7 @@
 
 One note per hardware feature, written **in our own words** from GBATEK (plan §7.1 step 1).
 Code in `ninge-core` implements what a note says; a behavior with no note is not
-implemented yet. These notes are also the clean-room boundary: they carry *facts about the
+implemented yet. These notes are also the boundary to other emulators' code: they carry *facts about the
 hardware*, never code or structure from another emulator (AGENTS.md §3).
 
 File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,
@@ -27,6 +27,7 @@ File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,
 **Memory**
 
 - [Memory map](memory-map.md)
+- [Memory timing: how long the CPUs' bus accesses take](memory-timing.md)
 - [ARM9 memory map: main RAM, TCM, unmapped space](arm9-memory-map.md)
 - [Shared WRAM and WRAMCNT](wramcnt.md)
 - [VRAM banks (bank A: LCDC mode and engine A BG)](vram-banks.md)
@@ -42,6 +43,8 @@ File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,
 - [Hardware divider and square root](divsqrt.md)
 - [Keypad](keypad.md)
 - [Sound registers, capture registers and POWCNT2](sound-registers.md)
+- [The sound unit: channels, PCM/ADPCM/PSG generation, mixing and the gates](spu.md)
+- [Sound capture: sources, formats, the writes to memory and channel addition](sound-capture.md)
 
 **Video**
 
@@ -56,6 +59,15 @@ File name: `docs/hw/<feature>.md`, kebab-case (`ipc-fifo.md`, `vram-banks.md`,
 - [Colour special effects and master brightness (both engines)](blending.md)
 - [Display capture and the main-memory display (engine A)](display-capture.md)
 - [The 3D engine stub: command ports, GXSTAT, stack pointers, DMA start mode 7](gx-stub.md)
+- [The geometry engine: command FIFO, matrices, vertices, clipping, lighting, tests](geometry-engine.md)
+- [The 3D rasterizer: when it draws, its line buffer, what it reads](rasterizer.md)
+- [Textures: formats, sampling, blending and the rear bitmap](textures.md)
+- [3D render effects: toon and highlight, edge marking, fog, anti-aliasing](render-effects.md)
+
+**Network**
+
+- [Wireless: the ARM7's 802.11 hardware](wireless.md)
+- [The virtual access point](access-point.md)
 
 **Boot and BIOS**
 

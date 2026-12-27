@@ -4,7 +4,7 @@
 //! every `10000h - reload` ticks and raises IF bit 3 + n on its own CPU only when bit 6 is set;
 //! "Model": one event per running clock-driven timer, a write to TMnCNT_H replaces it, an event is
 //! never before `now`, and the next overflow stays on the timer's own tick grid) and
-//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle, ARM7 2; "Interleaving";
+//! `docs/hw/scheduler.md` ("Cost per instruction": ARM9 1 master cycle from its cache, ARM7 2; "Interleaving";
 //! "Savestate checks"), never from running the code.
 //!
 //! A timer started at master time `T` with reload `0xFFF0` at F/1 overflows at `T + 16 * 2`. The
@@ -16,7 +16,7 @@ use crate::io::DeviceId;
 use crate::io::timers::TM0CNT_L_ADDR;
 use crate::machine::*;
 use crate::savestate::SavestateError;
-use crate::scheduler::{EventKind, LINE_CYCLES, SLICE, run_round};
+use crate::scheduler::{EventKind, LINE_CYCLES, MAX_LAG, SLICE, run_round};
 
 const IME: u32 = 0x0400_0208;
 const IE: u32 = 0x0400_0210;
@@ -82,6 +82,7 @@ fn rom_with(arm9: &[u32], arm7: &[u32]) -> Vec<u8> {
 fn booted(rom: &[u8]) -> Machine {
     let mut machine = Machine::new();
     machine.load_rom(rom.to_vec()).expect("synthetic image");
+    machine.cache_everything();
     machine
 }
 
@@ -443,11 +444,12 @@ fn given_a_timer_started_by_a_rom_store_when_the_store_has_run_then_the_event_is
 #[test]
 fn given_a_timer_started_by_an_arm7_rom_store_when_the_store_has_run_then_the_event_is_32_cycles_after_it()
  {
-    // The ARM7 runs one instruction per 2 cycles: the sixth is at its clock 10, and it is
-    // executed once the ARM9 has reached 11.
+    // The ARM7's first instruction takes 18 master cycles and the next four 4 each
+    // (`memory-timing.md`, "ARM7"): the sixth is at its clock 34, and it is executed once the ARM9
+    // has reached 35.
     let mut m = booted(&rom_with(&SPIN, &TIMER_WRITER));
-    step(&mut m, 11);
-    assert_eq!(timer_events(&m), vec![(10 + 32, kind7(0))]);
+    step(&mut m, 35);
+    assert_eq!(timer_events(&m), vec![(34 + 32, kind7(0))]);
 }
 
 // ---------------------------------------------------------------------------- scheduler ties
@@ -573,14 +575,15 @@ fn given_an_event_queued_at_now_for_a_lagging_arm7_when_the_state_is_saved_and_l
 fn given_a_late_event_when_it_fires_then_the_next_overflow_is_on_the_timers_own_tick_grid() {
     let mut m = lagging_arm7_timer(START | IRQ);
     step(&mut m, 1);
-    // Overflows were due at 2, 4, ... 128 (one event settles at most SLICE of them), so the
-    // next is 130 on the timer's own grid, not late-based.
+    // Overflows were due at 2, 4, ... 1000 (one event settles at most SLICE of them, so the step
+    // fires the event again until none is due), so the next is 1002 on the timer's own grid, not
+    // late-based.
     assert_eq!(
         (
             m.inspect().irq7().if_(),
             m.inspect().timers7().overflow_time(0)
         ),
-        (IF_TIMER0, Some(130))
+        (IF_TIMER0, Some(1002))
     );
 }
 
@@ -757,7 +760,9 @@ fn given_the_arm9_queues_an_event_past_the_target_when_a_round_runs_then_both_cp
     run_round(&mut m);
     assert_eq!(
         (m.scheduler.now(), m.inspect().arm7_clock()),
-        (SLICE, SLICE)
+        // The ARM7's two `mov` take 18 and 4 and each `b .` 4 + 18 + 4 (`memory-timing.md`, "ARM7"):
+        // the second `b .` starts at 48, inside the slice, and ends past it.
+        (SLICE, 18 + 4 + 2 * 26)
     );
 }
 
@@ -783,8 +788,8 @@ fn rounds_until_now_reaches(m: &mut Machine, time: u64) {
 fn given_the_arm9_queues_an_event_mid_round_when_the_round_ends_then_the_arm7_ran_only_up_to_that_event()
  {
     // The ARM9 queues the overflow at 7 during the first round. The ARM7 runs to 7, not to the
-    // old target 64: its instructions start at clocks 0, 2, 4 and 6, and the one at 6 finishes
-    // at 8, past the event (`scheduler.md`, "Cost per instruction"). `mov` + 3 `add` give r0 = 3.
+    // old target 64: its first instruction, the `mov`, takes 18 (`memory-timing.md`, "ARM7"), so no
+    // `add` runs. Up to 64 it would run 12 of them.
     let mut m = booted(&rom_with(&ONE_TICK_WRITER, &arm7_counter()));
     rounds_until_now_reaches(&mut m, ONE_TICK_OVERFLOW_AT);
     assert_eq!(
@@ -793,7 +798,7 @@ fn given_the_arm9_queues_an_event_mid_round_when_the_round_ends_then_the_arm7_ra
             m.inspect().arm7_clock(),
             m.scheduler.now()
         ),
-        (3, 8, ONE_TICK_OVERFLOW_AT)
+        (0, 18, ONE_TICK_OVERFLOW_AT)
     );
 }
 
@@ -895,6 +900,20 @@ fn given_an_unmodified_timer_state_when_loaded_then_it_is_accepted() {
 }
 
 #[test]
+fn given_event_floors_an_instruction_past_now_when_loaded_then_one_more_is_refused_as_corrupt() {
+    let floors_past_now = |past: u64| {
+        load_after(|m| {
+            let floor = m.scheduler.now() + past;
+            m.io.set_floors_for_test(floor);
+        })
+    };
+    assert_eq!(
+        (floors_past_now(1), floors_past_now(2)),
+        (Ok(()), Err(SavestateError::Corrupt))
+    );
+}
+
+#[test]
 fn given_a_timer_origin_long_before_now_when_loaded_then_it_is_refused_as_corrupt() {
     // Timer 0 started at time 0 with reload `FFFFh` overflows at 2, but the clock is 2^40
     // cycles on: a dispatch would fire it once per round without the CPU advancing, practically
@@ -922,16 +941,17 @@ fn load_with_timer_due_at_2_and_clock_at(now: u64) -> Result<(), SavestateError>
 }
 
 #[test]
-fn given_a_timer_overflow_exactly_a_slice_behind_now_when_loaded_then_it_is_accepted() {
-    // The lag an ARM7 write can leave is at most one slice (`scheduler.md`, "Savestate checks").
-    assert_eq!(load_with_timer_due_at_2_and_clock_at(2 + SLICE), Ok(()));
+fn given_a_timer_overflow_exactly_the_longest_lag_behind_now_when_loaded_then_it_is_accepted() {
+    // The lag an ARM7 write can leave is at most a slice and the ARM9's longest instruction
+    // (`scheduler.md`, "Savestate checks").
+    assert_eq!(load_with_timer_due_at_2_and_clock_at(2 + MAX_LAG), Ok(()));
 }
 
 #[test]
-fn given_a_timer_overflow_one_cycle_more_than_a_slice_behind_now_when_loaded_then_it_is_refused_as_corrupt()
+fn given_a_timer_overflow_one_cycle_more_than_the_longest_lag_behind_now_when_loaded_then_it_is_refused_as_corrupt()
  {
     assert_eq!(
-        load_with_timer_due_at_2_and_clock_at(2 + SLICE + 1),
+        load_with_timer_due_at_2_and_clock_at(2 + MAX_LAG + 1),
         Err(SavestateError::Corrupt)
     );
 }
@@ -969,4 +989,23 @@ fn given_a_state_whose_timer_control_is_valid_when_patched_to_the_same_value_the
     // proves the harness finds the right byte, so the refusal above is about the unused bit.
     let bytes = bytes_with_arm9_control(0x04).expect("the timer block is found once");
     assert_eq!(machine().load_state(&bytes), Ok(()));
+}
+
+#[test]
+fn given_an_arm7_ahead_of_an_overflow_when_it_is_stepped_then_the_instruction_sees_the_irq() {
+    // The ARM7 is 40 cycles into the future, past its timer's overflow at 32, as after a long
+    // instruction. A round would fire the overflow before the ARM7 runs on, and so does a step.
+    let mut m = booted(&rom_with(
+        &SPIN,
+        &[
+            0xE3A0_0404, // mov r0, #0x04000000
+            0xE590_1214, // ldr r1, [r0, #0x214]: IF
+            B_SELF,
+        ],
+    ));
+    m.step_arm7();
+    set7(&mut m, 0, RELOAD_16_TICKS, START | IRQ);
+    m.arm7_clock += 40;
+    m.step_arm7();
+    assert_eq!(m.inspect().arm7().regs().get(1), 1 << 3);
 }

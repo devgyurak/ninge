@@ -8,7 +8,10 @@ use super::{
     ROMCTRL_OFFSET, ROMCTRL_READY, ROMCTRL_RESB, block_bytes,
 };
 use crate::cart::protocol::chip_id;
-use crate::io::device::{Checked, Device, Effect, Fired, Signal, Signals, Width, cx_with_rom};
+use crate::io::device::StateTimes;
+use crate::io::device::{
+    Checked, Cx, Device, Effect, Fired, Lines, Signal, Signals, Width, cx_at, cx_with_rom,
+};
 use crate::io::irq::{CARD_TRANSFER_IRQ, Requests};
 
 const RESB: u32 = ROMCTRL_RESB;
@@ -370,6 +373,30 @@ fn given_an_arm7_write_when_exmemcnt_is_read_then_only_its_own_low_bits_change()
     assert_eq!((nine, seven), (0x0801, 0x087F));
 }
 
+/// EXMEMSTAT's word for CPU `ARM9` while the wireless block has power or not.
+fn exmem_word<const ARM9: bool>(cart: &Cart, wireless_powered: bool) -> u32 {
+    let lines = Lines {
+        wireless_powered,
+        ..Lines::default()
+    };
+    let cx = Cx { lines, ..cx_at(0) };
+    Device::<ARM9>::peek(cart, EXMEMCNT_OFFSET, Width::Word, cx)
+}
+
+#[test]
+fn given_wifiwaitcnt_when_each_cpu_reads_its_word_then_only_the_powered_arm7_sees_it() {
+    let mut cart = Cart::new();
+    let start = exmem_word::<false>(&cart, true) >> 16;
+    write::<false>(&mut cart, EXMEMCNT_OFFSET + 2, Width::Half, 0xFFFF);
+    write::<true>(&mut cart, EXMEMCNT_OFFSET + 2, Width::Half, 0);
+    let seen = [
+        exmem_word::<false>(&cart, true) >> 16,
+        exmem_word::<false>(&cart, false) >> 16,
+        exmem_word::<true>(&cart, true) >> 16,
+    ];
+    assert_eq!((start, seen), (0x30, [0x3F, 0, 0]));
+}
+
 #[test]
 fn given_a_write_of_all_ones_when_auxspicnt_is_read_then_only_the_kept_bits_read_back() {
     let mut cart = Cart::new();
@@ -509,28 +536,34 @@ fn given_states_the_slot_can_reach_when_checked_then_they_are_well_formed() {
     let idle = Cart::new();
     let mut busy = Cart::new();
     start_read::<true>(&mut busy, 0x9FFC, 6);
-    assert_eq!((idle.well_formed(0), busy.well_formed(0)), (true, true));
+    assert_eq!(
+        (
+            idle.well_formed(StateTimes::at(0)),
+            busy.well_formed(StateTimes::at(0))
+        ),
+        (true, true)
+    );
 }
 
 #[test]
 fn given_a_ready_word_with_nothing_left_when_checked_then_it_is_not_well_formed() {
     let mut cart = ready_read(0x8000, 7);
     cart.left = 0;
-    assert!(!cart.well_formed(0));
+    assert!(!cart.well_formed(StateTimes::at(0)));
 }
 
 #[test]
 fn given_a_position_outside_its_block_when_checked_then_it_is_not_well_formed() {
     let mut cart = Cart::new();
     cart.pos = 0x1000;
-    assert!(!cart.well_formed(0));
+    assert!(!cart.well_formed(StateTimes::at(0)));
 }
 
 #[test]
 fn given_a_length_that_is_not_a_word_multiple_when_checked_then_it_is_not_well_formed() {
     let mut cart = Cart::new();
     cart.left = 3;
-    assert!(!cart.well_formed(0));
+    assert!(!cart.well_formed(StateTimes::at(0)));
 }
 
 // ------------------------------------------------------------------------------------ timing
@@ -706,7 +739,7 @@ fn given_a_transfer_waiting_for_its_event_when_checked_without_one_then_it_is_no
     let mut cart = Cart::new();
     start_read::<true>(&mut cart, 0x8000, 1);
     cart.due = None;
-    assert!(!cart.well_formed(0));
+    assert!(!cart.well_formed(StateTimes::at(0)));
 }
 
 #[test]
@@ -741,37 +774,39 @@ fn given_no_word_ready_when_asked_who_it_waits_for_then_neither_cpu_has_one() {
 }
 
 #[test]
-fn given_a_ready_word_when_the_levels_are_asked_then_only_the_owner_holds_its_card_word_signal() {
+fn given_a_ready_word_when_the_held_signals_are_asked_then_only_the_owner_holds_its_card_word_signal()
+ {
     let cart = ready_read(0x9000, 1);
     assert_eq!(
         (
-            Device::<true>::levels(&cart),
-            Device::<false>::levels(&cart)
+            Device::<true>::held_signals(&cart),
+            Device::<false>::held_signals(&cart)
         ),
         (Signals::of(Signal::CardWordArm9), Signals::default())
     );
 }
 
 #[test]
-fn given_the_arm7_owns_a_ready_word_when_the_levels_are_asked_then_the_arm7_holds_the_signal() {
+fn given_the_arm7_owns_a_ready_word_when_the_held_signals_are_asked_then_the_arm7_holds_the_signal()
+{
     let mut cart = Cart::new();
     write::<true>(&mut cart, EXMEMCNT_OFFSET, Width::Half, SLOT_TO_ARM7);
     start_read::<false>(&mut cart, 0x8000, 1);
     fire(&mut cart);
     assert_eq!(
         (
-            Device::<true>::levels(&cart),
-            Device::<false>::levels(&cart)
+            Device::<true>::held_signals(&cart),
+            Device::<false>::held_signals(&cart)
         ),
         (Signals::default(), Signals::of(Signal::CardWordArm7))
     );
 }
 
 #[test]
-fn given_no_word_ready_when_the_levels_are_asked_then_no_signal_is_held() {
+fn given_no_word_ready_when_the_held_signals_are_asked_then_no_signal_is_held() {
     let mut cart = Cart::new();
     start_read::<true>(&mut cart, 0x9000, 1);
-    assert_eq!(Device::<true>::levels(&cart), Signals::default());
+    assert_eq!(Device::<true>::held_signals(&cart), Signals::default());
 }
 
 #[test]
@@ -779,7 +814,7 @@ fn given_an_idle_slot_with_words_left_when_checked_then_it_is_not_well_formed() 
     let mut cart = Cart::new();
     cart.left = 4;
     cart.total = 4;
-    assert!(!cart.well_formed(0));
+    assert!(!cart.well_formed(StateTimes::at(0)));
 }
 
 #[test]
@@ -874,6 +909,32 @@ fn given_hold_set_when_a_byte_is_written_then_the_chip_stays_selected_and_otherw
     );
 }
 
+/// WREN and then RDSR with hold set for every byte, the slot written with `between` after each
+/// command, as libnds ends one (`0x0040`: hold alone). Returns RDSR's reply.
+fn status_after_held_wren(between: u32) -> u32 {
+    let mut cart = spi_cart(0x40);
+    spi_write_at::<true>(&mut cart, 0, SPI_DATA, Width::Byte, 0x06);
+    spi_write_at::<true>(&mut cart, 1000, 0, Width::Half, between);
+    spi_write_at::<true>(&mut cart, 1000, 0, Width::Half, spi_cnt(0x40));
+    spi_write_at::<true>(&mut cart, 1000, SPI_DATA, Width::Byte, 0x05);
+    spi_write_at::<true>(&mut cart, 2000, SPI_DATA, Width::Byte, 0x00);
+    spi_peek_at::<true>(&cart, 3000, SPI_DATA, Width::Byte)
+}
+
+#[test]
+fn given_a_held_wren_when_the_slot_is_turned_off_then_it_took_effect_and_the_next_byte_is_a_command()
+ {
+    // The enable and the mode off (libnds), the enable alone off, the mode alone off: WEL is set.
+    let replies = [0x0040, 0x2040, 0x8040].map(status_after_held_wren);
+    assert_eq!(replies, [0x02; 3]);
+}
+
+#[test]
+fn given_a_held_wren_when_the_slot_stays_on_then_the_next_byte_belongs_to_the_same_session() {
+    // WREN ignores further bytes, so RDSR is never decoded and the line floats high.
+    assert_eq!(status_after_held_wren(spi_cnt(0x40)), 0xFF);
+}
+
 #[test]
 fn given_the_slot_not_in_spi_mode_when_a_byte_is_written_then_nothing_happens() {
     let mut cart = spi_cart(0);
@@ -943,5 +1004,5 @@ fn given_the_arm7_does_not_own_the_slot_when_it_sends_a_byte_then_it_reads_zero_
 fn given_a_busy_time_far_in_the_future_when_the_state_is_checked_then_it_is_not_well_formed() {
     let mut cart = spi_cart(0);
     cart.spi_done = u64::MAX;
-    assert!(!cart.well_formed(0));
+    assert!(!cart.well_formed(StateTimes::at(0)));
 }

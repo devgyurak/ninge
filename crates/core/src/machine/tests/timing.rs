@@ -15,6 +15,7 @@ use crate::cart::test_image::{Image, words};
 use crate::cpu::Bus;
 use crate::machine::*;
 use crate::scheduler::{EventKind, FRAME_CYCLES, SLICE, run_round};
+use crate::spu::OUTPUT_SAMPLE_CYCLES;
 
 const LINE: u64 = 4_260;
 const HBLANK_AT: u64 = 3_212;
@@ -34,18 +35,19 @@ const ENABLE_HBLANK: u16 = 1 << 4;
 const ENABLE_VCOUNT: u16 = 1 << 5;
 const IRQ_MODE: u32 = 0x12;
 
-fn machine() -> Machine {
+pub(super) fn machine() -> Machine {
     let mut image = Image::valid();
     image.arm9_code = words(&[0xEAFF_FFFE]);
     image.arm7_code = words(&[0xEAFF_FFFE]);
     let mut machine = Machine::new();
     machine.load_rom(image.build()).expect("synthetic image");
+    machine.cache_everything();
     machine
 }
 
 /// Runs until the master clock is exactly `time`; events due at `time` have fired. Whole rounds
 /// while a full slice fits, then single steps, so the clock never passes `time`.
-fn run_to(m: &mut Machine, time: u64) {
+pub(super) fn run_to(m: &mut Machine, time: u64) {
     while m.scheduler.now() + SLICE <= time {
         run_round(m);
     }
@@ -63,7 +65,7 @@ fn read9(m: &Machine, addr: u32) -> u16 {
 }
 
 /// A line number's start time.
-fn line_start(line: u64) -> u64 {
+pub(super) fn line_start(line: u64) -> u64 {
     line * LINE
 }
 
@@ -93,6 +95,7 @@ fn given_a_booted_machine_when_nothing_ran_then_the_pending_events_are_hblank_th
     assert_eq!(
         pending,
         vec![
+            (OUTPUT_SAMPLE_CYCLES, EventKind::Sample),
             (HBLANK_AT, EventKind::Line(LineEvent::HBlank)),
             (LINE, EventKind::Line(LineEvent::Start))
         ]
@@ -140,6 +143,10 @@ fn given_a_frame_run_when_listing_pending_then_line_1_events_follow_the_wrap_fro
     assert_eq!(
         pending,
         vec![
+            (
+                (FRAME_CYCLES / OUTPUT_SAMPLE_CYCLES + 1) * OUTPUT_SAMPLE_CYCLES,
+                EventKind::Sample
+            ),
             (FRAME_CYCLES + HBLANK_AT, EventKind::Line(LineEvent::HBlank)),
             (FRAME_CYCLES + LINE, EventKind::Line(LineEvent::Start))
         ]
@@ -312,13 +319,164 @@ fn given_line_262_when_each_cpu_reads_vcount_then_the_ninth_bit_shows_on_both() 
     );
 }
 
-#[test]
-fn given_line_3_when_each_cpu_writes_vcount_then_it_is_ignored_as_the_note_stubs_it_unverified() {
+// ------------------------------------------------------------------ writing VCOUNT
+
+/// VCOUNT in line `line`, in which the ARM9 writes `value`, and in the two lines after it.
+fn lines_after_write(line: u64, value: u16) -> [u16; 3] {
     let mut m = machine();
-    run_to(&mut m, line_start(3));
-    write9(&mut m, VCOUNT, 100);
-    m.bus7(0).write16(VCOUNT, 50);
-    assert_eq!(m.inspect().vcount(), 3);
+    run_to(&mut m, line_start(line));
+    write9(&mut m, VCOUNT, value);
+    [0, 1, 2].map(|later| {
+        run_to(&mut m, line_start(line + later) + 100);
+        m.inspect().vcount()
+    })
+}
+
+/// A machine that set VCOUNT back from 212 to 202 in its first frame, 100 cycles into line 212.
+fn moved_frame() -> Machine {
+    let mut m = machine();
+    run_to(&mut m, line_start(212) + 100);
+    write9(&mut m, VCOUNT, 202);
+    m
+}
+
+#[test]
+fn given_line_212_when_202_is_written_to_vcount_then_the_next_line_is_202() {
+    assert_eq!(lines_after_write(212, 202), [212, 202, 203]);
+}
+
+#[test]
+fn given_line_202_when_212_is_written_to_vcount_then_the_lines_between_are_skipped() {
+    assert_eq!(lines_after_write(202, 212), [202, 212, 213]);
+}
+
+#[test]
+fn given_a_line_or_a_value_outside_202_to_212_when_vcount_is_written_then_nothing_changes() {
+    assert_eq!(
+        [
+            lines_after_write(3, 205),
+            lines_after_write(201, 205),
+            lines_after_write(213, 205),
+            lines_after_write(205, 201),
+            lines_after_write(205, 213),
+            // 1CAh: the low byte alone would be 202.
+            lines_after_write(205, 0x01CA),
+        ],
+        [
+            [3, 4, 5],
+            [201, 202, 203],
+            [213, 214, 215],
+            [205, 206, 207],
+            [205, 206, 207],
+            [205, 206, 207],
+        ]
+    );
+}
+
+#[test]
+fn given_line_212_when_the_arm7_writes_202_to_vcount_then_the_arm9_sees_line_202_next() {
+    let mut m = machine();
+    run_to(&mut m, line_start(212));
+    m.bus7(0).write16(VCOUNT, 202);
+    run_to(&mut m, line_start(213));
+    assert_eq!(read9(&m, VCOUNT), 202);
+}
+
+#[test]
+fn given_vcount_set_back_from_212_to_202_when_the_frame_ends_then_it_took_11_more_lines() {
+    let mut m = moved_frame();
+    m.run_frame(Input::default());
+    assert_eq!(
+        (m.scheduler.now(), m.frame_count(), m.inspect().vcount()),
+        (FRAME_CYCLES + 11 * LINE, 1, 0)
+    );
+}
+
+#[test]
+fn given_a_moved_frame_when_the_next_frame_runs_then_it_has_the_normal_length() {
+    let mut m = moved_frame();
+    m.run_frame(Input::default());
+    m.run_frame(Input::default());
+    assert_eq!(m.scheduler.now(), 2 * FRAME_CYCLES + 11 * LINE);
+}
+
+#[test]
+fn given_vcount_set_back_in_every_line_212_when_the_frame_runs_then_the_host_gets_control_back() {
+    // ldr r0, =VCOUNT; mov r1, #202; loop: strh r1, [r0]; b loop
+    let mut image = Image::valid();
+    image.arm9_code = words(&[
+        0xE3A0_0301,
+        0xE280_0006,
+        0xE3A0_10CA,
+        0xE1C0_10B0,
+        0xEAFF_FFFD,
+    ]);
+    image.arm7_code = words(&[0xEAFF_FFFE]);
+    let mut m = Machine::new();
+    m.load_rom(image.build()).expect("synthetic image");
+    m.cache_everything();
+    m.run_frame(Input::default());
+    let samples = m.audio().len() as u64 / 2;
+    assert_eq!(
+        (m.frame_count(), m.scheduler.now(), samples),
+        (1, 526 * LINE, 526 * LINE / OUTPUT_SAMPLE_CYCLES)
+    );
+}
+
+#[test]
+fn given_swap_buffers_waiting_in_line_205_when_vcount_is_set_back_then_it_waits_for_the_moved_vblank()
+ {
+    let mut m = machine();
+    run_to(&mut m, line_start(205));
+    m.bus9().write16(0x0400_0304, 0x000F);
+    m.bus9().write32(0x0400_0540, 0);
+    run_to(&mut m, line_start(212));
+    write9(&mut m, VCOUNT, 202);
+    let vblank = FRAME_CYCLES + line_start(192 + 11);
+    let busy = [vblank - 40, vblank + LINE].map(|time| {
+        run_to(&mut m, time);
+        m.inspect().arm9_peek32(0x0400_0600) >> 27 & 1
+    });
+    assert_eq!((busy, m.inspect().vcount()), ([1, 0], 193));
+}
+
+#[test]
+fn given_swap_buffers_waiting_in_line_201_when_vcount_is_set_forward_then_it_waits_for_the_earlier_vblank()
+ {
+    let mut m = machine();
+    run_to(&mut m, line_start(201));
+    m.bus9().write16(0x0400_0304, 0x000F);
+    m.bus9().write32(0x0400_0540, 0);
+    run_to(&mut m, line_start(202));
+    write9(&mut m, VCOUNT, 212);
+    let vblank = FRAME_CYCLES + line_start(192 - 9);
+    let busy = [vblank - 40, vblank + LINE].map(|time| {
+        run_to(&mut m, time);
+        m.inspect().arm9_peek32(0x0400_0600) >> 27 & 1
+    });
+    assert_eq!(busy, [1, 0]);
+}
+
+/// Whether a machine saved at `time`, after VCOUNT was set back in line 212, resumes to the
+/// bytes of an uninterrupted run two frames later.
+fn moved_frame_resumes(time: u64) -> bool {
+    let until = 2 * FRAME_CYCLES;
+    let mut uninterrupted = moved_frame();
+    run_to(&mut uninterrupted, until);
+    let mut saver = moved_frame();
+    run_to(&mut saver, time);
+    let mut resumed = machine();
+    let loaded = resumed.load_state(&saver.save_state());
+    run_to(&mut resumed, until);
+    loaded.is_ok() && resumed.save_state() == uninterrupted.save_state()
+}
+
+#[test]
+fn given_a_save_before_and_after_the_moved_line_when_resumed_then_it_matches_an_uninterrupted_run()
+{
+    // Before the line that takes the write, and after it.
+    let resumed = [line_start(212) + 200, line_start(220)].map(moved_frame_resumes);
+    assert_eq!(resumed, [true, true]);
 }
 
 // ------------------------------------------------------------------ IRQ requests
@@ -535,11 +693,12 @@ fn given_no_event_within_a_slice_and_none_queued_when_a_round_runs_then_both_cpu
  {
     // The first queued event is HBlank at 3,212, far past one slice, and both programs are `b .`,
     // so nothing is queued mid-round: the ARM9 and the ARM7 both reach now + SLICE
-    // (`scheduler.md`, "Interleaving").
+    // (`scheduler.md`, "Interleaving"). The ARM7's first `b .` takes 18 + 18 + 4 and the next one 4 +
+    // 18 + 4 (`memory-timing.md`, "ARM7"), so the one that starts at 40 ends past the slice.
     let mut m = machine();
     run_round(&mut m);
     assert_eq!(
         (m.scheduler.now(), m.inspect().arm7_clock()),
-        (SLICE, SLICE)
+        (SLICE, 40 + 26)
     );
 }

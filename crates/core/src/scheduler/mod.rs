@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
+use crate::bus::MAX_ARM9_STEP;
+use crate::cpu::ARM7_INSTRUCTION_COST;
 use crate::io::DeviceId;
+use crate::spu::OUTPUT_SAMPLE_CYCLES;
 
 /// ARM9 cycles per line: 355 dots x 6 bus cycles x 2 (`display-timing.md`, "Frame layout").
 pub const LINE_CYCLES: u64 = 355 * 6 * 2;
@@ -18,16 +21,23 @@ pub const LINE_CYCLES: u64 = 355 * 6 * 2;
 /// (`display-timing.md`, "Flags").
 // TODO(hw-unverified): one point for both CPUs (`display-timing.md`, "Unverified").
 pub const HBLANK_START_CYCLES: u64 = 1_606 * 2;
+/// The master clock the scheduler counts, in Hz: the ARM9 clock, twice the 33.513982 MHz bus and
+/// ARM7 clock (`scheduler.md`, "Clocks"). A host derives the frame period and the output sample
+/// rate from it; it never enters emulation.
+pub const MASTER_CLOCK_HZ: u64 = 67_027_964;
 /// ARM9 cycles per frame: 263 lines (`scheduler.md`, "Frame timing").
 pub const FRAME_CYCLES: u64 = 263 * LINE_CYCLES;
 /// Longest stretch one CPU runs before the other catches up, in master cycles (`scheduler.md`,
 /// "Interleaving"). A model choice, not a hardware fact.
 // TODO(hw-unverified): see `scheduler.md`, "Unverified". Decided in #102.
 pub const SLICE: u64 = 64;
+/// The most one CPU's clock lags the other's inside a round, and so the most an event is late: a
+/// slice, and the ARM9 instruction that began just before its end (`scheduler.md`, "Interleaving").
+pub(crate) const MAX_LAG: u64 = SLICE + MAX_ARM9_STEP;
 /// Events the queue holds without growing: the line events and every event slot the
 /// devices register ([`crate::io::EVENT_SLOTS`]: the timers and the DMA starts of both CPUs).
 /// Reserved up front so scheduling on the hot path does not allocate.
-const EVENT_CAPACITY: usize = LineEvent::ALL.len() + crate::io::EVENT_SLOTS;
+const EVENT_CAPACITY: usize = LineEvent::ALL.len() + 1 + crate::io::EVENT_SLOTS;
 
 /// The latest time the clock or an event may hold, about 2,180 years of emulated time. A
 /// savestate beyond it is refused, so line starts never reach the saturation point of `u64`.
@@ -53,6 +63,12 @@ impl LineEvent {
 pub enum EventKind {
     /// One of the machine's own events.
     Line(LineEvent),
+    /// An output sample of the sound unit is due: the mixer reads every channel and the next one is
+    /// scheduled. It is a kind of its own, not a device slot: it is no register's schedule but a
+    /// fixed grid of the clock, `k * OUTPUT_SAMPLE_CYCLES`, so a load rebuilds the next one from the
+    /// clock alone and the sound unit keeps no slot for it (`spu.md`, "Output samples";
+    /// `scheduler.md`).
+    Sample,
     /// One event slot of a registered device (`Device::SLOTS`): a timer's overflow, a DMA
     /// channel's start. The device says what it does when it fires, so adding a device with
     /// events adds no variant here (`timers.md`, "Model"; `dma.md`, "Model").
@@ -68,7 +84,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Where the kind sorts among events at the same time (`scheduler.md`, "Events"): line start,
-    /// HBlank start, then device slots by registration order of the device, the ARM9's copy before
+    /// HBlank start, the output sample, then device slots by registration order of the device, the ARM9's copy before
     /// the ARM7's, lower slot first. The registry fixes the device order: timers before DMA.
     /// Explicit, not derived: `bool` sorts `false` first, so `arm9` is negated on purpose or the
     /// ARM7 would go ahead.
@@ -77,6 +93,7 @@ impl EventKind {
         match self {
             Self::Line(LineEvent::Start) => (0, 0, 0, 0),
             Self::Line(LineEvent::HBlank) => (0, 1, 0, 0),
+            Self::Sample => (0, 2, 0, 0),
             Self::Slot { device, arm9, slot } => (1, device as u8, u8::from(!arm9), slot),
         }
     }
@@ -253,6 +270,13 @@ impl Scheduler {
         Self::next_on_grid(now, HBLANK_START_CYCLES)
     }
 
+    /// The first output sample strictly after `now`, on the grid `k * OUTPUT_SAMPLE_CYCLES`.
+    pub(crate) fn next_sample_time(now: u64) -> u64 {
+        (now / OUTPUT_SAMPLE_CYCLES)
+            .saturating_add(1)
+            .saturating_mul(OUTPUT_SAMPLE_CYCLES)
+    }
+
     fn next_on_grid(now: u64, offset: u64) -> u64 {
         match now.checked_sub(offset) {
             None => offset,
@@ -276,10 +300,13 @@ pub(crate) trait Participants {
     fn scheduler(&mut self) -> &mut Scheduler;
     /// Runs the ARM9 until the master clock reaches `target` or the earliest queued event,
     /// whichever is earlier, checked before every instruction. It may queue events while it runs.
-    fn run_arm9_until(&mut self, target: u64);
+    /// Returns false when a stop condition of the host ended the run before `target`
+    /// ([`Machine::run_until`](crate::Machine::run_until)); the round then resumes from the same
+    /// target ([`Round`]).
+    fn run_arm9_until(&mut self, target: u64) -> bool;
     /// Runs the ARM7 until its clock reaches `target`: where the ARM9 stopped, not the round's
-    /// original target.
-    fn run_arm7_until(&mut self, target: u64);
+    /// original target. Returns false when a stop condition ended the run early.
+    fn run_arm7_until(&mut self, target: u64) -> bool;
     /// Handles a fired event.
     fn dispatch(&mut self, event: Event);
 }
@@ -295,29 +322,128 @@ fn dispatch_due<P: Participants>(participants: &mut P, at: u64) {
     }
 }
 
-/// One round: ARM9, then ARM7, then every event due where the ARM9 stopped (`scheduler.md`,
-/// "Interleaving"). The target is the earlier of the next event and `now + SLICE`, and never
-/// before `now`. The ARM9 stops at `stop`, the earlier of the target and any event it queued;
-/// the ARM7 and the events use its actual clock, so a later multi-cycle cost stays right.
-pub(crate) fn run_round<P: Participants>(participants: &mut P) {
+/// A round in progress: what a stop in the middle of one must keep so that resuming it gives the
+/// run an uninterrupted one would have (`scheduler.md`, "Run control"). Plain data, saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Round {
+    /// Where the ARM9 runs to, fixed when the round began.
+    pub(crate) target: u64,
+    /// Where the ARM9 stopped, once it has: the ARM7 runs to it and the events due at it fire.
+    pub(crate) stop: Option<u64>,
+}
+
+impl Round {
+    /// Whether the round is one a run can leave behind, at master time `now` with the ARM7 at
+    /// `arm7_clock`, for a savestate load: the ARM9 is on its way to the target, or has stopped at
+    /// `now` and the ARM7 is catching up; and the ARM7 lags by what one round can leave.
+    pub(crate) fn well_formed(&self, now: u64, arm7_clock: u64) -> bool {
+        let times = match self.stop {
+            None => self.target <= MAX_TIME && self.target >= now,
+            Some(stop) => stop == now,
+        };
+        times && now.saturating_sub(arm7_clock) <= MAX_LAG
+    }
+}
+
+/// Starts a round: the target is the earlier of the next event and `now + SLICE`, and never before
+/// `now`.
+pub(crate) fn begin_round<P: Participants>(participants: &mut P) -> Round {
     let scheduler = participants.scheduler();
     let horizon = scheduler.now.saturating_add(SLICE);
     let target = scheduler
         .next_time()
         .map_or(horizon, |time| time.min(horizon))
         .max(scheduler.now);
-    participants.run_arm9_until(target);
-    let stop = participants.scheduler().now;
-    participants.run_arm7_until(stop);
-    dispatch_due(participants, stop);
+    Round { target, stop: None }
 }
 
-/// Brings the ARM7 up to the ARM9 clock and fires what is due, after a lone ARM9 step
-/// (`scheduler.md`, "Debugger single-step").
-pub(crate) fn settle<P: Participants>(participants: &mut P) {
+/// Runs what is left of `round`: ARM9, then ARM7, then every event due where the ARM9 stopped
+/// (`scheduler.md`, "Interleaving"). The ARM9 stops at `round.target`, or earlier when it queued an
+/// event; the ARM7 and the events use its actual clock, so a later multi-cycle cost stays right.
+/// Returns false when a stop condition ended it early, with `round` holding what resuming needs.
+pub(crate) fn continue_round<P: Participants>(participants: &mut P, round: &mut Round) -> bool {
+    let stop = match round.stop {
+        Some(stop) => stop,
+        None => {
+            if !participants.run_arm9_until(round.target) {
+                return false;
+            }
+            let stop = participants.scheduler().now;
+            round.stop = Some(stop);
+            stop
+        }
+    };
+    if !participants.run_arm7_until(stop) {
+        return false;
+    }
+    dispatch_due(participants, stop);
+    true
+}
+
+/// One whole round (`scheduler.md`, "Interleaving").
+#[cfg(test)]
+pub(crate) fn run_round<P: Participants>(participants: &mut P) {
+    let mut round = begin_round(participants);
+    continue_round(participants, &mut round);
+}
+
+/// Brings the ARM9 and the events up to an ARM7 clock that a lone ARM7 step moved ahead: the master
+/// clock follows it until the ARM7 leads by less than its shortest instruction, a settled state a
+/// savestate load accepts (`scheduler.md`, "Debugger single-step"). It ends when a pass moved
+/// neither the clock nor an event: a pass that only fired due events (the clock stands at an
+/// event's time) still counts as progress, since the next pass can then run the ARM9 on.
+pub(crate) fn catch_up<P: Participants>(participants: &mut P, arm7_clock: u64) {
+    while participants
+        .scheduler()
+        .now
+        .saturating_add(ARM7_INSTRUCTION_COST)
+        <= arm7_clock
+    {
+        let before = participants.scheduler().now;
+        // A `Machine` here has no stop conditions, so the run always completes (the result is true).
+        participants.run_arm9_until(arm7_clock);
+        let fired = settle(participants);
+        if participants.scheduler().now == before && !fired {
+            break;
+        }
+    }
+}
+
+/// How many passes of [`settle`] may find the earliest due event no later than the pass before
+/// found it. A chain of events at one instant is short (a line start that starts a DMA that raises
+/// an IRQ); an event that reschedules itself at its own time would otherwise never end.
+const SETTLE_STALL_LIMIT: u32 = 64;
+
+/// Brings the ARM7 up to the ARM9 clock and fires every event due at or before it, after a lone ARM9
+/// step (`scheduler.md`, "Debugger single-step"). Returns whether an event fired.
+///
+/// A step can move the clock far past several events (a held ARM9 runs its whole hold), so the events
+/// fire in passes until none is due, oldest first: VCOUNT, the HBlank flag and the sample grid then
+/// agree with the time, as a load checks. Each pass fires the events due when it began; an event a
+/// handler schedules waits for the next pass. When the stall limit ends it, nothing is reported as
+/// fired, so a loop that runs on "an event fired" ends too.
+pub(crate) fn settle<P: Participants>(participants: &mut P) -> bool {
     let now = participants.scheduler().now;
+    // No stop conditions in a settle: the ARM7 run always completes.
     participants.run_arm7_until(now);
-    dispatch_due(participants, now);
+    let mut fired = false;
+    let mut stalled = 0;
+    let mut earliest = 0;
+    while let Some(due) = participants
+        .scheduler()
+        .next_time()
+        .filter(|&time| time <= now)
+    {
+        stalled = if due <= earliest { stalled + 1 } else { 0 };
+        if stalled > SETTLE_STALL_LIMIT {
+            // Giving up is no progress: a caller that loops on "fired" must not spin on it.
+            return false;
+        }
+        earliest = due;
+        dispatch_due(participants, now);
+        fired = true;
+    }
+    fired
 }
 
 #[cfg(test)]

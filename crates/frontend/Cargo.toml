@@ -13,11 +13,14 @@ repository.workspace = true
 anyhow = "1.0.104"
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+cpal = "0.18.2"
 crossterm = "0.29.0"
 flate2 = "1.1.10"
 gilrs = "0.11.2"
 ninge-core.workspace = true
 ratatui = "0.30.2"
+rayon = "1.12.0"
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-tcp-pause-synack"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", features = ["shm", "mm", "event"] }
@@ -31,6 +34,7 @@ path = "src/main.rs"
 
 [dev-dependencies]
 criterion = "0.8.2"
+proptest.workspace = true
 
 [[bench]]
 name = "transfer"

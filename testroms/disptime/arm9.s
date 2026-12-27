@@ -18,6 +18,8 @@
 @   15 IF at line 195 after clearing IF at line 191
 @   16 IF after writing 1 to it
 @   20 IRQs the ARM9 handler took (vector at 0x18)   21 OR of the IF values it saw
+@   22 VCOUNT in the line after 202 was written to it in line 212
+@   23 line changes from that write to line 0
 @   30 progress (1 when done)  31 sentinel, written last
 @ VCOUNT sequence at 0x02010000: 264 halfwords, each new value polled over one frame.
     .equ REC, 0x02004000
@@ -195,6 +197,28 @@ wait_hblank_end:
     str r1, [r8, #80]
     ldr r1, [r0, #4]
     str r1, [r8, #84]
+
+    @ ---- 22-23: VCOUNT set back from line 212 to 202: the line after it, and how many line
+    @ changes there are from the write to line 0 (51 without it)
+    mov r0, #212
+    bl wait_line
+    mov r0, #202
+    strh r0, [r9, #6]
+    mov r4, #212
+    mov r5, #0
+    mov r6, #0
+count_lines:
+    ldrh r1, [r9, #6]
+    cmp r1, r4
+    beq count_lines
+    mov r4, r1
+    cmp r5, #0
+    moveq r6, r1
+    add r5, r5, #1
+    cmp r1, #0
+    bne count_lines
+    str r6, [r8, #88]
+    str r5, [r8, #92]
     mov r0, #1
     str r0, [r8, #120]         @ slot 30
     ldr r0, =0x44495339

@@ -262,6 +262,20 @@ fn given_disptime_rom_when_run_then_the_arm9_takes_the_vcount_and_vblank_irqs_th
     assert_eq!(arm9_mismatches(ARM9_DELIVERY), Vec::<Mismatch>::new());
 }
 
+// ------------------------------------------------------------------ writing VCOUNT
+
+// The model: written in line 212, 202 is the next line, so lines 202-212 come again: 11 changes more than
+// the 51 from line 212 to line 0 ("Writing VCOUNT").
+const ARM9_VCOUNT_WRITE: &[Row] = &[
+    (22, "ARM9 VCOUNT in the line after the write", 202),
+    (23, "ARM9 line changes from the write to line 0", 62),
+];
+
+#[test]
+fn given_disptime_rom_when_202_is_written_in_line_212_then_the_arm9_sees_11_lines_again() {
+    assert_eq!(arm9_mismatches(ARM9_VCOUNT_WRITE), Vec::<Mismatch>::new());
+}
+
 // ------------------------------------------------------------------ progress and determinism
 
 const ARM9_DONE: &[Row] = &[(30, "done", 1), (31, "sentinel", 0x4449_5339)];

@@ -40,6 +40,7 @@
 @   BG1  0x0105  priority 1, text 4bpp, 256x256, no mosaic, char block 1, screen block 1 (0x0800).
 @        Tile 1 on row 8 and tile 3 on row 9 (all 32 cells); tile 1 flipped horizontally at
 @        (2..10, 1), vertically at (2..10, 2) and both at (2..10, 3).
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ DISPCNT_B, 0x04001000
@@ -76,6 +77,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     ldr r1, =0x8203

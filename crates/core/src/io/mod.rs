@@ -34,11 +34,14 @@ pub mod timing;
 
 use crate::gpu2d::Gpu2d;
 use crate::gpu3d::Gpu3d;
-use crate::input::Input;
+use crate::input::{Input, Touch};
 use crate::scheduler::{EventKind, Scheduler};
 use crate::spu::Spu;
+use crate::wireless::Wireless;
 use cart::Cart;
-use device::{Checked, Cx, Device, Effect, Fired, Lines, Signal, Signals, SlotMask, Width};
+use device::{
+    Checked, Cx, Device, Effect, Fired, Lines, Signal, Signals, SlotMask, Width, Written,
+};
 use divsqrt::DivSqrt;
 use dma::{Dma, End, Transfer, Trigger};
 use ipc::Ipc;
@@ -80,19 +83,21 @@ registry! {
         gpu2d / gpu2d_mut: Gpu2d = Gpu2d::new() => [Port::Gpu2d],
         /// The ARM9's divider and square-root unit (`divsqrt.md`).
         divsqrt: DivSqrt = DivSqrt::new() => [Port::DivSqrt],
-        /// The ARM9's 3D engine stub: DISP3DCNT, the geometry command decoder and GXSTAT
-        /// (`gx-stub.md`).
+        /// The ARM9's 3D engine: DISP3DCNT, the geometry engine with its FIFO, matrices and
+        /// polygon RAM, GXSTAT and the rendering registers (`geometry-engine.md`).
         gpu3d: Gpu3d = Gpu3d::new() => [Port::Gpu3d],
     }
     arm7 {
         /// The ARM7's HALTCNT (`interrupts.md`, "HALTCNT").
-        power / power_mut: Power = Power::new() => [Port::Power],
+        power: Power = Power::new() => [Port::Power],
         /// The ARM7's SPI bus and the firmware chip on it (`spi.md`).
-        spi: Spi = Spi::new() => [Port::Spi],
+        spi / spi_mut: Spi = Spi::new() => [Port::Spi],
         /// The ARM7's RTCCNT and the clock chip on its pins (`rtc.md`).
         rtc: Rtc = Rtc::new() => [Port::Rtc],
         /// The ARM7's sound and capture registers (`sound-registers.md`).
-        spu: Spu = Spu::new() => [Port::Spu],
+        spu / spu_mut: Spu = Spu::new() => [Port::Spu],
+        /// The ARM7's 802.11 hardware (`wireless.md`).
+        wireless / wireless_mut: Wireless = Wireless::new() => [Port::Wireless],
     }
     each {
         /// Each CPU's interrupt controller: the same addresses, separate state (`interrupts.md`).
@@ -106,7 +111,37 @@ registry! {
     }
 }
 
+/// Where each device's first event slot is in `Io::floors`, by registration order: the ARM9's copy of
+/// a per-CPU device comes before the ARM7's.
+const FIRST_SLOT: [usize; DeviceId::ALL.len()] = {
+    let mut first = [0; DeviceId::ALL.len()];
+    let mut i = 1;
+    while i < first.len() {
+        let before = DeviceId::ALL[i - 1];
+        let copies = if before.is_per_cpu() { 2 } else { 1 };
+        first[i] = first[i - 1] + before.slots() as usize * copies;
+        i += 1;
+    }
+    first
+};
+
+/// Which entry of `Io::floors` slot `slot` of `device` has, for the copy the CPU `arm9` sees.
+fn slot_index(device: DeviceId, arm9: bool, slot: u8) -> usize {
+    let copy = if device.is_per_cpu() && !arm9 {
+        usize::from(device.slots())
+    } else {
+        0
+    };
+    FIRST_SLOT[device as usize] + copy + usize::from(slot)
+}
+
 impl Io {
+    /// Sets the latched input as it is, unclamped, to build a corrupt state in a test.
+    #[cfg(test)]
+    pub(crate) fn latch_input_unclamped_for_test(&mut self, input: Input) {
+        self.input = input;
+    }
+
     /// Latches `input` as a frame begins (`keypad.md`, "Where the bits come from"). The one copy
     /// of the host's data: every device reads it through the access's [`Cx`].
     ///
@@ -114,6 +149,8 @@ impl Io {
     /// (`keypad.md`, "The keypad IRQ"); a request raised outside a CPU access takes the same
     /// [`Io::request_irq`] path as the events.
     pub(crate) fn latch_input(&mut self, input: Input) {
+        // A touch below the last row is the last row, as an input log writes it (`input-log.md`).
+        let input = input.with_touch(input.touch.map(Touch::clamped));
         let previous = std::mem::replace(&mut self.input, input);
         let requests = self
             .keypad9
@@ -122,11 +159,24 @@ impl Io {
         self.request_irq(requests);
     }
 
+    /// What a load does to the devices once the state has been checked: each device rebuilds what it
+    /// derives ([`Checked::restore`]), and the generations of the save chip and the firmware go one past
+    /// `save` and `firmware`, the counts the machine held before the load, since the memories may
+    /// differ from what a host last wrote (`docs/hw/auxspi-saves.md`, "Save files").
+    pub(crate) fn after_load(&mut self, save: u64, firmware: u64, now: u64) {
+        self.restore(now);
+        self.cart_mut().set_save_generation(save.wrapping_add(1));
+        self.spi_mut()
+            .set_firmware_generation(firmware.wrapping_add(1));
+    }
+
     /// The wires between devices as they stand now (`device::Lines`).
     fn lines(&self) -> Lines {
         Lines {
             pen_irq_enabled: self.spi.pen_irq_enabled(),
             geometry_powered: self.gpu2d.geometry_engine_on(),
+            rendering_powered: self.gpu2d.rendering_engine_on(),
+            wireless_powered: self.power.wireless_on(),
         }
     }
 
@@ -155,6 +205,7 @@ impl Io {
     ) -> u32 {
         let cx = Cx {
             now,
+            floor: now,
             host: &self.input,
             rom,
             lines: self.lines(),
@@ -174,6 +225,7 @@ impl Io {
     ) -> u32 {
         let cx = Cx {
             now: at.now,
+            floor: at.floor,
             host: &self.input,
             rom: at.rom,
             lines: self.lines(),
@@ -201,9 +253,10 @@ impl Io {
         offset: u32,
         width: Width,
         value: u32,
-    ) {
+    ) -> Written {
         let cx = Cx {
             now: at.now,
+            floor: at.floor,
             host: &self.input,
             rom: at.rom,
             lines: self.lines(),
@@ -216,29 +269,20 @@ impl Io {
             write(offset, width, value, cx),
             Effect::default()
         );
-        self.apply::<ARM9>(scheduler, at, port, effect);
-        // The FIFO IRQ is level driven: IF bit 21 is held up while the condition holds, so a write
-        // that sets the mode, and any write by the ARM9 to the interrupt controller (IF, an
-        // acknowledge; IE and IME too, which the match cannot tell apart and which are harmless),
-        // re-raises it. No other path can make the condition true or clear an IF bit
-        // (`gx-stub.md`, "GXSTAT and the FIFO IRQ").
-        // TODO(hw-unverified): a bit already set stays after the mode goes to 0 until it is
-        // acknowledged (`gx-stub.md`, "Unverified").
-        if ARM9 && matches!(port, Port::Gpu3d | Port::Irq) {
-            self.request_irq(self.gpu3d.fifo_irq_asserted());
-        }
+        self.apply::<ARM9>(scheduler, at, port, effect)
     }
 
     /// Hands an access's effect on: its IF bits to the controllers, the event slots it names to
-    /// the scheduler, then its signals and the levels it asks to recheck to the devices that wait
-    /// for them, never earlier than `at.floor`.
+    /// the scheduler, then its signals, and, when it asks to recheck, what the devices hold up as a
+    /// level (signals to the devices that wait for them, IF bits to the controllers), never earlier
+    /// than `at.floor`.
     fn apply<const ARM9: bool>(
         &mut self,
         scheduler: &mut Scheduler,
         at: At<'_>,
         port: Port,
         effect: Effect,
-    ) {
+    ) -> Written {
         self.request_irq(effect.requests);
         if effect.reschedule != 0 {
             self.schedule_slots::<ARM9>(scheduler, port, effect.reschedule, at.floor);
@@ -246,8 +290,17 @@ impl Io {
         self.route(scheduler, effect.signals, at.floor);
         // A signal that is a level: the device that waits for it may have been enabled while it
         // already holds, and takes it now. One already queued is not queued twice.
-        if effect.recheck_levels {
-            self.route(scheduler, self.levels::<ARM9>(), at.floor);
+        if effect.recheck_held_signals {
+            self.route(scheduler, self.held_signals::<ARM9>(), at.floor);
+        }
+        // An IF bit that is a level (the FIFO IRQ): an acknowledge cleared it while its condition
+        // holds, so it is raised again. A bit that is already set stays set.
+        if effect.recheck_held_requests {
+            self.request_irq(self.held_requests::<ARM9>());
+        }
+        Written {
+            stall: effect.stall,
+            halt: effect.halt,
         }
     }
 
@@ -265,6 +318,8 @@ impl Io {
                 let (arm9, arm7) = match signal {
                     Signal::CardWordArm9 => (Some(Trigger::CardWord { arm9: true }), None),
                     Signal::CardWordArm7 => (None, Some(Trigger::CardWord { arm9: false })),
+                    // The geometry engine is the ARM9's, so only its channels see the FIFO.
+                    Signal::GeometryFifoHalf => (Some(Trigger::GeometryFifo), None),
                 };
                 self.start_dma(scheduler, arm9, arm7, time);
             });
@@ -273,16 +328,33 @@ impl Io {
     /// Replaces the event of each slot of `port`'s device in `mask` (bit n = slot n) with one at
     /// the time the slot is next due, if it has one. The event never lies before `floor`: a
     /// timer an ARM7 write started while it lagged the master clock can compute a time already
-    /// past, and the queue's invariant (`scheduler.md`, "Savestate checks") holds events at `now`
-    /// or later. The timer keeps its own tick grid, so only the IRQ is late (`timers.md`,
-    /// "Model").
+    /// past. The timer keeps its own tick grid, so only the IRQ is late (`timers.md`, "Model").
+    /// A DMA channel's events are the exception: the channel keeps their time.
+    ///
+    /// The floor is kept with the slot, so that a load queues the event at the same time again.
     fn schedule_slots<const ARM9: bool>(
-        &self,
+        &mut self,
         scheduler: &mut Scheduler,
         port: Port,
         mask: SlotMask,
         floor: u64,
     ) {
+        let device = DeviceId::of(port);
+        // A DMA channel keeps the time of its own event, floored where the time was set: the end of
+        // its transfer, or the time its start was queued for. The end can lie before the floor of the
+        // access that asks (`dma.md`, "Model").
+        let floor = if matches!(port, Port::Dma) { 0 } else { floor };
+        (0..device.slots())
+            .filter(|slot| mask & (1 << slot) != 0)
+            .for_each(|slot| self.floors[slot_index(device, ARM9, slot)] = floor);
+        self.queue_slots::<ARM9>(scheduler, port, mask);
+    }
+
+    /// Replaces the event of each slot in `mask` with one at the time the slot is next due, or at
+    /// the floor it was last queued with if that is later. Alone, it is what a load does: an event
+    /// that was due before `now` in a round a stop interrupted goes back to its place among the
+    /// line events (`scheduler.md`, "Savestate checks").
+    fn queue_slots<const ARM9: bool>(&self, scheduler: &mut Scheduler, port: Port, mask: SlotMask) {
         let device = DeviceId::of(port);
         (0..device.slots())
             .filter(|slot| mask & (1 << slot) != 0)
@@ -294,6 +366,7 @@ impl Io {
                 };
                 scheduler.cancel(kind);
                 let due = device_call!(self, ARM9, port, ref, slot_due(slot), None);
+                let floor = self.floors[slot_index(device, ARM9, slot)];
                 if let Some(time) = due {
                     scheduler.schedule(time.max(floor), kind);
                 }
@@ -350,11 +423,24 @@ impl Io {
         fired.transfer
     }
 
+    /// A line begins at `time`: the display goes to its next line. When a VCOUNT write moved the frame, a
+    /// SWAP_BUFFERS that waits for the VBlank waits for the moved one (`display-timing.md`, "Writing
+    /// VCOUNT"). Returns the display's requests.
+    pub(crate) fn line_started(&mut self, scheduler: &mut Scheduler, time: u64) -> Requests {
+        let requests = self.timing.line_started();
+        if self.gpu3d.frame_moved(self.timing.shift(), time) {
+            let floor = scheduler.now();
+            self.schedule_slots::<true>(scheduler, Port::Gpu3d, SlotMask::MAX, floor);
+        }
+        requests
+    }
+
     /// `trigger` happened at master time `time`: every channel of both CPUs that waits for it is
-    /// queued to start, the ARM9's first, each in channel order. The event is never before the
-    /// master clock (`scheduler.md`, "Savestate checks"). The line events (VBlank, HBlank, the
-    /// start of a frame, the main-memory display) call this directly: they come from the
-    /// scheduler's own line events, not from a device, so they are not a [`Signal`].
+    /// queued to start, the ARM9's first, each in channel order. The event is queued no earlier
+    /// than the master clock, and the channel keeps its time (`dma.md`, "Model"). The line events
+    /// (VBlank, HBlank, the start of a frame, the main-memory display) call this directly: they
+    /// come from the scheduler's own line events, not from a device, so they are not a
+    /// [`Signal`].
     pub(crate) fn trigger_dma(&mut self, scheduler: &mut Scheduler, trigger: Trigger, time: u64) {
         self.start_dma(scheduler, Some(trigger), Some(trigger), time);
     }
@@ -368,28 +454,70 @@ impl Io {
         arm7: Option<Trigger>,
         time: u64,
     ) {
+        // The channels keep the time their start is queued for, so a load queues it there again.
         let floor = time.max(scheduler.now());
-        let queued9 = arm9.map_or(0, |trigger| self.dma9.trigger(trigger));
-        let queued7 = arm7.map_or(0, |trigger| self.dma7.trigger(trigger));
+        let queued9 = arm9.map_or(0, |trigger| self.dma9.trigger(trigger, floor));
+        let queued7 = arm7.map_or(0, |trigger| self.dma7.trigger(trigger, floor));
         self.schedule_slots::<true>(scheduler, Port::Dma, queued9, floor);
         self.schedule_slots::<false>(scheduler, Port::Dma, queued7, floor);
     }
 
-    /// The transfer of a CPU's channel ended at `end`: the channel repeats or is disabled, and
-    /// its IRQ is raised (`dma.md`, "The end of a transfer").
-    pub(crate) fn dma_finished(&mut self, transfer: &Transfer, end: End) {
-        let effect = if transfer.arm9 {
-            self.dma9.finish(transfer, end)
+    /// The units of a CPU's transfer have moved, which left its addresses at `end`; `stall` is how long
+    /// a full geometry FIFO held them up. The channel's end event is queued for when the transfer has had
+    /// its time on the bus (`dma.md`, "How long a transfer takes").
+    // TODO(hw-unverified): a burst into a full FIFO lasts until the engine took its last word, and the
+    // next one starts at its end (`geometry-engine.md`, "Unverified").
+    pub(crate) fn dma_moved(
+        &mut self,
+        scheduler: &mut Scheduler,
+        transfer: &Transfer,
+        end: End,
+        stall: u64,
+    ) {
+        let now = scheduler.now();
+        let cycles = transfer.duration().max(stall);
+        if transfer.arm9 {
+            let moved = self.dma9.moved(transfer, end, now, cycles);
+            self.schedule_slots::<true>(scheduler, Port::Dma, moved, now);
         } else {
-            self.dma7.finish(transfer, end)
+            let moved = self.dma7.moved(transfer, end, now, cycles);
+            self.schedule_slots::<false>(scheduler, Port::Dma, moved, now);
+        }
+    }
+
+    /// The host does something to the wireless block between two frames: `change` gets the block and
+    /// the master time, and the events it moves are queued.
+    pub(crate) fn with_wireless(
+        &mut self,
+        scheduler: &mut Scheduler,
+        change: impl FnOnce(&mut Wireless, u64),
+    ) {
+        let now = scheduler.now();
+        let ((), effect) = self.wireless.watch(|wireless| change(wireless, now));
+        let at = At {
+            now,
+            floor: now,
+            rom: &[],
         };
-        self.request_irq(effect.requests);
+        self.apply::<false>(scheduler, at, Port::Wireless, effect);
+    }
+
+    /// Sets every event slot's floor, to build a corrupt state in a test.
+    #[cfg(test)]
+    pub(crate) fn set_floors_for_test(&mut self, floor: u64) {
+        self.floors = [floor; EVENT_SLOTS];
     }
 
     /// Replaces the SPI bus, to build a corrupt state in a test.
     #[cfg(test)]
     pub(crate) fn replace_spi_for_test(&mut self, spi: Spi) {
         self.spi = spi;
+    }
+
+    /// The 3D engine, to build a corrupt state in a test.
+    #[cfg(test)]
+    pub(crate) fn gpu3d_for_test(&mut self) -> &mut Gpu3d {
+        &mut self.gpu3d
     }
 
     /// Replaces the RTC, to build a corrupt state in a test.

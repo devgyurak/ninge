@@ -9,12 +9,15 @@ mod bios;
 mod boot;
 mod cart;
 mod dma;
+mod dma_time;
 mod gx;
 mod halt;
 mod input;
 mod ipc;
 mod irq;
 mod mmdisp;
+mod network_settings;
+mod raster;
 mod rebuild;
 mod rtc;
 mod save;
@@ -24,6 +27,7 @@ mod swi_data;
 mod timers;
 mod timing;
 mod touch;
+mod wireless;
 
 fn run_frames(machine: &mut Machine, frames: u32) {
     (0..frames).for_each(|_| machine.run_frame(crate::Input::new()));

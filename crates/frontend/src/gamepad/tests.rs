@@ -112,7 +112,7 @@ fn given_the_left_stick_leaned_diagonally_when_read_then_two_directions_are_held
 fn after_axes(axes: &[Axis]) -> Buttons {
     let mut pad = Pad::new();
     axes.iter()
-        .for_each(|axis| pad.handle(PadEvent::Axis(*axis, 1.0)));
+        .for_each(|axis| assert_eq!(pad.handle(PadEvent::Axis(*axis, 1.0)), None));
     pad.buttons()
 }
 
@@ -196,4 +196,28 @@ fn given_a_disconnect_when_translated_then_it_is_passed_on_and_a_connect_is_igno
 #[test]
 fn given_a_new_pad_state_when_asked_then_nothing_is_held() {
     assert_eq!(Pad::new().buttons(), Buttons::empty());
+}
+
+#[test]
+fn given_buttons_of_the_users_own_when_pressed_then_they_hold_what_they_were_given() {
+    let mut own = Bindings::default();
+    own.set(Control::Mic, Some(Button::East));
+    own.set(Control::B, Some(Button::RightTrigger2));
+    let mut pad = Pad::new().with_bindings(own);
+    pad.handle(PadEvent::Button(Button::East, true));
+    pad.handle(PadEvent::Button(Button::RightTrigger2, true));
+    assert_eq!((pad.buttons(), pad.mic()), (Buttons::B, true));
+    pad.release_all();
+    assert_eq!((pad.buttons(), pad.mic()), (Buttons::empty(), false));
+    pad.handle(PadEvent::Button(Button::East, true));
+    assert!(pad.mic());
+}
+
+#[test]
+fn given_a_button_that_is_held_when_it_is_reported_again_then_only_the_first_says_it_went_down() {
+    let mut pad = Pad::new();
+    let east = |down| PadEvent::Button(Button::East, down);
+    let said = [east(true), east(true), east(false), east(true)].map(|event| pad.handle(event));
+    let down = Some(Control::A);
+    assert_eq!(said, [down, None, None, down]);
 }

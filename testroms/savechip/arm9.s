@@ -25,6 +25,7 @@
 @   3  the three RDSR values of check 3, first lowest
 @   8..11  the band colours (halfwords 03E0h green, 001Fh red)
 @ Slot 30: progress (1 when done). Slot 31: sentinel, written last.
+    .include "common/icache.inc"
     .equ REC, 0x02008000
     .equ AUXSPICNT, 0x040001A0
     .equ AUXSPIDATA, 0x040001A2
@@ -54,6 +55,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r8, =REC
     @ The ARM9 takes the slot: EXMEMCNT bit 11 clear.

@@ -140,18 +140,42 @@ impl<B: Bus> Stream for HalfwordStream<'_, B> {
     }
 }
 
-/// SWI 11h: decodes the stream at `src` to byte writes at `dst`.
-// TODO(hw-unverified): the type nibble of the header is not checked (`hle-swi.md`, "Unverified").
-pub(super) fn decode_wram<B: Bus>(bus: &mut B, src: u32, dst: u32) {
+/// The byte form's stream over the compressed data at `src`, and the output size its header holds.
+pub(super) fn byte_stream<B: Bus>(bus: &mut B, src: u32, dst: u32) -> (u32, impl Stream) {
     let size = bus.read32(src) >> SIZE_SHIFT;
-    let mut stream = ByteStream {
-        input: Reader {
-            bus,
-            at: src.wrapping_add(4),
-        },
+    let input = Reader {
+        bus,
+        at: src.wrapping_add(4),
+    };
+    let stream = ByteStream {
+        input,
         dst,
         written: 0,
     };
+    (size, stream)
+}
+
+/// The halfword form's stream over the compressed data at `src`, and the output size its header
+/// holds.
+pub(super) fn halfword_stream<B: Bus>(bus: &mut B, src: u32, dst: u32) -> (u32, impl Stream) {
+    let size = bus.read32(src) >> SIZE_SHIFT;
+    let input = Reader {
+        bus,
+        at: src.wrapping_add(4),
+    };
+    let stream = HalfwordStream {
+        input,
+        dst,
+        written: 0,
+        pending: 0,
+    };
+    (size, stream)
+}
+
+/// SWI 11h: decodes the stream at `src` to byte writes at `dst`.
+// TODO(hw-unverified): the type nibble of the header is not checked (`hle-swi.md`, "Unverified").
+pub(super) fn decode_wram<B: Bus>(bus: &mut B, src: u32, dst: u32) {
+    let (size, mut stream) = byte_stream(bus, src, dst);
     decode(size, &mut stream);
 }
 
@@ -159,15 +183,6 @@ pub(super) fn decode_wram<B: Bus>(bus: &mut B, src: u32, dst: u32) {
 // TODO(hw-unverified): the callbacks the DS form takes in R3 are not used (`hle-swi.md`,
 // "Unverified").
 pub(super) fn decode_vram<B: Bus>(bus: &mut B, src: u32, dst: u32) {
-    let size = bus.read32(src) >> SIZE_SHIFT;
-    let mut stream = HalfwordStream {
-        input: Reader {
-            bus,
-            at: src.wrapping_add(4),
-        },
-        dst,
-        written: 0,
-        pending: 0,
-    };
+    let (size, mut stream) = halfword_stream(bus, src, dst);
     decode(size, &mut stream);
 }

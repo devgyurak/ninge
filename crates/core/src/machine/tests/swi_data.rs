@@ -126,11 +126,11 @@ fn given_swi_cpuset_when_a_word_is_filled_then_count_words_hold_it() {
 }
 
 #[test]
-fn given_swi_cpufastset_when_nine_words_are_copied_then_sixteen_move() {
+fn given_swi_cpufastset_when_nine_words_are_copied_then_exactly_nine_move() {
     let source: Vec<u32> = (1..=20).collect();
     let m = arm9_with_source(&source, 0x0C, [SRC, DST, 9, 0]);
-    let words = [60, 64].map(|o| m.inspect().arm9_peek32(DST + o));
-    assert_eq!(words, [16, 0]);
+    let words = [32, 36].map(|o| m.inspect().arm9_peek32(DST + o));
+    assert_eq!(words, [9, 0]);
 }
 
 /// An ARM7 that has run `swi number` with `r0`, `r1` and `r2` set, after `word` was written at
@@ -239,11 +239,56 @@ fn given_swi_lz77_8bit_when_decoding_to_vram_then_the_byte_writes_are_ignored() 
     assert_eq!(m.inspect().arm9_peek16(VRAM_A), 0);
 }
 
+// ---------------------------------------------------------------- run-length and BitUnPack
+
+/// The run-length stream for "AAAAABC" (`hle-swi.md`, "Run-length"): header (size 7, type 3), a run
+/// of 5 (`82h`, `A`) and two literals (`01h`, `B`, `C`).
+const RUN_STREAM: [u32; 3] = [0x0000_0730, 0x4201_4182, 0x0000_0043];
+
+/// An ARM9 that has run `swi number` with `words` at `SRC` and `r0`..`r3` set.
+fn arm9_unpacking(number: u32, words: &[u32], regs: [u32; 4]) -> Machine {
+    let mut m = arm9_running(&[arm_swi(number << 16), MOV_R6, SPIN]);
+    words
+        .iter()
+        .enumerate()
+        .for_each(|(i, &w)| m.bus9().write32(SRC + 4 * i as u32, w));
+    regs.iter()
+        .enumerate()
+        .for_each(|(i, &v)| m.arm9.regs_mut().set(i, v));
+    step9(&mut m, 2);
+    m
+}
+
+#[test]
+fn given_swi_run_length_8bit_when_decoding_then_the_run_and_the_literals_land() {
+    let m = arm9_unpacking(0x14, &RUN_STREAM, [SRC, DST, 0, 0]);
+    let words = [0, 4].map(|o| m.inspect().arm9_peek32(DST + o));
+    assert_eq!(words, [0x4141_4141, 0x0043_4241]);
+}
+
+#[test]
+fn given_swi_run_length_16bit_when_the_size_is_odd_then_the_whole_halfwords_land() {
+    let m = arm9_unpacking(0x15, &RUN_STREAM, [SRC, DST, 0, 0]);
+    let words = [0, 4].map(|o| m.inspect().arm9_peek32(DST + o));
+    assert_eq!(words, [0x4141_4141, 0x0000_4241]);
+}
+
+#[test]
+fn given_swi_bitunpack_when_widening_1_bit_to_8_then_set_units_get_the_offset() {
+    // The byte 05h, then the information at SRC + 4: 1 byte, 1 bit to 8 bits, offset 2.
+    let m = arm9_unpacking(0x10, &[0x05, 0x0801_0001, 2], [SRC, DST, SRC + 4, 0]);
+    let words = [0, 4].map(|o| m.inspect().arm9_peek32(DST + o));
+    assert_eq!(words, [0x0003_0003, 0]);
+}
+
 // ----------------------------------------------------------------- numbers left unimplemented
 
 #[test]
 fn given_the_implemented_data_numbers_when_called_then_none_is_recorded_as_unimplemented() {
-    let recorded: Vec<Option<u8>> = [0x09, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x11, 0x12]
+    let numbers = [
+        0x09, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x14, 0x15,
+    ];
+    let recorded: Vec<Option<u8>> = numbers
         .iter()
         .map(|&n| {
             arm9_after(n, [0, 0, 0, 0])
@@ -252,12 +297,12 @@ fn given_the_implemented_data_numbers_when_called_then_none_is_recorded_as_unimp
                 .last_unimplemented()
         })
         .collect();
-    assert_eq!(recorded, vec![None; 8]);
+    assert_eq!(recorded, vec![None; numbers.len()]);
 }
 
 #[test]
-fn given_sleep_and_the_other_decompressors_when_called_then_each_is_recorded_unimplemented() {
-    let recorded: Vec<Option<u8>> = [0x07, 0x10, 0x13, 0x14, 0x15]
+fn given_sleep_and_huffman_when_called_then_each_is_recorded_unimplemented() {
+    let recorded: Vec<Option<u8>> = [0x07, 0x13]
         .iter()
         .map(|&n| {
             arm7_after(n, [0, 0, 0, 0])
@@ -266,7 +311,7 @@ fn given_sleep_and_the_other_decompressors_when_called_then_each_is_recorded_uni
                 .last_unimplemented()
         })
         .collect();
-    assert_eq!(recorded, [0x07, 0x10, 0x13, 0x14, 0x15].map(Some).to_vec());
+    assert_eq!(recorded, [0x07, 0x13].map(Some).to_vec());
 }
 
 // ------------------------------------------------------------------------------- SoundBias
@@ -309,4 +354,95 @@ fn given_swi_soundbias_on_the_arm7_when_called_then_it_is_not_recorded_unimpleme
 fn given_swi_08_on_the_arm9_when_called_then_it_is_recorded_unimplemented() {
     let m = arm9_after(0x08, [1, 0, 0, 0]);
     assert_eq!(m.inspect().swi_record9().last_unimplemented(), Some(0x08));
+}
+
+// ----------------------------------------------------------------------------- the sound tables
+//
+// Expected values are worked out by hand from the formulas in `docs/hw/hle-swi.md` ("The sound
+// table SWIs"): sine[32] = 0.7071068 * 32767 = 23169.8 -> 23170, pitch[384] = (sqrt 2 - 1) * 65536
+// = 27145.9 -> 27146, volume[723] = 127.
+
+/// The three numbers with an index and the entry the note's formula gives.
+const SOUND_TABLES: [(u32, u32, u32); 3] =
+    [(0x1A, 32, 23170), (0x1B, 384, 27146), (0x1C, 723, 127)];
+
+/// The `(number, got)` pairs where the ARM7's `R0` after the SWI is not the expected entry.
+fn sound_table_r0_failures() -> Vec<(u32, u32)> {
+    SOUND_TABLES
+        .iter()
+        .map(|&(n, index, want)| {
+            (
+                n,
+                want,
+                arm7_after(n, [index, 11, 22, 33]).arm7.regs().get(0),
+            )
+        })
+        .filter(|&(_, want, got)| want != got)
+        .map(|(n, _, got)| (n, got))
+        .collect()
+}
+
+/// The numbers after which the ARM7's `R1`-`R3` are not what they were.
+fn sound_table_other_regs_failures() -> Vec<u32> {
+    SOUND_TABLES
+        .iter()
+        .filter(|&&(n, index, _)| {
+            let m = arm7_after(n, [index, 11, 22, 33]);
+            [1, 2, 3].map(|i| m.arm7.regs().get(i)) != [11, 22, 33]
+        })
+        .map(|&(n, _, _)| n)
+        .collect()
+}
+
+#[test]
+fn given_the_sound_table_swis_on_the_arm7_when_called_then_r0_is_the_entry() {
+    assert_eq!(sound_table_r0_failures(), Vec::<(u32, u32)>::new());
+}
+
+#[test]
+fn given_the_sound_table_swis_on_the_arm7_when_called_then_r1_to_r3_keep_their_values() {
+    assert_eq!(sound_table_other_regs_failures(), Vec::<u32>::new());
+}
+
+#[test]
+fn given_the_sound_table_swis_on_the_arm7_when_called_then_none_is_recorded_unimplemented() {
+    let recorded: Vec<Option<u8>> = [0x1A, 0x1B, 0x1C]
+        .iter()
+        .map(|&n| {
+            arm7_after(n, [0, 0, 0, 0])
+                .inspect()
+                .swi_record7()
+                .last_unimplemented()
+        })
+        .collect();
+    assert_eq!(recorded, vec![None; 3]);
+}
+
+#[test]
+fn given_the_sound_table_swis_on_the_arm9_when_called_then_each_is_recorded_unimplemented() {
+    let recorded: Vec<Option<u8>> = [0x1A, 0x1B, 0x1C]
+        .iter()
+        .map(|&n| {
+            arm9_after(n, [5, 0, 0, 0])
+                .inspect()
+                .swi_record9()
+                .last_unimplemented()
+        })
+        .collect();
+    assert_eq!(recorded, [0x1A, 0x1B, 0x1C].map(Some).to_vec());
+}
+
+#[test]
+fn given_the_sound_table_swis_on_the_arm9_when_called_then_r0_is_unchanged() {
+    let r0: Vec<u32> = [0x1A, 0x1B, 0x1C]
+        .iter()
+        .map(|&n| r9(&arm9_after(n, [5, 0, 0, 0]))[0])
+        .collect();
+    assert_eq!(r0, vec![5; 3]);
+}
+
+#[test]
+fn given_swi_pitch_table_on_the_arm7_when_the_index_is_768_then_r0_is_0() {
+    let m = arm7_after(0x1B, [768, 0, 0, 0]);
+    assert_eq!(m.arm7.regs().get(0), 0);
 }

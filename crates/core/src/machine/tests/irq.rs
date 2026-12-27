@@ -4,7 +4,7 @@
 //! ("Return address": R14_irq = the address of the instruction that would have run next, + 4;
 //! SPSR_irq = the old CPSR; the CPSR enters IRQ mode, ARM state, I set; PC = vector base + 18h),
 //! never from running the code. The cost of a step that takes the IRQ is one instruction's
-//! (`docs/hw/scheduler.md`, "Cost per instruction": ARM9 1 master cycle, ARM7 2).
+//! (`docs/hw/scheduler.md`, "Cost per instruction": ARM9 1 master cycle from its cache, ARM7 2).
 //!
 //! Design decision pinned here: a step that takes the IRQ does the exception entry INSTEAD of
 //! executing the next instruction. The programs are `mov r0, #0x55; mov r1, #0x66; b .`, so an
@@ -52,6 +52,7 @@ fn machine() -> Machine {
     image.arm7_code = words(&PROGRAM);
     let mut machine = Machine::new();
     machine.load_rom(image.build()).expect("synthetic image");
+    machine.cache_everything();
     machine
 }
 
@@ -266,14 +267,14 @@ fn given_an_enabled_pending_irq_when_the_arm7_steps_then_it_enters_irq_mode_with
 }
 
 #[test]
-fn given_an_enabled_pending_irq_when_the_arm7_steps_then_the_entry_replaces_the_instruction_and_costs_one_instruction()
+fn given_an_enabled_pending_irq_when_the_arm7_steps_then_the_entry_replaces_the_instruction_and_costs_its_two_fetches()
  {
     let mut m = prepared7(ALL_ON);
     m.step_arm7_instruction();
-    // ARM7 cost 2 master cycles.
+    // Two fetches from the BIOS, 2 master cycles each (`memory-timing.md`, "ARM7").
     assert_eq!(
         (m.inspect().arm7().regs().get(0), m.inspect().arm7_clock()),
-        (0, 2)
+        (0, 4)
     );
 }
 
@@ -564,6 +565,7 @@ fn given_the_arm9_in_thumb_state_when_an_irq_is_taken_then_lr_is_the_next_instru
     image.arm7_code = words(&PROGRAM);
     let mut m = Machine::new();
     m.load_rom(image.build()).expect("synthetic image");
+    m.cache_everything();
     enable9(&mut m, 1, TIMER0);
     m.step_arm9_instruction();
     m.step_arm9_instruction();

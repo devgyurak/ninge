@@ -41,6 +41,7 @@
 @   lines 96-191  bank E leaves the mapping (LCDC mode), F is mapped (MST 4, OFS 0) and G (MST 4,
 @                 OFS 1), so engine A reads F and G; engine B's DISPCNT is 0x00010F04, bit 30 clear:
 @                 its layers read the standard palette.
+    .include "common/icache.inc"
     .equ POWCNT1, 0x04000304
     .equ DISPCNT_A, 0x04000000
     .equ DISPCNT_B, 0x04001000
@@ -82,6 +83,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r0, =POWCNT1
     ldr r1, =0x8203

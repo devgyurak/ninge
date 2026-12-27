@@ -19,6 +19,7 @@
 @ are in crates/runner/tests/touch.rs):
 @   20..25  the band colours (halfwords 03E0h green, 001Fh red)
 @ Slot 30: progress (1 when done). Slot 31: the ARM7's sentinel.
+    .include "common/icache.inc"
     .equ REC, 0x02008000
     .equ POWCNT1, 0x04000304
     .equ DISPCNT, 0x04000000
@@ -58,6 +59,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r8, =REC
     @ Wait for the ARM7's sentinel "TCHM".

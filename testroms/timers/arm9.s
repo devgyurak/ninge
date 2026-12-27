@@ -25,6 +25,7 @@
 @   14 timer 2 counter after a halfword write of reload 8000h while it runs
 @   15 timer 2 control read back   16 timer 3 counter right after a restart (reload FC00h)
 @ Slot 30: progress (1 when done). Slot 31: sentinel, written last.
+    .include "common/icache.inc"
     .equ REC, 0x02004000
 
     @ Waits for the edge into line 192: leave it first, so a start in line 192 is not mistaken
@@ -73,6 +74,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
     @ The ITCM is off after direct boot (direct-boot.md): 32 KiB, enabled, handler copied in.
     mov r0, #0x0C
     mcr p15, 0, r0, c9, c1, 1

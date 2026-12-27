@@ -1,10 +1,10 @@
 # Firmware: the flash chip and our synthetic image
 
 Sources: GBATEK "DS Firmware Serial Flash Memory" (the chip, the instruction set); GBATEK "DS
-Firmware Header"; GBATEK "DS Firmware Wifi Calibration Data"; GBATEK "DS Firmware User Settings"
-(the layout, the language and flag bits, the two areas); GBATEK "DS Touch Screen Controller (TSC)"
+Firmware Header"; GBATEK "DS Firmware Wifi Calibration Data"; GBATEK "DS Firmware Wifi Internet
+Access Points"; GBATEK "DS Wifi I/O Map" (W_POWER_TX); GBATEK "DS Firmware User Settings" (the layout, the language and flag bits, the two areas); GBATEK "DS Touch Screen Controller (TSC)"
 (the calibration formula); GBATEK "DS Serial Peripheral Interface Bus (SPI)".
-Used by: `crates/core/src/spi/firmware/`, `crates/core/src/io/spi/`   Phase: 5 (#39)
+Used by: `crates/core/src/spi/firmware/`, `crates/core/src/io/spi/`   Phase: 5 (#39), 9 (#386)
 
 The console's firmware is a flash chip on the SPI bus (`spi.md`, select 1). ninge never reads a
 firmware dump (AGENTS.md §3.2): it **builds** an image from values of its own, in the layout GBATEK
@@ -14,9 +14,9 @@ touch calibration) and see a console that is set up.
 ## Scope
 
 Implemented (#39): the chip, the image builder and its settings, the user-settings area and the
-values games read. Out of scope: executing the firmware's boot code (parts 1-5), Wi-Fi behavior
-(the calibration block is data only), writing the image to a host file, the DSi and iQue extended
-settings, and a host command line for the settings (a follow-up).
+values games read; the network settings, which a host can keep (#386). Out of scope: executing the
+firmware's boot code (parts 1-5), writing the rest of the image to a host file, the DSi and iQue
+extended settings, and a host command line for the user settings (a follow-up).
 
 ## The chip
 
@@ -27,8 +27,8 @@ here: see `auxspi-saves.md`, "FLASH". The model is the same code. The 256 KiB pa
 save chips call FLASH "256K".
 
 Writes go to the image in memory (WREN, PP, PW, PE and SE work as for a save chip). The image is
-part of the machine state and so of a savestate. There is no host file: the image is rebuilt from
-the settings at every boot (see "Synthetic values"), so a write lasts until the next boot.
+part of the machine state and so of a savestate. It is rebuilt from the settings at every boot (see
+"Synthetic values"), so a write lasts until the next boot, but for the network settings below.
 
 ## The memory map
 
@@ -37,7 +37,8 @@ the settings at every boot (see "Synthetic values"), so a write lasts until the 
 | `00000h`-`00029h` | Header |
 | `0002Ah`-`001FFh` | Wi-Fi calibration data (`config_length` bytes from `02Ch`) |
 | `00200h`-`3F9FFh` | Firmware code and data (the boot code; none here) |
-| `3FA00h`-`3FDFFh` | Wi-Fi access points and an unused block (none here) |
+| `3FA00h`-`3FCFFh` | Three access points, `100h` bytes each |
+| `3FD00h`-`3FDFFh` | A fourth, which no menu shows |
 | `3FE00h`-`3FEFFh` | User settings, area 0 |
 | `3FF00h`-`3FFFFh` | User settings, area 1 |
 
@@ -84,7 +85,8 @@ backlight bits of the language and flags field out of play.
 | `03Eh` | 2 | flags | `FFFFh` |
 | `040h` | 1 | RF chip type | `02h` |
 | `041h`-`043h` | 3 | RF bits per entry, entry count, unknown | `18h`, `0Ch`, `01h` |
-| `044h`-`0CDh` | | initial register and baseband values | `00h` |
+| `044h`-`0CDh` | | initial register and baseband values, but for the next row | `00h` |
+| `05Ch` | 2 | initial value of W_POWER_TX | `0003h` |
 | `0CEh`-`161h` | | RF tables (type 2 layout) | `00h` |
 | `162h` | 1 | unknown (per-console calibration on real units) | `19h`, inside GBATEK's "usually 19h..1Ch"; our choice |
 | `163h` | 1 | unused (inside the CRC) | `FFh` |
@@ -92,14 +94,43 @@ backlight bits of the language and flags field out of play.
 
 Which values are GBATEK's and which are ours: `config_length` (`0138h`), the enabled channels
 (`3FFEh`), the flags (`FFFFh`), the RF chip type (`02h`), the three RF fields (`18h`, `0Ch`, `01h`)
-and the unused `FFh` bytes are GBATEK's "usual" values for the original console; the version (`00h`),
+and the unused `FFh` bytes are GBATEK's "usual" values for the original console. W_POWER_TX is what GBATEK's
+register list has after a boot: with 0 the radio would sleep after every beacon. The version (`00h`),
 the zero tables, the MAC and `162h` are our choice.
 
 The CRC is CRC-16/MODBUS with an initial value of **zero** here, where the user settings use
-`FFFFh` (the code folds the one CRC function from zero for this block). Nothing models the radio,
-so the tables are zero and mean nothing. The MAC is a **locally administered, unicast address**
+`FFFFh` (the code folds the one CRC function from zero for this block). The radio's chips are not
+modeled (`wireless.md`), so the tables are zero and mean nothing. The MAC is a **locally administered, unicast address**
 (bit 1 of its first byte set, bit 0 clear): ninge never writes one of the vendor prefixes GBATEK
 lists.
+
+## Network settings (`3FA00h`-`3FDFFh`)
+
+Four slots of `100h` bytes, each an access point that games may read and write; the console's own
+software does not use them. An erased slot is not configured.
+
+| Offset | Size | Field | First slot |
+|---|---|---|---|
+| `000h` | 64 | unknown, usually zero | zero |
+| `040h` | 32 | network name, padded with zeros | `ninge` (`access-point.md`) |
+| `060h` | 32 | a second name for some routers | zero |
+| `080h` | 4 x 16 | WEP keys | zero |
+| `0C0h` | 4 x 4 | address, gateway, two DNS servers; 0 = by DHCP | zero |
+| `0D0h` | 1 | subnet mask as a number of ones; 0 = by DHCP | zero |
+| `0E6h` | 1 | WEP mode; 0 = none | zero |
+| `0E7h` | 1 | 0 = normal, `FFh` = not configured | zero |
+| `0EFh` | 1 | bits 0-2: slot 1, 2, 3 is configured | `01h` |
+| `0F0h` | 14 | what the online service left here | zero |
+| `0FEh` | 2 | CRC16 of `000h`-`0FDh`, initial value 0 | computed |
+
+So a console with our firmware already knows our network, whether or not the host has turned it on, and
+a game needs no setup. The other three slots are erased.
+
+Games keep an identity for their online service here, and servers tell consoles apart by the MAC address.
+Both must last beyond a run, so they are the **network settings** a host may keep: the 6 bytes of the MAC
+address and then the `400h` bytes of the four slots. The host puts them back after the program is
+loaded. An address that is not locally administered and unicast is refused. The host chooses
+the address the first time; the built image has the fixed one above.
 
 ## The user settings (`070h` bytes plus the counter and the CRC)
 
@@ -174,7 +205,7 @@ defaults; the same settings always give the same bytes, with no clock and no ran
 | update counters | area 0 = 0, area 1 = 1 | area 1 is the newest by the rule above |
 
 Unused regions of the image are `FFh` (erased flash), except where a field above says zero: the
-firmware code region, the access-point blocks and the unused parts of the header and settings.
+firmware code region, three of the access-point slots and the unused parts of the header and settings.
 
 ### The touch calibration constant
 
@@ -202,6 +233,8 @@ hardware, or a comparison with the reference emulator used as an oracle.
   firmware, ours are free. `spi/firmware/`. Verify by a game that reads the header.
 - **The Wi-Fi block's values** beyond the CRC and `config_length`: zero tables, a version of 0, our
   MAC. `spi/firmware/`.
+- **What a slot's `0F0h` bytes mean** and whether a game accepts zeros there as "no identity yet".
+  `spi/firmware/`. Verify by a game that connects.
 - **The boot menu bit** is set in the defaults. `spi/firmware/`.
 - **The calibration constant** is ours; real consoles differ per unit. `spi/`.
 - **RDID, status, and the write behavior of the FLASH set** on the firmware chip are the save

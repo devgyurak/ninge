@@ -57,6 +57,7 @@ pub(super) fn machine_with(arm9: &[u32], arm7: &[u32]) -> Machine {
     image.arm7_code = words(arm7);
     let mut m = Machine::new();
     m.load_rom(image.build()).expect("synthetic image");
+    m.cache_everything();
     m
 }
 

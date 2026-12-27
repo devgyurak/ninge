@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests of `Io`, the address map and the device interface.
 
-use super::device::{Effect, Signal, Signals, Width, read_bytes, write_bytes};
+use super::device::{Effect, Signal, Signals, Width, cx_at, read_bytes, write_bytes};
 use super::map::{ARM7_PORTS, ARM9_PORTS, Owner, Port, PortEntry, decode};
 use super::*;
 use crate::bus::VRAMCNT_A_ADDR;
 use crate::gpu2d::{DISPCNT_A_ADDR, POWCNT1_ADDR};
+use crate::io::device::StateTimes;
 use crate::io::dma::{DMA0FILL_ADDR, DMA0SAD_ADDR};
 use crate::io::ipc::{IPCFIFOCNT_ADDR, IPCFIFORECV_ADDR, IPCFIFOSEND_ADDR, IPCSYNC_ADDR};
 use crate::io::irq::{IE_ADDR, IF_ADDR, IME_ADDR, InterruptController, Requests};
@@ -413,9 +414,10 @@ fn given_slots_above_bit_7_when_effects_merged_then_the_high_bits_are_kept() {
 }
 
 #[test]
-fn given_timers_dma_the_card_and_spi_when_event_slots_counted_then_there_are_eighteen() {
-    // Eight timers, eight DMA channels, the one card slot both CPUs share and the ARM7's SPI bus.
-    assert_eq!(EVENT_SLOTS, 18);
+fn given_every_device_when_event_slots_are_counted_then_there_are_twenty_four() {
+    // Eight timers, eight DMA channels, the one card slot both CPUs share, the ARM7's SPI bus, the
+    // geometry engine's command end and the wireless block's five.
+    assert_eq!(EVENT_SLOTS, 24);
 }
 
 /// The kinds queued after each CPU's timer 0 is started through `Io` (TM0CNT_H, START).
@@ -472,14 +474,14 @@ fn given_the_ports_of_one_device_when_mapped_then_they_give_the_same_device_and_
 
 #[test]
 fn given_power_on_devices_when_checked_then_they_are_well_formed() {
-    assert!(Io::new().is_well_formed(0));
+    assert!(Io::new().is_well_formed(StateTimes::at(0)));
 }
 
 #[test]
 fn given_an_ie_bit_outside_the_arm9_mask_when_checked_then_the_devices_are_not_well_formed() {
     let mut io = Io::new();
     io.irq9 = InterruptController::with_unchecked_ie(1 << 7);
-    assert!(!io.is_well_formed(0));
+    assert!(!io.is_well_formed(StateTimes::at(0)));
 }
 
 #[test]
@@ -558,14 +560,14 @@ fn given_two_effects_with_signals_and_a_recheck_when_merged_then_both_are_kept()
     }
     .merge(Effect {
         signals: Signals::of(Signal::CardWordArm7),
-        recheck_levels: true,
+        recheck_held_signals: true,
         ..Effect::default()
     });
     assert_eq!(
         (
             merged.signals.contains(Signal::CardWordArm9),
             merged.signals.contains(Signal::CardWordArm7),
-            merged.recheck_levels
+            merged.recheck_held_signals
         ),
         (true, true, true)
     );
@@ -582,9 +584,10 @@ fn given_every_signal_when_the_routing_order_is_listed_then_none_is_missing() {
         (
             all.contains(Signal::CardWordArm9),
             all.contains(Signal::CardWordArm7),
+            all.contains(Signal::GeometryFifoHalf),
             Signal::ALL.len()
         ),
-        (true, true, 2)
+        (true, true, true, 3)
     );
 }
 
@@ -680,4 +683,95 @@ fn given_requests_for_each_cpu_when_raised_then_each_controller_latches_only_its
         arm7: 0b10,
     });
     assert_eq!((io.irq9().if_(), io.irq7().if_()), (0b01, 0b10));
+}
+
+#[test]
+fn given_the_fifo_irq_mode_set_when_the_held_requests_are_merged_then_only_the_arm9_holds_bit_21() {
+    let mut io = Io::new();
+    // GXSTAT's IRQ mode (bits 30-31) is 1: less than half full, which the stub's empty FIFO meets.
+    io.gpu3d.write(0x5A0, Width::Word, 1 << 30, cx_at(0));
+    assert_eq!(
+        (io.held_requests::<true>(), io.held_requests::<false>()),
+        (Requests::for_cpu::<true>(1 << 21), Requests::default())
+    );
+}
+
+#[test]
+fn given_a_write_that_rechecks_only_requests_when_merged_with_one_that_rechecks_signals_then_both_are_asked()
+ {
+    let merged = Effect {
+        recheck_held_requests: true,
+        ..Effect::default()
+    }
+    .merge(Effect {
+        recheck_held_signals: true,
+        ..Effect::default()
+    });
+    assert_eq!(
+        (merged.recheck_held_signals, merged.recheck_held_requests),
+        (true, true)
+    );
+}
+
+/// An `Io` whose geometry engine waits in SWAP_BUFFERS with 132 pushes queued behind it: the PIPE
+/// holds four and the FIFO 128, which is not less than half full.
+fn io_with_a_half_full_geometry_fifo(scheduler: &mut Scheduler) -> Io {
+    const GXFIFO_OFFSET: u32 = 0x3A0;
+    let mut io = Io::new();
+    let at = At {
+        now: 0,
+        floor: 1,
+        rom: &[],
+    };
+    let mut send = |word: u32| {
+        io.write::<true>(scheduler, at, Port::Gpu3d, GXFIFO_OFFSET, Width::Word, word);
+    };
+    send(0x50);
+    send(0);
+    (0..132).for_each(|_| send(0x11));
+    io
+}
+
+/// Channel 0 of the ARM9 set to start by the geometry FIFO (mode 7), through `Io`.
+fn enable_geometry_channel(io: &mut Io, scheduler: &mut Scheduler) {
+    const ENABLE: u32 = 1 << 31;
+    let at = At {
+        now: 0,
+        floor: 1,
+        rom: &[],
+    };
+    io.write::<true>(
+        scheduler,
+        at,
+        Port::Dma,
+        8,
+        Width::Word,
+        ENABLE | 7 << 27 | 1,
+    );
+}
+
+#[test]
+fn given_a_half_full_geometry_fifo_when_a_mode_7_channel_is_enabled_then_it_does_not_start() {
+    let mut scheduler = Scheduler::new();
+    let mut io = io_with_a_half_full_geometry_fifo(&mut scheduler);
+    enable_geometry_channel(&mut io, &mut scheduler);
+    assert!(!io.dma9().pending(0));
+}
+
+#[test]
+fn given_a_waiting_mode_7_channel_when_the_fifo_signal_is_routed_then_the_arm9_channel_starts() {
+    let mut scheduler = Scheduler::new();
+    let mut io = io_with_a_half_full_geometry_fifo(&mut scheduler);
+    enable_geometry_channel(&mut io, &mut scheduler);
+    io.route(&mut scheduler, Signals::of(Signal::GeometryFifoHalf), 1);
+    assert!(io.dma9().pending(0));
+}
+
+#[test]
+fn given_an_empty_geometry_fifo_when_a_mode_7_channel_is_enabled_through_io_then_it_starts_at_once()
+{
+    let mut scheduler = Scheduler::new();
+    let mut io = Io::new();
+    enable_geometry_channel(&mut io, &mut scheduler);
+    assert!(io.dma9().pending(0));
 }

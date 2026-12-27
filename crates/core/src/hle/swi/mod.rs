@@ -8,6 +8,9 @@ mod copy;
 mod lz77;
 mod math;
 mod misc;
+mod rle;
+mod sound;
+mod unpack;
 
 use super::bios::{SwiRecord, flag_address};
 use crate::cpu::{Bus, Cpu};
@@ -28,28 +31,35 @@ const CPU_FAST_SET: u8 = 0x0C;
 const SQRT: u8 = 0x0D;
 const GET_CRC16: u8 = 0x0E;
 const IS_DEBUGGER: u8 = 0x0F;
+const BIT_UNPACK: u8 = 0x10;
 const LZ77_WRAM: u8 = 0x11;
 const LZ77_VRAM: u8 = 0x12;
+const RL_WRAM: u8 = 0x14;
+const RL_VRAM: u8 = 0x15;
+/// The sound tables, ARM7 only (`hle-swi.md`, "The sound table SWIs").
+const GET_SINE_TABLE: u8 = 0x1A;
+const GET_PITCH_TABLE: u8 = 0x1B;
+const GET_VOLUME_TABLE: u8 = 0x1C;
 /// SOUNDBIAS level 200h, the medium level.
 const BIAS_MID: u32 = 0x200;
 /// The V-blank bit of IE, IF and the IRQ check flags.
 const VBLANK: u32 = 1;
 
-/// What the BIOS does after a routine: leave the SWI, or go on waiting at the IntrWait loop.
+/// What the BIOS does after a routine: leave the SWI, or go on at one of its two loops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Next {
     /// Return to the caller as `MOVS PC, LR`.
     Return,
     /// Continue in the IntrWait loop (`hle-swi.md`, "The wait SWIs").
     IntrWait,
+    /// Spend the delay in the WaitByLoop loop (`hle-swi.md`, "The wait SWIs").
+    WaitByLoop,
 }
 
 /// Runs SWI `number` for `cpu`. A number no routine implements has no effect and is recorded
 /// (`hle-swi.md`, "Unimplemented number").
 // TODO(phase5): Sleep (07h) powers down the hardware; it and the numbers nothing implements are the
 // unimplemented path.
-// TODO(hw-unverified): WaitByLoop does not delay; the SWI costs one instruction
-// (`hle-swi.md`, "Unverified").
 pub(super) fn run<const ARM9: bool, B: Bus>(
     number: u8,
     cpu: &mut Cpu<ARM9>,
@@ -57,7 +67,7 @@ pub(super) fn run<const ARM9: bool, B: Bus>(
     record: &mut SwiRecord,
 ) -> Next {
     match number {
-        WAIT_BY_LOOP => Next::Return,
+        WAIT_BY_LOOP => Next::WaitByLoop,
         HALT => {
             cpu.set_halted(true);
             Next::Return
@@ -77,7 +87,12 @@ pub(super) fn run<const ARM9: bool, B: Bus>(
             sound_bias(cpu, bus);
             Next::Return
         }
-        DIV | CPU_SET | CPU_FAST_SET | SQRT | GET_CRC16 | IS_DEBUGGER | LZ77_WRAM | LZ77_VRAM => {
+        GET_SINE_TABLE | GET_PITCH_TABLE | GET_VOLUME_TABLE if !ARM9 => {
+            sound_table(number, cpu);
+            Next::Return
+        }
+        DIV | CPU_SET | CPU_FAST_SET | SQRT | GET_CRC16 | IS_DEBUGGER | BIT_UNPACK | LZ77_WRAM
+        | LZ77_VRAM | RL_WRAM | RL_VRAM => {
             data_routine(number, cpu, bus);
             Next::Return
         }
@@ -104,8 +119,8 @@ fn data_routine<const ARM9: bool, B: Bus>(number: u8, cpu: &mut Cpu<ARM9>, bus: 
             regs.set(3, absolute);
         }
         SQRT => cpu.regs_mut().set(0, math::sqrt(r0)),
-        CPU_SET => copy::cpu_set(bus, r0, r1, r2),
-        CPU_FAST_SET => copy::cpu_fast_set(bus, r0, r1, r2),
+        CPU_SET => copy::cpu_set::<ARM9, B>(bus, r0, r1, r2),
+        CPU_FAST_SET => copy::cpu_fast_set::<ARM9, B>(bus, r0, r1, r2),
         GET_CRC16 => {
             // The initial value is the low half of R0.
             let crc = misc::crc16_halfwords(bus, r0 as u16, r1, r2);
@@ -113,11 +128,28 @@ fn data_routine<const ARM9: bool, B: Bus>(number: u8, cpu: &mut Cpu<ARM9>, bus: 
         }
         // Retail hardware has no debugger.
         IS_DEBUGGER => cpu.regs_mut().set(0, 0),
+        BIT_UNPACK => unpack::bit_unpack(bus, r0, r1, r2),
         LZ77_WRAM => lz77::decode_wram(bus, r0, r1),
         LZ77_VRAM => lz77::decode_vram(bus, r0, r1),
+        RL_WRAM => rle::decode_wram(bus, r0, r1),
+        RL_VRAM => rle::decode_vram(bus, r0, r1),
         // `run` sends only the numbers in its data arm, each matched above.
         _ => unreachable!("`run` sends data_routine only the numbers it matches itself"),
     }
+}
+
+/// The sound tables: `R0` becomes the entry of the table `number` names at the index it held, 0 for
+/// an index outside the table; nothing else changes (`hle-swi.md`, "The sound table SWIs").
+fn sound_table<const ARM9: bool>(number: u8, cpu: &mut Cpu<ARM9>) {
+    let index = cpu.regs().get(0);
+    let entry = match number {
+        GET_SINE_TABLE => sound::sine(index),
+        GET_PITCH_TABLE => sound::pitch(index),
+        GET_VOLUME_TABLE => sound::volume(index),
+        // `run` sends only the numbers in its table arm, each matched above.
+        _ => unreachable!("`run` sends sound_table only the numbers it matches itself"),
+    };
+    cpu.regs_mut().set(0, entry);
 }
 
 /// SoundBias: SOUNDBIAS bits 0-9 become `000h` for `R0 = 0` and `200h` otherwise, the bits above

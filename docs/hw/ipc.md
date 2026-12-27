@@ -75,12 +75,20 @@ happens to the word, which this model drops (see "Unverified").
 
 **Receiving.** With the FIFO enabled and the receive FIFO not empty, a read of IPCFIFORECV
 returns the oldest word and removes it. When the receive FIFO is empty, the read returns the
-most recently received word (0 if nothing was ever received, or the FIFO was flushed with
-IPCFIFOCNT bit 3), does not change the FIFO, and sets the reader's error bit.
+most recently received word (0 if nothing was ever received; "Clear" has the exception), does not change the FIFO, and sets the
+reader's error bit.
 
 **Clear.** Writing 1 to IPCFIFOCNT bit 3 empties the writer's send FIFO, which is the other
-CPU's receive FIFO, and forgets the "most recently received word" of that FIFO (it reads as 0
-from then on). Bit 3 reads as 0.
+CPU's receive FIFO. Bit 3 reads as 0. GBATEK says an empty read after a clear returns 0, and a DS
+Lite does not do that. cleancart.nds (#321, `ledgerine` item `ipc-empty-cleared-word`) sends 16
+words A0-A15 and reads them, sends B and reads it, sends C and clears it unread; the next empty
+read returns A15 (one run on one console).
+
+The model that gives this answer: the FIFO is a ring of 16 entries that keep their words. A send
+fills the next entry, a receive moves the read position on, and an empty read shows the entry
+before the read position. That is the last word received, until a clear puts the ring back to entry
+0: then the entry before it is the 16th, which held A15. If the 16th entry was never used it reads
+0, GBATEK's value.
 
 **Error.** The error bit is set by the two conditions above and stays set until the CPU writes 1
 to IPCFIFOCNT bit 14. A write of 0 to bit 14 leaves it unchanged. It is per CPU: the ARM7's
@@ -116,7 +124,7 @@ exactly one word.
 ## Edge cases
 
 - Send to a full FIFO: error bit set, FIFO unchanged (16 words).
-- Receive from an empty FIFO: error bit set, the last received word (or 0) comes back, FIFO
+- Receive from an empty FIFO: error bit set, the word of "Receiving" and "Clear" comes back, FIFO
   unchanged.
 - The FIFOs are independent: a send by the ARM9 never fills the ARM9's own receive FIFO.
 - A flush by the sender empties the receiver's FIFO, including the words the receiver has not
@@ -143,13 +151,16 @@ or a trace against the reference oracle (AGENTS.md §6).
 - The edge detector is a model of "changes from 0 to 1": it watches the whole condition,
   including the enable bit; a condition that goes 0, 1, 0 and 1 within one write is taken once —
   `crates/core/src/io/ipc/mod.rs`, the edge detection.
+- The ring behind an empty read after a clear: one script measured on one console gave the word the
+  ring model gives, and nothing documents the ring — `crates/core/src/io/ipc/mod.rs`, `Fifo::clear`.
+  Verify by clearing after other word counts.
 - Reset values: IPCSYNC = 0, IPCFIFOCNT = `0101h` (both FIFOs empty, enables 0, no error, FIFO
   disabled) — GBATEK states no reset values; `crates/core/src/io/ipc/mod.rs`, `Ipc::new`.
 - 8-bit and 16-bit accesses to IPCFIFOSEND and IPCFIFORECV: the model ignores such a write
   (no word, no error) and answers such a read like a word read (one word received, the low
   bytes of it selected by the address) — `crates/core/src/io/mod.rs`, the IPC slow path.
-- A read of IPCFIFORECV with the FIFO disabled and nothing in it: the model returns the last
-  received word without setting the error bit — `crates/core/src/io/ipc/mod.rs`, the receive path.
+- A read of IPCFIFORECV with the FIFO disabled and nothing in it: the model returns the word an
+  enabled empty read would, without setting the error bit — `crates/core/src/io/ipc/mod.rs`, the receive path.
 - Whether IPCFIFORECV is mirrored over `0410_0000h`-`041F_FFFFh`: the model has it at
   `0410_0000h` only — `crates/core/src/io/mod.rs`.
 - IPCFIFOCNT bit 3 is a write-only strobe and reads 0; bit 14 acknowledges on a 1 — taken from

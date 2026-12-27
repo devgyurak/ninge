@@ -1,0 +1,2 @@
+# Golden frames for testroms/gxedgemark. Format and review flow: tests/golden/README.md.
+frames=4 top=c7ddb2b3a9da652e bottom=1a0564b2e8de2325

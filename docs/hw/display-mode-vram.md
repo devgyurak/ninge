@@ -23,7 +23,7 @@ byte accesses to consecutive addresses.
 | Bits | Meaning | Phase |
 |---|---|---|
 | 0-2 | BG mode | `TODO(phase3)` |
-| 3 | BG0 is 2D (0) or 3D (1) | `TODO(phase7)` |
+| 3 | BG0 is 2D (0) or 3D (1) (`bg-modes.md`) | 7 (#49) |
 | 4-6 | OBJ options: tile OBJ mapping, bitmap OBJ 2D dimension, bitmap OBJ mapping | `TODO(phase4)` |
 | 7-15 | same as the GBA register: forced blank (7), BG0-BG3 enables (8-11), OBJ enable (12), windows (13-15) | `TODO(phase3)` / `TODO(phase4)`; bit 7 see "Unverified" |
 | 16-17 | display mode: 0 off, 1 graphics, 2 VRAM display, 3 main-memory display | 0 and 2 now |

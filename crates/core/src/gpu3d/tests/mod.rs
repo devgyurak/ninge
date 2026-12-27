@@ -40,12 +40,32 @@ const fn pack(ids: [u8; 4]) -> u32 {
     u32::from_le_bytes(ids)
 }
 
+/// Runs the engine until it is idle, firing its event slot at each due time as the scheduler would.
+/// Most tests are about what a command does, not when, so `write` drains after each write;
+/// the timing tests below call `gpu.write` themselves and step the engine by hand.
+fn drain(gpu: &mut Gpu3d) {
+    while let Some(ends) = gpu.slot_due(0) {
+        gpu.slot_fire(0, ends);
+    }
+}
+
 fn write(gpu: &mut Gpu3d, offset: u32, width: Width, value: u32) {
     gpu.write(offset, width, value, cx_at(0));
+    drain(gpu);
 }
 
 fn read(gpu: &Gpu3d, offset: u32, width: Width) -> u32 {
     gpu.peek(offset, width, cx_at(0))
+}
+
+/// POLYGON_ATTR bits 6 and 7: render the back and the front. A polygon with neither is not stored.
+const BOTH_SIDES: u32 = 0xC0;
+
+/// A device whose POLYGON_ATTR renders both sides, where the reset value 0 renders none.
+fn both_sides() -> Gpu3d {
+    let mut gpu = Gpu3d::new();
+    send(&mut gpu, &[0x29, BOTH_SIDES]);
+    gpu
 }
 
 /// Words written to GXFIFO one after another.
@@ -529,21 +549,56 @@ fn irq_queries() -> Vec<(u32, Requests)> {
     .filter_map(|(mode, want)| {
         let mut gpu = Gpu3d::new();
         write(&mut gpu, GXSTAT, Width::Word, mode << 30);
-        let got = gpu.fifo_irq_asserted();
+        let got = Device::<true>::held_requests(&gpu);
         (got != want).then_some((mode, got))
     })
     .collect()
 }
 
 #[test]
-fn given_each_fifo_irq_mode_when_the_condition_is_queried_then_only_modes_one_and_two_raise_bit_21()
+fn given_each_fifo_irq_mode_when_the_condition_is_queried_then_only_modes_one_and_two_hold_bit_21()
 {
     assert_eq!(irq_queries(), vec![]);
 }
 
+/// The effect of a write at `offset`.
+fn write_effect(gpu: &mut Gpu3d, offset: u32, value: u32) -> Effect {
+    gpu.write(offset, Width::Word, value, cx_at(0))
+}
+
+#[test]
+fn given_a_gxstat_write_when_it_returns_then_it_asks_for_the_held_requests_to_be_rechecked() {
+    let mut gpu = Gpu3d::new();
+    assert!(write_effect(&mut gpu, GXSTAT, 1 << 30).recheck_held_requests);
+}
+
+#[test]
+fn given_a_gxfifo_write_when_it_returns_then_it_asks_for_the_held_requests_to_be_rechecked() {
+    let mut gpu = Gpu3d::new();
+    assert!(write_effect(&mut gpu, GXFIFO, 0).recheck_held_requests);
+}
+
+#[test]
+fn given_the_geometry_block_unpowered_when_gxstat_is_written_then_it_still_asks_for_a_recheck() {
+    let mut gpu = Gpu3d::new();
+    let mut cx = cx_at(0);
+    cx.lines.geometry_powered = false;
+    let effect = gpu.write(GXSTAT, Width::Word, 1 << 30, cx);
+    assert_eq!(
+        (
+            effect.recheck_held_requests,
+            Device::<true>::held_requests(&gpu)
+        ),
+        (true, Requests::default())
+    );
+}
+
 #[test]
 fn given_a_new_device_when_the_irq_condition_is_queried_then_nothing_is_raised() {
-    assert_eq!(Gpu3d::new().fifo_irq_asserted(), Requests::default());
+    assert_eq!(
+        Device::<true>::held_requests(&Gpu3d::new()),
+        Requests::default()
+    );
 }
 
 #[test]
@@ -578,7 +633,7 @@ fn given_a_word_write_to_disp3dcnt_when_the_upper_half_is_set_then_it_is_not_sto
 /// `(address low bits, value read)` of the registers that must read 0 whatever was written to them.
 fn zero_registers() -> Vec<(u32, u32)> {
     let result_offsets = [
-        0x604, 0x620, 0x62C, 0x630, 0x634, 0x640, 0x67C, 0x680, 0x6A0, 0x610, 0x330, 0x3B8, 0x350,
+        0x604, 0x620, 0x62C, 0x630, 0x634, 0x610, 0x330, 0x3B8, 0x350,
     ];
     result_offsets
         .into_iter()
@@ -623,7 +678,7 @@ fn given_a_state_in_the_middle_of_a_packed_word_when_saved_and_loaded_then_it_co
 
 #[test]
 fn given_a_new_device_when_checked_then_it_is_well_formed() {
-    assert!(Gpu3d::new().well_formed(0));
+    assert!(Gpu3d::new().well_formed(StateTimes::at(0)));
 }
 
 /// Mutations of a new device that no program can reach, each of which `well_formed` must refuse.
@@ -646,7 +701,7 @@ fn malformed_states() -> Vec<usize> {
         .filter_map(|(index, mutate)| {
             let mut gpu = Gpu3d::new();
             mutate(&mut gpu);
-            gpu.well_formed(0).then_some(index)
+            gpu.well_formed(StateTimes::at(0)).then_some(index)
         })
         .collect()
 }
@@ -661,14 +716,14 @@ fn given_a_command_owing_more_than_it_takes_when_checked_then_it_is_refused() {
     let mut gpu = Gpu3d::new();
     gpu.command = MTX_PUSH;
     gpu.owed = 1;
-    assert!(!gpu.well_formed(0));
+    assert!(!gpu.well_formed(StateTimes::at(0)));
 }
 
 #[test]
 fn given_a_command_owing_its_parameters_when_checked_then_it_is_well_formed() {
     let mut gpu = Gpu3d::new();
     send(&mut gpu, &[SHININESS.into()]);
-    assert!(gpu.well_formed(0));
+    assert!(gpu.well_formed(StateTimes::at(0)));
 }
 
 /// The ID of each command in the note's table with its parameter count, and every other byte.
@@ -729,3 +784,21 @@ fn parameter_count_failures() -> Vec<(u8, Option<u8>)> {
 fn given_every_byte_when_its_parameter_count_is_looked_up_then_it_matches_the_command_table() {
     assert_eq!(parameter_count_failures(), vec![]);
 }
+
+#[test]
+fn given_a_gxstat_write_when_it_returns_then_it_does_not_ask_for_the_signals() {
+    let mut gpu = Gpu3d::new();
+    assert!(!write_effect(&mut gpu, GXSTAT, 1 << 30).recheck_held_signals);
+}
+
+mod engine;
+mod executor;
+mod lighting;
+mod log;
+mod matrices;
+mod matrix;
+mod outline;
+mod polygons;
+mod probes;
+mod queue;
+mod render;

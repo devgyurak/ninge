@@ -136,8 +136,7 @@ window region" says.
 ### Both engines
 
 Engine B's windows are the same circuit at `0400_1000h + offset`; there is no difference. GBATEK
-notes that the 3D layer (BG0 in the 3D mode) follows the same window rules; the 3D engine is a
-later phase (`TODO(phase7)`).
+notes that the 3D layer (BG0 in the 3D mode) follows the same window rules.
 
 ## Edge cases
 
@@ -185,8 +184,9 @@ Each item carries `TODO(hw-unverified)` at its code site.
   same cost, affine transform, mosaic and line limit as a drawn one. We give it all of them, so the
   mask can be cut off by the limit and follows a transform. — `obj::draw_line` — verify
   likewise.
-- **The window on the 3D layer**, and GBATEK's own doubt there that the effect bit may be
-  overridden when the 3D layer is in front. — none until Phase 7.
+- **The effect bit over the 3D layer.** GBATEK quotes a claim, and doubts it, that a 3D layer with the
+  highest priority blends whatever the region's effect bit says. We let the bit suppress the blend
+  (`blending.md`, "Unverified"). — `gpu2d::effects` — verify likewise.
 - **Windows outside the normal picture mode.** The layers are composed, windows included, in every
   display mode when a capture reads source A; only display mode 1 shows them
   (`display-capture.md`). — `Gpu2d::compose_line_a` — verify likewise.

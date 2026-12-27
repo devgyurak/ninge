@@ -6,7 +6,7 @@
 //! wait-for-interrupt instead. The register itself holds nothing: a write whose mode is "halt"
 //! leaves a request that the machine turns into the ARM7's halted state after the access.
 
-use crate::io::device::{Checked, Cx, Device, Effect, Width, read_bytes};
+use crate::io::device::{Checked, Cx, Device, Effect, StateTimes, Width, read_bytes};
 use serde::{Deserialize, Serialize};
 
 /// POSTFLG, then HALTCNT, at `0400_0300h` (ARM7). The device's register space starts at POSTFLG.
@@ -18,6 +18,10 @@ pub(crate) const BLOCK_BYTES: u32 = 8;
 const POWCNT2_OFFSET: u32 = 4;
 /// POWCNT2 bits 0 (speakers) and 1 (Wi-Fi); bits 2-31 are not used.
 pub const POWCNT2_MASK: u16 = 0b11;
+/// POWCNT2 bit 0: the internal speakers (`spu.md`, "The gates").
+const POWCNT2_SPEAKERS: u16 = 1 << 0;
+/// POWCNT2 bit 1: the wireless block (`wireless.md`, "Power and wait states").
+const POWCNT2_WIRELESS: u16 = 1 << 1;
 /// POWCNT2 at power-on: the speakers on, Wi-Fi off (GBATEK's initial setting).
 // TODO(hw-unverified): the value after direct boot (`sound-registers.md`, "Unverified").
 const POWCNT2_START: u16 = 0b01;
@@ -32,9 +36,8 @@ const MODE_HALT: u32 = 2;
 /// HALTCNT of the ARM7.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Power {
-    halt_requested: bool,
-    /// POWCNT2: stored and read back, nothing reacts to it.
-    // TODO(phase6): the speaker bit gates the sound output; Wi-Fi is not modeled.
+    /// POWCNT2: stored and read back. The speaker bit gates the sound output (`spu.md`, "The
+    /// gates"), the Wi-Fi bit the wireless block (`wireless.md`).
     powcnt2: u16,
 }
 
@@ -45,33 +48,32 @@ impl Default for Power {
 }
 
 impl Power {
-    /// A device with no request pending and POWCNT2 at its initial setting.
+    /// A device with POWCNT2 at its initial setting.
     pub fn new() -> Self {
         Self {
-            halt_requested: false,
             powcnt2: POWCNT2_START,
         }
+    }
+
+    /// POWCNT2 bit 0: the internal speakers are on (`spu.md`, "The gates").
+    pub fn speakers_on(&self) -> bool {
+        self.powcnt2 & POWCNT2_SPEAKERS != 0
+    }
+
+    /// POWCNT2 bit 1: the wireless block answers.
+    pub fn wireless_on(&self) -> bool {
+        self.powcnt2 & POWCNT2_WIRELESS != 0
     }
 
     /// POWCNT2 as stored.
     pub fn powcnt2(&self) -> u16 {
         self.powcnt2
     }
-
-    /// Whether a write asked for a halt that the machine has not taken yet.
-    pub fn halt_requested(&self) -> bool {
-        self.halt_requested
-    }
-
-    /// Takes the pending halt request: true once per halting write.
-    pub(crate) fn take_halt(&mut self) -> bool {
-        std::mem::take(&mut self.halt_requested)
-    }
 }
 
 impl Checked for Power {
     /// POWCNT2 holds only its two bits.
-    fn well_formed(&self, _now: u64) -> bool {
+    fn well_formed(&self, _times: StateTimes) -> bool {
         self.powcnt2 & !POWCNT2_MASK == 0
     }
 }
@@ -96,12 +98,14 @@ impl Device<false> for Power {
             offset.wrapping_add(i) == HALTCNT_OFFSET
                 && (byte >> MODE_SHIFT) & MODE_MASK == MODE_HALT
         });
-        self.halt_requested |= halting;
         // Only POWCNT2's low byte holds bits; its high byte is unused.
         (0..width.bytes())
             .filter(|&i| offset.wrapping_add(i) == POWCNT2_OFFSET)
             .for_each(|i| self.powcnt2 = ((value >> (8 * i)) as u16) & POWCNT2_MASK);
-        Effect::default()
+        Effect {
+            halt: halting,
+            ..Effect::default()
+        }
     }
 }
 

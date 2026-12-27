@@ -22,7 +22,7 @@
 //! # Version policy
 //!
 //! [`FORMAT_VERSION`] started at 1; version 2 adds engine A's display registers (#20); version 3 adds the ARM7, its
-//! clock and the scheduler (#21); version 4 adds shared WRAM and WRAMCNT (#22); version 5 adds both CPUs' interrupt controllers (#23); version 6 adds VCOUNT, the display flags and both CPUs' DISPSTAT (#104); version 7 adds IPCSYNC and both IPC FIFOs (#24); version 8 adds both CPUs' timers (#25); version 9 splits the register devices out of the memory block (#109) and drops the timers' schedule-changed mask; version 10 adds both CPUs' DMA channels and the `DmaStart` event (#26); version 11 drops the event queue (#112); version 12 adds the HLE BIOS's SWI records (#27); version 13 adds each core's halted state and the ARM7's HALTCNT request (#27); version 14 adds the palette RAM (#28); version 15 adds the BG control and scroll registers of engine A (#28); version 16 adds the four frame buffers (#28); version 17 adds both CPUs' KEYCNT (#29); version 18 adds the ARM9's divider and square-root unit (#135); version 19 keeps all nine VRAM banks in one 656 KiB buffer with nine VRAMCNT registers (#35); version 20 gives engine B its own display and BG registers and version 21 adds the affine layers' transform registers and reference points of both engines and version 22 adds both engines' MOSAIC (#30) and version 23 adds the OAM (#31) and version 24 adds both engines' window registers and the windows' vertical state (#33) and version 25 adds both engines' BLDCNT, BLDALPHA and BLDY (#34) and version 26 adds both engines' MASTER_BRIGHT (#34) and version 27 orders the register devices by the kind of each (shared, ARM9 only, ARM7 only, a copy for each CPU) as the device registry lists them (#177) and version 28 adds the input waiting for the next frame and the one each keypad latched (#177) and version 29 adds DISPCAPCNT and the capture latch (#36) and version 30 adds the main-memory display FIFO and each ARM9 DMA channel's wait for the next frame (#36) and version 31 drops the input waiting for the next frame, which `run_frame` now takes (#186) and version 32 moves the latched input from each keypad into one copy in `Io` (#186) and version 33 adds the cartridge slot's registers and transfer state and version 34 its transfer size and the time of its next word (#37) and version 35 the save chip on its SPI bus, memory included (#38) and version 36 the bytes of a session a chip of unknown type has seen (#38) and version 37 the SPI bus and the firmware chip on it, image included (#39) and version 38 the clock chip and the host's time in the input (#40) and version 39 the touch-screen controller and the power-management device on the SPI bus (#41) and version 40 the sound registers and POWCNT2 (#42) and version 41 the 3D engine stub's registers and command decoder (#43) and version 42 the microphone flag in the input and the touch controller's noise generator (#44). Before
+//! clock and the scheduler (#21); version 4 adds shared WRAM and WRAMCNT (#22); version 5 adds both CPUs' interrupt controllers (#23); version 6 adds VCOUNT, the display flags and both CPUs' DISPSTAT (#104); version 7 adds IPCSYNC and both IPC FIFOs (#24); version 8 adds both CPUs' timers (#25); version 9 splits the register devices out of the memory block (#109) and drops the timers' schedule-changed mask; version 10 adds both CPUs' DMA channels and the `DmaStart` event (#26); version 11 drops the event queue (#112); version 12 adds the HLE BIOS's SWI records (#27); version 13 adds each core's halted state and the ARM7's HALTCNT request (#27); version 14 adds the palette RAM (#28); version 15 adds the BG control and scroll registers of engine A (#28); version 16 adds the four frame buffers (#28); version 17 adds both CPUs' KEYCNT (#29); version 18 adds the ARM9's divider and square-root unit (#135); version 19 keeps all nine VRAM banks in one 656 KiB buffer with nine VRAMCNT registers (#35); version 20 gives engine B its own display and BG registers and version 21 adds the affine layers' transform registers and reference points of both engines and version 22 adds both engines' MOSAIC (#30) and version 23 adds the OAM (#31) and version 24 adds both engines' window registers and the windows' vertical state (#33) and version 25 adds both engines' BLDCNT, BLDALPHA and BLDY (#34) and version 26 adds both engines' MASTER_BRIGHT (#34) and version 27 orders the register devices by the kind of each (shared, ARM9 only, ARM7 only, a copy for each CPU) as the device registry lists them (#177) and version 28 adds the input waiting for the next frame and the one each keypad latched (#177) and version 29 adds DISPCAPCNT and the capture latch (#36) and version 30 adds the main-memory display FIFO and each ARM9 DMA channel's wait for the next frame (#36) and version 31 drops the input waiting for the next frame, which `run_frame` now takes (#186) and version 32 moves the latched input from each keypad into one copy in `Io` (#186) and version 33 adds the cartridge slot's registers and transfer state and version 34 its transfer size and the time of its next word (#37) and version 35 the save chip on its SPI bus, memory included (#38) and version 36 the bytes of a session a chip of unknown type has seen (#38) and version 37 the SPI bus and the firmware chip on it, image included (#39) and version 38 the clock chip and the host's time in the input (#40) and version 39 the touch-screen controller and the power-management device on the SPI bus (#41) and version 40 the sound registers and POWCNT2 (#42) and version 41 the 3D engine stub's registers and command decoder (#43) and version 42 the microphone flag in the input and the touch controller's noise generator (#44) and version 43 each sound channel's start time and the registers it latched when it started (#45) and version 44 each channel's IMA-ADPCM decoder state (#45) and version 45 each channel's number and noise generator (#45) and version 46 each capture unit's start time and latched registers in place of its end time (#46) and version 47 each sound channel's sample clock in place of the period it latched and version 48 the geometry engine's command FIFO, PIPE and the command it executes (#48) and version 49 the geometry engine's matrices and matrix stacks and each command's parameters (#48) and version 50 the geometry engine's two sets of Polygon RAM and Vertex RAM, its vertex state and the lock-up flag (#48) and version 51 the lights, the material, the shininess table and the texture coordinates (#48) and version 52 the POS_TEST and VEC_TEST results (#48) and version 53 the rendering registers and each polygon's VIEWPORT (#322) and version 54 HALTCNT without a stored halt request (#322) and version 55 the round a stop interrupted (#322); version 56 the 3D layer's picture, the last frame the rasterizer drew (#49); version 57 DISP_1DOT_DEPTH (#49); version 58 drops each IPC FIFO's copy of the last word received, which the ring itself holds; version 59 each sound channel's last level and the level Hold keeps over a restart; version 60 the polygons dropped since the swap because a RAM was full; version 61 a VCOUNT write that waits for the next line, how far such writes have moved the frame, and the lines of the frame so far; version 62 where the ARM7's next opcode fetch continues the last; version 63 when each DMA channel's transfer ends and whether its enable went on again meanwhile, and whether the ARM9 waits for the bus; version 64 the earliest time each device event was allowed when it was queued; version 65 the wireless block and WIFIWAITCNT (#386); version 66 the wireless block's clock (#386); version 67 the frame it sends (#386); version 68 the frame it receives (#386); version 69 the access point (#386). Before
 //! 1.0 there is no backward compatibility: a state whose version differs from this build's is refused with
 //! [`SavestateError::VersionMismatch`], never half-loaded. Whoever changes the saved state
 //! bumps the version; the pinned power-on hash test fails when the layout changes without it.
@@ -37,8 +37,10 @@
 //!
 //! # Checked on load
 //!
+//! The checks are the machine's own (`Machine::is_well_formed`, with each device's through the
+//! registry); this module checks the format around them.
 //! Memory buffer sizes and the register devices' values (a started timer whose overflow lies more than a slice behind `now` included, `docs/hw/timers.md`), the header/ROM presence rule, both CPUs' banks against their CPSR
-//! modes, `now` against `MAX_TIME` (`docs/hw/scheduler.md`, "Savestate checks"), VCOUNT below 263 with the VBlank flag agreeing, DISPSTAT holding only writable bits, IPC FIFO lengths and heads in range (`docs/hw/ipc.md`), and the ARM7 clock at `now` or one master cycle past it (booted machines).
+//! modes, `now` against `MAX_TIME` (`docs/hw/scheduler.md`, "Savestate checks"), VCOUNT below 263 with the VBlank flag agreeing, the frame's shift the same in the display and the geometry engine, DISPSTAT holding only writable bits, IPC FIFO lengths and heads in range (`docs/hw/ipc.md`), and the ARM7 clock at `now` or past it by less than its longest instruction takes (booted machines).
 //! Other decoded values (CP15 masked fields, header contents, the zero padding of
 //! unowned register banks) are taken as written: they are
 //! plain data the accessors handle totally, so a hand-made state can be odd but cannot panic.
@@ -60,12 +62,11 @@
 //! queues them again (`docs/hw/scheduler.md`, "Savestate checks").
 
 use crate::Machine;
-use crate::cpu::ARM7_INSTRUCTION_COST;
 
 /// The first eight bytes of every savestate. Not a trademarked name.
 pub const MAGIC: [u8; 8] = *b"NINGESTA";
 /// The savestate layout version this build reads and writes (see the module docs).
-pub const FORMAT_VERSION: u32 = 42;
+pub const FORMAT_VERSION: u32 = 69;
 
 /// Bytes before the encoded machine: magic, version, ROM length, ROM fingerprint.
 const HEADER_LEN: usize = 8 + 4 + 8 + 8;
@@ -167,30 +168,24 @@ impl Machine {
         let body = bytes.get(HEADER_LEN..).ok_or(SavestateError::Corrupt)?;
         let (mut loaded, rest) =
             postcard::take_from_bytes::<Machine>(body).map_err(|_| SavestateError::Corrupt)?;
-        // A booted program has a ROM and an unbooted machine has none (`load_rom`); a state
-        // that says otherwise would run on a header alone, or hold a ROM it never booted. Memory
-        // buffers of the wrong size would read as zeros rather than panic, but are not a machine.
-        if !rest.is_empty()
-            || loaded.header.is_some() != !self.rom.is_empty()
-            || !loaded.memory.is_well_formed()
-            || !loaded.screens_well_formed()
-            || !loaded.scheduler.is_well_formed()
-            || !loaded.io.is_well_formed(loaded.scheduler.now())
-            || !loaded.arm9.is_well_formed()
-            || !loaded.arm7.is_well_formed()
-            // A booted machine is always settled: the ARM7 is at `now` or one master cycle
-            // past it. One that lags would spend the first round catching up.
-            || (loaded.header.is_some() && loaded.arm7_clock < loaded.scheduler.now())
-            // TODO(phase8): once an instruction's cost varies, this bound is the largest cost.
-            || loaded.arm7_clock >= loaded.scheduler.now().saturating_add(ARM7_INSTRUCTION_COST)
-        {
+        // What the decoded machine holds is checked by the machine itself; the format is this
+        // module's (`Machine::is_well_formed`).
+        if !rest.is_empty() || !loaded.is_well_formed(&self.rom) {
             return Err(SavestateError::Corrupt);
         }
         loaded.rom = std::mem::take(&mut self.rom);
+        // The frame's audio is output, not state: the machine keeps its reserved buffer (emptied),
+        // so the first frame after a load does not allocate on the sample path
+        // (`docs/hw/spu.md`, "Output samples").
+        loaded.audio = std::mem::take(&mut self.audio);
+        loaded.audio.clear();
         // The save memory may differ from what a host last wrote: the counter goes up, so the host
         // sees a change (`docs/hw/auxspi-saves.md`, "Save files").
-        let generation = self.save_generation().wrapping_add(1);
-        loaded.io.cart_mut().set_save_generation(generation);
+        loaded.io.after_load(
+            self.save_generation(),
+            self.firmware_generation(),
+            loaded.scheduler.now(),
+        );
         loaded.memory.build_page_table();
         // The queue is not saved: it is rebuilt from the devices and `now`.
         loaded.schedule_events();

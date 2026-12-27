@@ -6,7 +6,11 @@ pub mod firmware;
 pub mod power;
 pub mod touch;
 
-pub use firmware::{FIRMWARE_LEN, FirmwareSettings, Language, build, newest_user_settings};
+pub use firmware::{
+    FIRMWARE_LEN, FirmwareSettings, Language, NETWORK_SETTINGS_LEN, NetworkSettingsError, build,
+    newest_user_settings,
+};
+pub(crate) use firmware::{network_settings, set_network_settings};
 pub use power::PowerManagement;
 pub use touch::Tsc;
 

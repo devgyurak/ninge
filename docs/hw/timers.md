@@ -109,12 +109,13 @@ hardware behavior.
 - **Event time is not before the end of the writing instruction.** A timer written by the ARM7
   while it lags the master clock can compute an overflow that is already past; its event is
   queued for the master clock, which the ARM7's step leaves where it is. For the ARM9 the floor
-  is one instruction cost past the clock (`scheduler.md`, "Cost per instruction"), the master time
-  at which the writing instruction retires. The floor is an input to the bus view, which the
+  is one master cycle past the clock, the earliest the writing instruction can end (`scheduler.md`, "Cost
+  per instruction"). The floor is an input to the bus view, which the
   caller computes before the step, because the step's cost is known only when it ends. An F/1 timer's shortest
   period is 2 master cycles, so an ARM9 write that starts a timer is never raised to the floor; only
   a long-overdue settle (see below) can be. The next overflow stays on the timer's own tick grid,
-  so the count does not drift. Only the delivery of the IRQ is late, by less than one slice.
+  so the count does not drift. Only the delivery of the IRQ is late, by less than
+  `MAX_LAG`: a slice, and what the ARM9 instruction that began at its end takes.
 - **Events queued by one instruction keep the order they were written.** Two timers that overflow
   at the same master time fire in the order they were scheduled (`scheduler.md`, "Events"). A
   store-multiple writes ascending addresses, so timer 0 is queued before timer 1. A timer rewritten within the
@@ -122,9 +123,9 @@ hardware behavior.
   ARM7 timer in an earlier write and retimes a lower-numbered one in a later write queues them in
   that write order; both fire together at the same dispatch, so only the sequence numbers differ.
 - **An event settles all of its timer's due overflows.** A late event (see above) processes every
-  overflow of its timer already due, at most `SLICE`, so the queue always moves forward. A saved
+  overflow of its timer already due, at most `MAX_LAG`, so the queue always moves forward. A saved
   state is refused unless each timer's event is at the later of its overflow time and `now`, and
-  that overflow time is at most one slice behind `now`.
+  that overflow time is at most `MAX_LAG` behind `now`.
 - **A write in that gap settles first.** The ARM9 stops at a queued event, so for its own timers
   an event fires at the first instruction boundary at or after its time (`scheduler.md`,
   "Interleaving"). The gap arises only for an ARM7 timer whose computed overflow lies before the
@@ -132,12 +133,12 @@ hardware behavior.
   register write can land after an overflow's time but before its event. Any write to a timer
   register first processes the overflows already due at the write's time, with the settings they
   happened under: their IF bits are raised and a count-up timer behind them ticks. A reload or
-  control change then applies to what follows. The gap is under one slice, so at most `SLICE / 2`
+  control change then applies to what follows. The gap is under `MAX_LAG`, so at most `MAX_LAG / 2`
   overflows are settled this way. A read in the gap computes a clock-driven counter from time and is
   right; a count-up timer read there is behind by the overflows of the timer feeding it that
-  are due but not yet fired, at most one slice's worth (`SLICE` divided by that timer's period,
+  are due but not yet fired, at most `MAX_LAG` worth (`MAX_LAG` divided by that timer's period,
   so for a fast feeder several ticks) until the event fires. A feeder with a period longer
-  than a slice is never late this way.
+  than that is never late this way.
 
 ## Unverified
 

@@ -37,6 +37,7 @@
 @ The commands are sent before POWCNT1 is written (at the end, to show the bands), so this ROM
 @ relies on the documented POWCNT1 reset value 820Fh having bit 3 (the geometry engine) set
 @ (docs/hw/display-mode-vram.md, "Unverified"); with bit 3 clear every command is dropped.
+    .include "common/icache.inc"
     .equ REC, 0x02008000
     .equ LIST, 0x02100000
     .equ GXFIFO, 0x04000400
@@ -74,9 +75,12 @@
     strh r1, [r8, #((20 + \idx) * 4)]
     .endm
 
-    @ Record GXSTAT in slot \slot.
+    @ Record GXSTAT in slot \slot, once the geometry engine is idle (GXSTAT bit 27 clear): a
+    @ command takes effect when its cycles are up (docs/hw/geometry-engine.md).
     .macro REC_GXSTAT slot
-    ldr r0, [r9]
+1:  ldr r0, [r9]
+    tst r0, #0x08000000
+    bne 1b
     str r0, [r8, #(\slot * 4)]
     .endm
 
@@ -100,6 +104,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r8, =REC
     ldr r7, =GXFIFO

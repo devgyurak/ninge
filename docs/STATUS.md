@@ -4,7 +4,7 @@ The current phase is the single line that starts with `▶`. The SessionStart ho
 and `scripts/check_agent_config.py` fails unless there is exactly one. Move the marker only
 when the phase's DoD (plan §5) is met — that is a human decision.
 
-▶ Phase 6 — Sound: 16 channels, PCM/ADPCM/PSG, capture, `cpal`, audio pacing (started)
+▶ Phase 7 — 3D: geometry engine, software rasterizer (started)
 
 | Phase | Scope (plan §5) | DoD | State |
 |---|---|---|---|
@@ -14,9 +14,13 @@ when the phase's DoD (plan §5) is met — that is a human decision.
 | 3 | Both CPUs: scheduler, two bus views, WRAMCNT, IPC, IRQ, timers, DMA, HLE SWI, text BG | A libnds homebrew's console printf output displays correctly | Done |
 | 4 | 2D complete: engines A/B, sprites, ext palettes, windows, blending, brightness, VRAM page table, capture | Every 2D test ROM's golden frame passes | Done |
 | 5 | Commercial boot: cart protocol, AUXSPI saves, synthetic firmware, RTC, touch SPI, power, sound-register stubs | Pokémon Diamond boots, starts a new game, saves, and reloads the save (3D may be a non-drawing stub) | Done |
-| 6 | Sound: 16 channels, PCM/ADPCM/PSG, capture, `cpal`, audio pacing | Waveform snapshot tests pass; a commercial game's sound is correct | In progress |
-| 7 | 3D: geometry engine, software rasterizer | 3D test ROM golden frames pass; Pokémon Diamond is playable | — |
+| 6 | Sound: 16 channels, PCM/ADPCM/PSG, capture, `cpal`, audio pacing | Waveform snapshot tests pass; a commercial game's sound is correct | Done |
+| 7 | 3D: geometry engine, software rasterizer | 3D test ROM golden frames pass; Pokémon Diamond is playable | In progress |
 | 8 | Performance and accuracy | Full speed on Apple Silicon for the main games | — |
+| 9 | Internet: wireless hardware, a virtual access point, network settings in the synthetic firmware, a user-mode NAT in the frontend | A test ROM associates, gets an address by DHCP and exchanges UDP and TCP data | Started alongside Phase 7 |
+
+Phase 9 started on 2026-12-24 while Phase 7 is open, on the maintainer's go-ahead. The marker stays
+on Phase 7: the exception is for Phase 9 alone, and Phase 8 still waits for Phase 7's DoD.
 
 Parallel track from Phase 1: debugger panels, trace diff (a reference emulator as the
 oracle), replay-based regression tests.
@@ -47,8 +51,8 @@ gates; reopening one is a new `decision` issue.
 - [x] **License: Apache-2.0** (single license). `LICENSE` holds the text; every source
       carries `SPDX-License-Identifier: Apache-2.0` on line 1; dependencies are limited to
       the permissive allow-list in `deny.toml`. (AGENTS.md §3.7.)
-- [x] **Coverage floor: 90% line coverage**, workspace-wide, through `cargo-llvm-cov` in
-      `./scripts/verify.sh` and CI. (AGENTS.md §5.9.)
+- [x] **Coverage floor: 90% line coverage**, workspace-wide, over the unit tests, through
+      `cargo-llvm-cov` in `./scripts/verify.sh` and CI. (AGENTS.md §5.9.)
 - [x] **Repository** — `github.com/devgyurak/ninge`.
 - [x] **Branch model** — PRs to `develop`, releases `develop` → `main`. After the first
       commit on `main`, create `develop` and protect both (PR + green CI). (AGENTS.md §7.)
@@ -57,7 +61,7 @@ gates; reopening one is a new `decision` issue.
 - [x] **BlocksDS is required** — the official Docker image pinned by digest, the same locally
       and in CI. macOS CI cannot run Docker: the ubuntu `testroms` job builds the ROMs, the
       ubuntu verify job rebuilds and must match them, and the macOS job verifies the
-      artifact's checksums. (AGENTS.md §7, decision #65.)
+      artifact's checksums. (AGENTS.md §7, docs/contributing/ci-and-release.md, decision #65.)
 - [x] **Platforms** — macOS first-class, Linux CI-verified, **Windows planned**: no Windows
       code path yet, OS-specific frontend pieces stay behind one module. (AGENTS.md §2.)
 - [x] **Savestate format** — binary serde encoding with a magic number and a format version;

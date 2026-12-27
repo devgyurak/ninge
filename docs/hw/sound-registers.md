@@ -18,10 +18,12 @@ is still running. The mixer, the sample output and the capture data are Phase 6.
 Implemented (#42): the 16 channels' registers, SOUNDCNT, SOUNDBIAS, the two capture units'
 registers, the busy bits of channels and captures, POWCNT2, and the SoundBias SWI.
 
-Not implemented (`TODO(phase6)`): the mixer and the volume, panning and PSG/noise generation,
-reading the sample data (PCM8, PCM16, ADPCM), the capture writing to memory, the sound amplifier of
-the power-management device (`touch-power.md`), the BIOS table SWIs (sine, pitch and volume tables,
-which are BIOS data and need a plan of their own).
+The mixer, the volume and panning, the PSG and noise generation, reading the sample data (PCM8,
+PCM16, ADPCM) and the gates (SOUNDCNT, POWCNT2, the sound amplifier of the power-management device)
+are in `spu.md` (#45), and what the capture units write to memory is in `sound-capture.md` (#46).
+The addition of channel 1 or 3 into channel 0 or 2 (SNDCAPxCNT bit 0) is in `sound-capture.md` too.
+The BIOS table SWIs (the sine, pitch and volume tables a sound driver reads) are in `hle-swi.md`,
+"The sound table SWIs".
 
 ## Who sees them
 
@@ -90,6 +92,12 @@ Bits 0-9 hold the bias (`000h`-`3FFh`, usually `200h`); the added value that tur
 output into an unsigned level. Bits 10-31 are unused and read 0. GBATEK notes that the bias output
 is on even when the master enable is off.
 
+With a bias of `000h` the medium level of the signal sits on the lowest level the output has, so
+the lower half of every wave is clipped away and what is left is heard as noise. A program that
+plays sound therefore needs the bias at `200h`, and one that never moves it (no SoundBias call, no
+write to this register) depends on finding it there when it starts: see "Start values" under
+"Model".
+
 ### The capture units: `0400_0508h`-`0400_051Fh`
 
 | Address | Name | Width | Access |
@@ -121,14 +129,15 @@ Readable mask `8Fh`.
   capture 1 at channel 3's (SOUND3TMR).
 
 GBATEK also describes two hardware bugs in the capture data when the source is a channel; they
-change the data written, which is Phase 6.
+change the data written, which is Phase 6. The data, the writes and the bugs are specified in
+`sound-capture.md`.
 
 ### POWCNT2: `0400_0304h`, R/W
 
 | Bits | Meaning |
 |---|---|
 | 0 | Internal speakers: 0 = off, 1 = on (initial setting 1). Headphones are not affected |
-| 1 | Wi-Fi: 0 = off, 1 = on (initial setting 0). Off disables the Wi-Fi registers |
+| 1 | Wi-Fi: 0 = off, 1 = on (initial setting 0). Off disables the Wi-Fi registers (`wireless.md`, "Power and wait states") |
 | 2-31 | Not used |
 
 Readable mask `0003h`. The register is 2 bytes wide in GBATEK's listing, next to POWCNT1 (ARM9) at
@@ -177,10 +186,17 @@ channel is not documented.
 - **One sample takes `4 * (10000h - TMR)` master cycles.** The sample clock is the ARM7 clock
   halved (GBATEK's formula), and one ARM7 cycle is two master cycles (`scheduler.md`).
   A TMR of 0 gives `10000h` cycles per sample, the slowest rate.
-- **The end is computed once, at the start.** When bit 31 goes from 0 to 1 the model records
-  `end = now + samples * 4 * (10000h - TMR)`, with `now` the master time of the write. A read of
+- **The end is computed at the start.** When bit 31 goes from 0 to 1 the model records
+  `end = now + (delay + samples - 1) * 4 * (10000h - TMR)`, with `now` the master time of the write
+  and `delay` the start delay of the format (`spu.md`, "Position"): the begin of the last sample. A read of
   the register reports busy while the channel has started and `now < end`. No scheduler event and
-  no timer are involved. `TODO(phase6)`: the mixer replaces this with the real playback position.
+  no timer are involved. The playback of a channel (`spu.md`, "Position") uses the same end, so
+  the busy bit and the output agree. A capture is the same, with a start time and the slots written
+  so far instead of an end (`sound-capture.md`, "Model").
+- **A TMR write while the channel is busy moves the end.** The sample in progress keeps its
+  length and the samples after it take the new one (`spu.md`, "Position"), so the end becomes the
+  end of the sample in progress plus the samples still to come before the last one, at the new
+  length. A one-shot in its last sample is no longer busy and its end stays.
 - **A capture is the same**, with the sample rate of channel 1 (capture 0) or channel 3
   (capture 1) taken from their TMR at the moment the capture starts.
 - **The busy bit never clears** for: loop mode, PSG and noise (format 3), the manual (0) and
@@ -190,8 +206,13 @@ channel is not documented.
   shows them).
 - **Writing bit 31 as 1 while it is already 1** does not restart the channel: the end time stays.
 - **The SoundBias SWI** lands on the target level at once and has no delay.
-- **Start values.** SOUNDCNT, SOUNDBIAS and every channel and capture register start at 0. POWCNT2
-  starts at `0001h`, GBATEK's initial setting.
+- **Start values.** SOUNDCNT and every channel and capture register start at 0. POWCNT2
+  starts at `0001h`, GBATEK's initial setting. SOUNDBIAS starts at `200h`, the level GBATEK calls
+  usual: direct boot skips the firmware's boot code, and a program that starts after it is assumed
+  to find the bias already at the medium level (`direct-boot.md`, "Devices at entry"), as it finds
+  the sound amplifier on. A program that sets the bias itself (the SoundBias SWI) is not affected.
+  The value is the device's from the moment the machine is made, as for the power-management
+  device: direct boot is the only way a program starts, so no state before it is modeled.
 
 ## Edge cases
 
@@ -209,20 +230,25 @@ channel is not documented.
 Each item carries `TODO(hw-unverified)` at the code site named. "Verify by" is a test ROM on
 hardware, or a comparison with the reference emulator used as an oracle.
 
-- **A start delay before playback begins.** None is modeled; the real channels may take some
-  cycles before the first sample. — `spu/` — verify by a test ROM timing the busy bit.
-- **TMR, PNT or LEN written while a channel is busy.** The end time is not recomputed. — `spu/`.
+- **PNT or LEN written while a channel is busy.** The end time is not recomputed. — `spu/`.
+- **TMR written while a channel is busy.** The rate, and so the end, follow the write from the
+  next sample on; the reason and what is not known are in `spu.md`, "Unverified". — `spu/`.
 - **The manual (0) and prohibited (3) repeat modes** are treated as never ending. GBATEK says
   nothing about their busy bit. — `spu/`.
 - **PSG on channels 0-7 and noise on channels other than 14-15.** GBATEK says PSG works on 8-13 and
   noise on 14-15 only; the model keeps the busy bit set in format 3 on any channel. — `spu/`.
 - **What the write-only registers read.** 0 here; the real bus may return something else. — `spu/`.
-- **The values after direct boot** of SOUNDCNT, SOUNDBIAS and POWCNT2. Zero here (POWCNT2 `0001h`
-  per GBATEK's initial setting); the firmware's boot code probably sets some of them. — `spu/`,
-  `io/power/`.
-- **The SoundBias SWI's delay.** The BIOS delays between steps; here there is none (as for
-  WaitByLoop, `hle-swi.md`) and the register reaches the target at once, so the intermediate
-  values are never visible. — `hle::swi`.
+- **The values after direct boot** of SOUNDCNT, SOUNDBIAS and POWCNT2. SOUNDCNT is zero and POWCNT2
+  `0001h` (GBATEK's initial setting); the firmware's boot code may leave other values. SOUNDBIAS is
+  `200h`, GBATEK's "usually 200h": GBATEK does not say what a program finds at its entry, and the
+  value is chosen because a program that plays sound without ever setting the bias has been seen
+  (it makes no SoundBias call and no write to the register), which only works if the bias is
+  already at the medium level. That is an observation of a program, not of the register. — `spu/`
+  (`START_BIAS`), `io/power/` — verify by a test ROM on hardware that reads the three registers
+  first thing.
+- **The SoundBias SWI's delay.** The BIOS delays between steps; here there is none and the
+  register reaches the target at once, so the intermediate values are never visible. —
+  `hle::swi`.
 - **The timing of a capture**, in particular whether it starts at once or at the next sample of the
   shared channel, and that the rate is read at the start. — `spu/`.
 - **Unused addresses inside the window** read 0 and drop writes here; GBATEK gives no behavior for

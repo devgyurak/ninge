@@ -14,9 +14,14 @@
 
 use crate::cart::save::{SaveChip, SaveType};
 use crate::input::Input;
-use crate::io::device::{Checked, Cx, Device, Effect, Fired, Width, read_bytes, write_bytes};
+use crate::io::device::{
+    Checked, Cx, Device, Effect, Fired, StateTimes, Width, read_bytes, write_bytes,
+};
 use crate::io::irq::{Requests, SPI_IRQ};
-use crate::spi::{FIRMWARE_LEN, FirmwareSettings, PowerManagement, Tsc, build};
+use crate::spi::{
+    FIRMWARE_LEN, FirmwareSettings, NetworkSettingsError, PowerManagement, Tsc, build,
+    set_network_settings,
+};
 use serde::{Deserialize, Serialize};
 
 /// SPICNT, at `0400_01C0h`; the device's register space starts here.
@@ -102,9 +107,7 @@ impl Spi {
             data: 0,
             done_at: 0,
             irq_due: None,
-            firmware: SaveChip::new(SaveType::Flash256K, build(settings)).expect(
-                "the builder always makes a FIRMWARE_LEN image, the length of a 256K flash",
-            ),
+            firmware: Self::flash(build(settings)),
             power: PowerManagement::new(),
             touch: Tsc::new(),
         }
@@ -164,6 +167,28 @@ impl Spi {
     /// The firmware flash, for the debugger.
     pub fn firmware(&self) -> &SaveChip {
         &self.firmware
+    }
+
+    /// Fits a firmware flash that holds `settings` in place of its network settings.
+    pub(crate) fn set_network_settings(
+        &mut self,
+        settings: &[u8],
+    ) -> Result<(), NetworkSettingsError> {
+        let mut image = self.firmware.data().to_vec();
+        set_network_settings(&mut image, settings)?;
+        self.firmware = Self::flash(image);
+        Ok(())
+    }
+
+    /// Sets the firmware's change counter, which the machine keeps rising across a savestate load.
+    pub(crate) fn set_firmware_generation(&mut self, generation: u64) {
+        self.firmware.set_generation(generation);
+    }
+
+    /// The firmware chip with `image`, which is a whole one.
+    fn flash(image: Vec<u8>) -> SaveChip {
+        SaveChip::new(SaveType::Flash256K, image)
+            .expect("the builder always makes a FIRMWARE_LEN image, the length of a 256K flash")
     }
 
     /// The power-management device, for the debugger.
@@ -239,6 +264,15 @@ impl Spi {
         }
     }
 
+    /// Turning the bus off releases the chip select, which ends a session the hold bit kept open
+    /// (`spi.md`, "Chip select and hold").
+    // TODO(hw-unverified): the enable bit does it, not the hold bit (`spi.md`, "Unverified").
+    fn release(&mut self) {
+        self.power.deselect();
+        self.firmware.deselect();
+        self.touch.deselect();
+    }
+
     /// The byte of the register space at `offset`.
     fn byte(&self, offset: u32, now: u64) -> u8 {
         match offset {
@@ -257,6 +291,9 @@ impl Spi {
             }
             1 => {
                 self.spicnt = (self.spicnt & 0x00FF) | (u16::from(byte) << 8 & SPICNT_MASK);
+                if self.spicnt & ENABLE == 0 {
+                    self.release();
+                }
                 Effect::default()
             }
             SPIDATA_OFFSET => self.start(byte, now, host),
@@ -272,7 +309,8 @@ impl Default for Spi {
 }
 
 impl Checked for Spi {
-    fn well_formed(&self, now: u64) -> bool {
+    fn well_formed(&self, times: StateTimes) -> bool {
+        let now = times.now;
         self.spicnt & !SPICNT_MASK == 0
             && self.firmware.kind() == SaveType::Flash256K
             && self.firmware.data().len() == FIRMWARE_LEN

@@ -2,12 +2,10 @@
 @ Scheduler ROM, ARM7 side: counts forever, storing the counter at 0x02002000 after every
 @ increment. Loaded and entered at 0x02380000 (docs/hw/cart-header.md). No libnds.
 @
-@ Instruction budget per frame (docs/hw/scheduler.md, "Cost per instruction"): the ARM7 runs
-@ 560,190 instructions. The prologue is 3 instructions and the loop 4 (the `mov r2, r2` is
-@ padding so the loop length differs from the ARM9's). With L = N * 560,190 - 3 loop
-@ instructions after N frames, each full iteration stores once and a partial one stores only
-@ when it got past its `str` (2 or 3 instructions), so the counter is floor((L + 2) / 4)
-@ (expected values live in crates/runner/tests/scheduler.rs).
+@ Time per frame (docs/hw/memory-timing.md, "ARM7", in master cycles; code and counter are in main
+@ RAM): the prologue is 3 instructions, 18 + 4 + 4. The loop is `add` 4, `str` 4 + 14, `mov` 18 (the
+@ store broke the fetches) and `b` 4 + 18 + 4, so 66. The `mov r2, r2` is padding so the loop length
+@ differs from the ARM9's. The counters this gives are in crates/runner/tests/scheduler.rs.
     .section .text, "ax"
     .arm
     .global _start

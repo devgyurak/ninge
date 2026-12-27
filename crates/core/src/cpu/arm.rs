@@ -101,6 +101,7 @@ impl<const ARM9: bool> Cpu<ARM9> {
     // TODO(hw-unverified): the refill's fetches (see `step_arm`), and the low two bits of an ARM
     // target, dropped for the fetches but kept in R15 (`docs/hw/arm-branch-pipeline.md`, "Unverified").
     pub(super) fn refill<B: Bus>(&mut self, bus: &mut B) {
+        bus.branch();
         let target = self.regs.get(15);
         match self.regs.cpsr() & FLAG_T != 0 {
             true => {

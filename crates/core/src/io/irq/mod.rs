@@ -5,7 +5,7 @@
 //! "an independent copy for each CPU" class of `AGENTS.md` §4 ("Per-CPU devices"): two
 //! instances of `InterruptController<const ARM9: bool>`.
 
-use crate::io::device::{Checked, Cx, Device, Effect, Width, read_bytes, write_bytes};
+use crate::io::device::{Checked, Cx, Device, Effect, StateTimes, Width, read_bytes, write_bytes};
 use serde::{Deserialize, Serialize};
 
 /// IME, at `0400_0208h` (`interrupts.md`, "Registers").
@@ -66,6 +66,9 @@ pub const IPCSYNC_IRQ: u32 = 1 << 16;
 pub const SEND_EMPTY_IRQ: u32 = 1 << 17;
 /// IF bit 18: IPC receive FIFO not empty (`ipc.md`, "Interrupts").
 pub const RECV_NOT_EMPTY_IRQ: u32 = 1 << 18;
+
+/// IF bit 24, ARM7 only: the wireless block (`wireless.md`, "Interrupts").
+pub const WIFI_IRQ: u32 = 1 << 24;
 
 // TODO(hw-unverified): bit 7 ARM7-only and bit 13 on both CPUs follow GBATEK's table as read
 // (`interrupts.md`, "Unverified").
@@ -235,7 +238,7 @@ impl<const ARM9: bool> InterruptController<ARM9> {
 }
 
 impl<const ARM9: bool> Checked for InterruptController<ARM9> {
-    fn well_formed(&self, _now: u64) -> bool {
+    fn well_formed(&self, _times: StateTimes) -> bool {
         self.is_well_formed()
     }
 }
@@ -248,10 +251,17 @@ impl<const ARM9: bool> Device<ARM9> for InterruptController<ARM9> {
     }
 
     fn write(&mut self, offset: u32, width: Width, value: u32, _cx: Cx<'_>) -> Effect {
-        write_bytes(offset, width, value, |at, byte| {
+        // IE, IME and IF all ask: an acknowledge or a newly enabled bit may meet a level IRQ whose
+        // condition still holds, which the device holding it raises again
+        // ([`Device::held_requests`]; `gx-stub.md`, "GXSTAT and the FIFO IRQ"). The ARM7 has none.
+        let effect = write_bytes(offset, width, value, |at, byte| {
             self.write_byte(at, byte);
             Effect::default()
-        })
+        });
+        Effect {
+            recheck_held_requests: true,
+            ..effect
+        }
     }
 }
 

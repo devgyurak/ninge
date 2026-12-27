@@ -7,8 +7,8 @@
 @ 32-row bands on engine A's screen (the bottom one, display swap clear): green passes, red fails.
 @   0  SOUNDCNT BF7Fh, SOUNDBIAS 3FFh, a PSG channel FF7F837Fh then 0 after a stop.
 @   1  SNDCAP0CNT 8Fh; the write-only registers read 0.
-@   2  The one-shot channel stops being busy after 32,768 ARM7 cycles: the count lies in
-@      [32768, 33100) (the timer is on before the start write, so the count cannot be below 32,768; the poll adds a few).
+@   2  The one-shot channel stops being busy after 36,864 ARM7 cycles: the count lies in
+@      [36864, 37196) (the timer is on before the start write, so the count cannot be below 36,864; the poll adds a few).
 @   3  The loop channel and the loop capture 1 are still busy (1) after the one-shots ended.
 @   4  The capture of LEN 0 stops after 4,096 ARM7 cycles: [4096, 4300).
 @   5  SoundBias: 200h for r0 = 1, 000h for r0 = 0; POWCNT2 1 at power-on and 3 after all ones.
@@ -17,6 +17,7 @@
 @ are in crates/runner/tests/sound.rs):
 @   20..25  the band colours (halfwords 03E0h green, 001Fh red)
 @ Slot 30: progress (1 when done). Slot 31: the ARM7's sentinel.
+    .include "common/icache.inc"
     .equ REC, 0x02008000
     .equ POWCNT1, 0x04000304
     .equ DISPCNT, 0x04000000
@@ -69,6 +70,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r8, =REC
     @ Wait for the ARM7's sentinel "SNDM".
@@ -89,7 +91,7 @@ wait_arm7:
     FIRST 4, 0x8F
     NEXT 5, 0
     PAINT 1
-    WINDOW 6, 32768, 332
+    WINDOW 6, 36864, 332
     PAINT 2
     FIRST 7, 1
     NEXT 13, 1

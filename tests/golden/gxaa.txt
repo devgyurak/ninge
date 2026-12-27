@@ -1,0 +1,2 @@
+# Golden frames for testroms/gxaa. Format and review flow: tests/golden/README.md.
+frames=4 top=e5360f729340313d bottom=1a0564b2e8de2325

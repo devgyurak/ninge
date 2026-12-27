@@ -19,6 +19,7 @@
 @   4  ARM7 slot 10: B alone is not enough for AND after an acknowledge
 @   5  ARM7 slots 11-13: the hinge opening requests bit 22 with IE clear, closing does not
 @ Slot 30: progress (1 when done). Slot 31: the ARM7's sentinel.
+    .include "common/icache.inc"
     .equ REC, 0x02008000
     .equ COUNT, 0x02006000
     .equ KEYINPUT, 0x04000130
@@ -73,6 +74,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
     @ The ITCM is off after direct boot (direct-boot.md): 32 KiB, enabled, handler copied in.
     mov r0, #0x0C
     mcr p15, 0, r0, c9, c1, 1

@@ -17,7 +17,7 @@
 use crate::cart::protocol::{self, BLOCK_BYTES};
 use crate::cart::save::{SaveChip, SaveError, SaveType};
 use crate::io::device::{
-    Checked, Cx, Device, Effect, Fired, Signal, Signals, Width, read_bytes, write_bytes,
+    Checked, Cx, Device, Effect, Fired, Signal, Signals, StateTimes, Width, read_bytes, write_bytes,
 };
 use crate::io::irq::{CARD_TRANSFER_IRQ, Requests};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,9 @@ const ROMCTRL_OFFSET: u32 = 4;
 const COMMAND_OFFSET: u32 = 8;
 const EXMEMCNT_OFFSET: u32 = EXMEMCNT_ADDR - AUXSPICNT_ADDR;
 const EXMEMCNT_HIGH: u32 = EXMEMCNT_OFFSET + 1;
+/// WIFIWAITCNT, at `0400_0206h`: the ARM7's wait states for the wireless block, the other half of
+/// EXMEMSTAT's word (`wireless.md`, "Power and wait states").
+const WIFIWAITCNT_OFFSET: u32 = EXMEMCNT_OFFSET + 2;
 const DATA_OFFSET: u32 = DATA_ADDR - AUXSPICNT_ADDR;
 /// The data port's last byte.
 const DATA_LAST: u32 = DATA_OFFSET + 3;
@@ -86,6 +89,9 @@ const EXMEMCNT_OWN_MASK: u8 = 0x7F;
 // TODO(hw-unverified): EXMEMCNT's reset value and its bits 13-15 are only stored (`cart-protocol.md`,
 // "Unverified").
 const EXMEMCNT_SHARED_MASK: u16 = 0xE880;
+/// WIFIWAITCNT's bits, all in its low byte, and what the firmware leaves in it.
+const WIFIWAITCNT_MASK: u8 = 0x3F;
+const WIFIWAITCNT_START: u8 = 0x30;
 
 /// The `B7` command: read data (`cart-protocol.md`, "Commands").
 const CMD_READ: u8 = 0xB7;
@@ -131,6 +137,8 @@ pub struct Cart {
     exmem7: u8,
     /// EXMEMCNT bits 7-15, the one setting both CPUs read.
     exmem_shared: u16,
+    /// WIFIWAITCNT.
+    wireless_wait: u8,
     /// AUXSPICNT, the kept bits.
     auxspicnt: u16,
     /// The save chip on the SPI bus.
@@ -167,11 +175,14 @@ pub struct Cart {
 }
 
 impl Cart {
-    /// The slot at power-on: every register 0, no transfer.
+    /// The slot at power-on: every register 0, no transfer; and WIFIWAITCNT as the firmware leaves it.
     // TODO(hw-unverified): GBATEK states no reset values for these registers (`cart-protocol.md`,
     // "Unverified").
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            wireless_wait: WIFIWAITCNT_START,
+            ..Self::default()
+        }
     }
 
     /// The slot as direct boot leaves it: the ARM9 owns it, nothing is enabled, RESB is released.
@@ -228,14 +239,19 @@ impl Cart {
         self.save.set_generation(generation);
     }
 
+    /// Whether the slot is enabled in SPI mode, so that the save chip can be selected.
+    fn spi_on(&self) -> bool {
+        let want = AUXSPICNT_SPI_MODE | AUXSPICNT_ENABLE;
+        self.auxspicnt & want == want
+    }
+
     /// An SPI byte written at `now`: the chip answers at once, and the byte takes its time on the
     /// wire. Nothing happens unless the slot is enabled in SPI mode, and a byte written while one is
     /// still on the wire is dropped.
     // TODO(hw-unverified): AUXSPIDATA written with the mode or the enable off, or while busy
     // (`auxspi-saves.md`, "Unverified").
     fn spi_write(&mut self, byte: u8, now: u64) {
-        let want = AUXSPICNT_SPI_MODE | AUXSPICNT_ENABLE;
-        if self.auxspicnt & want != want || self.spi_busy(now) {
+        if !self.spi_on() || self.spi_busy(now) {
             return;
         }
         let hold = self.auxspicnt & AUXSPICNT_HOLD != 0;
@@ -278,6 +294,11 @@ impl Cart {
     /// Bytes of the transfer still to be taken.
     pub fn remaining(&self) -> u32 {
         self.left
+    }
+
+    /// WIFIWAITCNT.
+    pub fn wireless_wait(&self) -> u8 {
+        self.wireless_wait
     }
 
     /// Whether the ARM9 owns the slot (EXMEMCNT bit 11 clear).
@@ -449,6 +470,7 @@ impl Cart {
             EXMEMCNT_OFFSET | EXMEMCNT_HIGH => {
                 self.exmem::<ARM9>().to_le_bytes()[(offset & 1) as usize]
             }
+            WIFIWAITCNT_OFFSET if !ARM9 && cx.lines.wireless_powered => self.wireless_wait,
             // TODO(hw-unverified): the CPU that does not own the slot reads zero from its
             // registers and its writes are dropped (`cart-protocol.md`, "Ownership").
             _ if !self.owned_by::<ARM9>() => 0,
@@ -469,6 +491,10 @@ impl Cart {
                 self.write_exmem::<ARM9>(offset & 1, byte);
                 Effect::default()
             }
+            WIFIWAITCNT_OFFSET if !ARM9 && cx.lines.wireless_powered => {
+                self.wireless_wait = byte & WIFIWAITCNT_MASK;
+                Effect::default()
+            }
             _ if !self.owned_by::<ARM9>() => Effect::default(),
             0 => {
                 self.auxspicnt =
@@ -478,6 +504,13 @@ impl Cart {
             1 => {
                 self.auxspicnt =
                     (self.auxspicnt & 0x00FF) | (u16::from(byte) << 8 & AUXSPICNT_MASK);
+                // Turning the SPI side off releases the chip, which ends a session the hold bit
+                // kept open (`auxspi-saves.md`, "Chip select and hold").
+                // TODO(hw-unverified): the mode or the enable bit does it, not the hold bit
+                // (`auxspi-saves.md`, "Unverified").
+                if !self.spi_on() {
+                    self.save.deselect();
+                }
                 Effect::default()
             }
             AUXSPIDATA_OFFSET => {
@@ -510,7 +543,8 @@ impl Cart {
 }
 
 impl Checked for Cart {
-    fn well_formed(&self, now: u64) -> bool {
+    fn well_formed(&self, times: StateTimes) -> bool {
+        let now = times.now;
         self.pos < BLOCK_BYTES
             && self.base.is_multiple_of(BLOCK_BYTES)
             && self.left <= block_bytes(6)
@@ -529,6 +563,7 @@ impl Checked for Cart {
             && self.exmem9 & !EXMEMCNT_OWN_MASK == 0
             && self.exmem7 & !EXMEMCNT_OWN_MASK == 0
             && self.exmem_shared & !EXMEMCNT_SHARED_MASK == 0
+            && self.wireless_wait & !WIFIWAITCNT_MASK == 0
     }
 }
 
@@ -569,7 +604,7 @@ impl<const ARM9: bool> Device<ARM9> for Cart {
     /// The word is ready: the owner's DMA channels waiting for the slot get a request. A block of
     /// size 0 ends here instead.
     // TODO(hw-unverified): a channel enabled while a word waits takes it at once, as if the request
-    // were a level ([`Device::levels`]; `dma.md`, "Unverified").
+    // were a level ([`Device::held_signals`]; `dma.md`, "Unverified").
     // TODO(hw-unverified): the card's event sorts before the timers and DMA and is the ARM9's
     // whichever CPU queued it, our choice of tie order (`scheduler.md`, "Unverified").
     fn slot_fire(&mut self, _slot: u8, _now: u64) -> Fired {
@@ -593,8 +628,8 @@ impl<const ARM9: bool> Device<ARM9> for Cart {
     }
 
     /// The word waiting for the CPU that owns the slot, as a level: a channel enabled later takes
-    /// it ([`Effect::recheck_levels`]).
-    fn levels(&self) -> Signals {
+    /// it ([`Effect::recheck_held_signals`]).
+    fn held_signals(&self) -> Signals {
         if self.word_waiting::<ARM9>() {
             Signals::of(word_signal(ARM9))
         } else {

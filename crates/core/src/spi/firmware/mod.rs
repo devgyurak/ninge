@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::CALIBRATION;
 use crate::cart::{crc16, crc16_update};
+use crate::wireless::SSID;
 
 /// The size of the firmware flash, an ST M45PE20 (`docs/hw/firmware.md`, "The chip").
 pub const FIRMWARE_LEN: usize = 0x4_0000;
@@ -14,6 +15,9 @@ pub const FIRMWARE_LEN: usize = 0x4_0000;
 /// Where the first user-settings area sits; the second follows it (`docs/hw/firmware.md`, "The
 /// memory map").
 pub(crate) const USER_SETTINGS_OFFSET: usize = 0x3_FE00;
+/// Where the four access-point slots start, and the size of one. The user settings follow them.
+const SLOTS_OFFSET: usize = USER_SETTINGS_OFFSET - 4 * SLOT_LEN;
+const SLOT_LEN: usize = 0x100;
 /// The size of one user-settings area.
 pub(crate) const USER_AREA_LEN: usize = 0x100;
 /// The part of an area the boot code copies to main RAM; the counter and the CRC stay in flash.
@@ -44,6 +48,7 @@ const WIFI_BODY_END: usize = 0x163;
 const WIFI_MAC: usize = 0x36;
 const WIFI_CHANNELS: usize = 0x3C;
 const WIFI_FLAGS: usize = 0x3E;
+const WIFI_POWER_TX: usize = 0x5C;
 const WIFI_RF_TYPE: usize = 0x40;
 const WIFI_RF_BITS: usize = 0x41;
 const WIFI_RF_ENTRIES: usize = 0x42;
@@ -54,6 +59,22 @@ const CONFIG_LENGTH: u16 = 0x138;
 /// A locally administered, unicast address (bit 1 of the first byte set, bit 0 clear), never one
 /// of the vendor prefixes.
 const MAC: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+const MAC_LEN: usize = MAC.len();
+/// The two bits of a MAC address's first byte that say so, and the value they must have.
+const MAC_KIND: u8 = 0b11;
+const MAC_LOCAL: u8 = 0b10;
+/// W_POWER_TX as GBATEK's register list gives it after the firmware's boot: the radio wakes for a
+/// beacon and does not go to sleep after it.
+const POWER_TX: u16 = 0x0003;
+
+const SLOT_SSID: usize = 0x40;
+/// The first slot's bit in the byte that says which are configured.
+const SLOT_CONFIGURED: usize = 0xEF;
+const SLOT_CRC: usize = 0xFE;
+
+/// Bytes of the network settings a host keeps: the MAC address and the four slots
+/// (`docs/hw/firmware.md`, "Network settings").
+pub const NETWORK_SETTINGS_LEN: usize = MAC_LEN + 4 * SLOT_LEN;
 
 const AREA_VERSION: usize = 0x00;
 const AREA_COLOR: usize = 0x02;
@@ -147,6 +168,7 @@ pub fn build(settings: &FirmwareSettings) -> Vec<u8> {
     let mut image = vec![0xFF; FIRMWARE_LEN];
     write_header(&mut image);
     write_wifi(&mut image);
+    write_access_point(&mut image);
     // Area 1 carries the higher counter, so by GBATEK's rule it is the newest.
     for (index, counter) in [0u16, 1].into_iter().enumerate() {
         let at = USER_SETTINGS_OFFSET + index * USER_AREA_LEN;
@@ -191,11 +213,66 @@ fn write_wifi(image: &mut [u8]) {
     image[WIFI_RF_ENTRIES] = 0x0C;
     image[WIFI_UNKNOWN] = 0x01;
     image[WIFI_LAST] = 0x19;
+    put16(image, WIFI_POWER_TX, POWER_TX);
+    write_wifi_crc(image);
+}
+
+fn write_wifi_crc(image: &mut [u8]) {
     // The unused byte at 163h stays FFh and lies inside the CRC.
     let body = &image[WIFI_CONFIG_LENGTH..=WIFI_BODY_END];
     // The Wi-Fi block's CRC starts from zero where the user settings' starts from FFFFh.
-    let crc = body.iter().fold(0, |crc, &byte| crc16_update(crc, byte));
+    let crc = crc16_from_zero(body);
     put16(image, WIFI_CRC, crc);
+}
+
+fn crc16_from_zero(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0, |crc, &byte| crc16_update(crc, byte))
+}
+
+/// The first slot names our own network: open, with every address by DHCP, which are zeros.
+// TODO(hw-unverified): what the bytes at 0F0h mean, zero here (`firmware.md`, "Unverified").
+fn write_access_point(image: &mut [u8]) {
+    let slot = &mut image[SLOTS_OFFSET..][..SLOT_LEN];
+    slot.fill(0);
+    slot[SLOT_SSID..][..SSID.len()].copy_from_slice(SSID);
+    slot[SLOT_CONFIGURED] = 1;
+    let crc = crc16_from_zero(&slot[..SLOT_CRC]);
+    put16(slot, SLOT_CRC, crc);
+}
+
+/// Why network settings were refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NetworkSettingsError {
+    /// They have another length.
+    #[error("network settings are {NETWORK_SETTINGS_LEN} bytes, these are {0}")]
+    BadLength(usize),
+    /// The address is a group's or a vendor's.
+    #[error("the MAC address in the network settings is not a locally administered one")]
+    BadAddress,
+}
+
+/// The network settings in `image`.
+pub(crate) fn network_settings(image: &[u8]) -> Vec<u8> {
+    let slots = &image[SLOTS_OFFSET..USER_SETTINGS_OFFSET];
+    [&image[WIFI_MAC..][..MAC_LEN], slots].concat()
+}
+
+/// Puts network settings into `image`.
+pub(crate) fn set_network_settings(
+    image: &mut [u8],
+    settings: &[u8],
+) -> Result<(), NetworkSettingsError> {
+    if settings.len() != NETWORK_SETTINGS_LEN {
+        return Err(NetworkSettingsError::BadLength(settings.len()));
+    }
+    let (mac, slots) = settings.split_at(MAC_LEN);
+    if mac[0] & MAC_KIND != MAC_LOCAL {
+        return Err(NetworkSettingsError::BadAddress);
+    }
+    image[WIFI_MAC..][..MAC_LEN].copy_from_slice(mac);
+    write_wifi_crc(image);
+    image[SLOTS_OFFSET..USER_SETTINGS_OFFSET].copy_from_slice(slots);
+    Ok(())
 }
 
 /// UTF-16 units of `text`, cut at `chars` units without splitting a surrogate pair.

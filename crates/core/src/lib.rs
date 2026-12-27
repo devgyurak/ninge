@@ -7,7 +7,8 @@
 //! build on, and the ones whose change the release notes call out:
 //!
 //! - the machine and its host data: [`Machine`], [`Input`], [`Buttons`], [`Touch`], [`Screen`],
-//!   [`RomError`], [`SCREEN_WIDTH`], [`SCREEN_HEIGHT`] and [`FRAME_CYCLES`];
+//!   [`RomError`], [`SCREEN_WIDTH`], [`SCREEN_HEIGHT`], [`FRAME_CYCLES`] and [`MASTER_CLOCK_HZ`];
+//! - [`input_log`]: the text format of a recorded run, one `Input` per line (`docs/contributing/input-log.md`);
 //! - [`savestate`]: [`Machine::save_state`], [`Machine::load_state`] and
 //!   [`savestate::SavestateError`]. The byte layout is versioned by [`savestate::FORMAT_VERSION`]
 //!   and a mismatch is refused, never migrated;
@@ -34,6 +35,7 @@ mod gpu2d;
 pub mod gpu3d;
 mod hle;
 pub mod input;
+pub mod input_log;
 mod io;
 mod machine;
 mod rtc;
@@ -41,7 +43,11 @@ pub mod savestate;
 mod scheduler;
 pub mod spi;
 pub mod spu;
+mod wireless;
 
 pub use input::{Buttons, Input, Touch};
-pub use machine::{Machine, RomError, SCREEN_HEIGHT, SCREEN_WIDTH, Screen};
-pub use scheduler::FRAME_CYCLES;
+pub use machine::{
+    MAX_BREAKPOINTS, Machine, RomError, SCREEN_HEIGHT, SCREEN_WIDTH, Screen, StopReason, StopSet,
+};
+pub use scheduler::{FRAME_CYCLES, MASTER_CLOCK_HZ};
+pub use wireless::Station;

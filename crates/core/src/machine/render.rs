@@ -5,7 +5,8 @@
 
 use super::{Machine, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::bus::Memory;
-use crate::gpu2d::{EngineId, Gpu2d, expand_line};
+use crate::gpu2d::{EngineId, Gpu2d, Line3d, Pixel3d, TRANSPARENT_LINE, expand_line};
+use crate::gpu3d::{Frame3d, ScanlineExecutor};
 
 /// The display capture stage: it sees engine A's composed graphics screen for the line, in the
 /// colour the hardware has and before the master brightness, and stores it in the VRAM block
@@ -16,6 +17,7 @@ fn capture_tap(
     gpu: &Gpu2d,
     y: usize,
     composed: &[u16; SCREEN_WIDTH],
+    three_d: &Line3d,
     fifo: &[u16; SCREEN_WIDTH],
 ) {
     let Some(capture) = gpu.capture_line(y) else {
@@ -30,13 +32,26 @@ fn capture_tap(
         .copied()
         .flatten();
     let b = capture.source_b(y, read_bank, fifo);
-    let pixels = capture.pixels(composed, &b);
+    let pixels = capture.pixels(composed, three_d, &b);
     if let Some(bank) = memory.lcdc_bank_mut(capture.write_block()) {
         capture.store(y, bank, &pixels);
     }
 }
 
 impl Machine {
+    /// Draws the whole 3D frame into `frame3d` from the scene the last SWAP_BUFFERS handed on and
+    /// the rendering registers as they are now (`docs/hw/rasterizer.md`, "When the hardware
+    /// draws"). The snapshot and the line buffers are rebuilt each time and never saved: the output
+    /// is a pure function of saved state, whichever `executor` runs the lines.
+    pub(crate) fn render_3d<E: ScanlineExecutor>(&mut self, executor: &E) {
+        let gpu = self.io.gpu3d();
+        let frame = Frame3d::new(gpu.scene(), gpu.render_regs(), gpu.disp3dcnt());
+        let mut lines = vec![[Pixel3d::default(); SCREEN_WIDTH]; SCREEN_HEIGHT];
+        frame.draw(executor, &self.memory.textures(), &mut lines);
+        self.frame3d.clear();
+        self.frame3d.extend(lines.iter().flatten());
+    }
+
     /// Draws visible line `y` of both screens into the frame being drawn, from the registers and
     /// memory as they are now (`docs/hw/bg-text.md`, "Lines"). A line past the last visible one is
     /// not drawn.
@@ -59,7 +74,13 @@ impl Machine {
         let mut line_a = [0; SCREEN_WIDTH];
         let mut line_b = [0; SCREEN_WIDTH];
         let mut composed = [0; SCREEN_WIDTH];
-        let inputs_a = self.memory.engine_inputs(EngineId::A);
+        // The 3D layer's line, from the frame drawn at line 214 (`render_3d`).
+        let three_d = self
+            .frame3d
+            .get(y * SCREEN_WIDTH..(y + 1) * SCREEN_WIDTH)
+            .and_then(|row| <&Line3d>::try_from(row).ok())
+            .unwrap_or(&TRANSPARENT_LINE);
+        let inputs_a = self.memory.engine_inputs(EngineId::A).with_three_d(three_d);
         // The layers are composed when the screen shows them; a capture reads them in every
         // display mode, so it will ask for them too (`display-capture.md`).
         let capture_wants_a = gpu
@@ -78,7 +99,7 @@ impl Machine {
         );
         let inputs_b = self.memory.engine_inputs(EngineId::B);
         let brightness_b = gpu.render_line_b(y, &inputs_b, &mut line_b);
-        capture_tap(&mut self.memory, gpu, y, &composed, &fifo);
+        capture_tap(&mut self.memory, gpu, y, &composed, three_d, &fifo);
         let (out_a, out_b) = if gpu.engine_a_on_top() {
             (&mut self.work_top, &mut self.work_bottom)
         } else {

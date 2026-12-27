@@ -29,6 +29,7 @@
 @   3  IF bit 19 after a B8 transfer with the IRQ bit set     4  the same with the bit clear
 @   8..11  the band colours (halfwords 03E0h green, 001Fh red)
 @ Slot 30: progress (1 when done). Slot 31: sentinel, written last.
+    .include "common/icache.inc"
     .equ REC, 0x02008000
     .equ BUF_A, 0x02100000
     .equ BUF_B, 0x02101000
@@ -60,6 +61,7 @@ _start:
     nop
     nop
     nop
+    ICACHE_ON                       @ the code runs from the instruction cache
 
     ldr r8, =REC
     @ The ARM9 takes the slot: EXMEMCNT bit 11 clear. Enable the slot with the IRQ bit set.

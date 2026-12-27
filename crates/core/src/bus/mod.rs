@@ -3,17 +3,21 @@
 //! and the shared WRAM in `Memory`, the registers in `Io` (`docs/hw/arm9-memory-map.md`,
 //! `docs/hw/vram-banks.md`, `docs/hw/wramcnt.md`).
 
+mod access;
 mod memory;
 mod view;
+pub(crate) use access::{Arm7Timing, MAX_ARM7_STEP, MAX_ARM9_STEP, dma_cycles};
 
 #[cfg(test)]
 pub use memory::Region;
-pub(crate) use memory::{BANK_COUNT, BIOS7_BASE, BIOS9_BASE, ExtPalette, VRAMCNT_A_ADDR};
-pub use memory::{
-    ExtPaletteBanks, Memory, VramBankState, VramMapping, VramWindow, WramShare, WramState,
+pub(crate) use memory::{
+    BANK_COUNT, BIOS7_BASE, BIOS9_BASE, ExtPalette, TEX_IMAGE_SLOT_BYTES, VRAMCNT_A_ADDR,
 };
-pub(crate) use view::peek;
+pub use memory::{
+    ExtPaletteBanks, Memory, Textures, VramBankState, VramMapping, VramWindow, WramShare, WramState,
+};
 pub use view::{Arm7View, Arm9View, TcmConfig};
+pub(crate) use view::{peek, peek_fetch};
 
 #[cfg(test)]
 pub(crate) mod bench;

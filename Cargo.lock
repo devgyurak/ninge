@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "ninge"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1318,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "ninge-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "postcard",
  "proptest",
@@ -1328,14 +1328,14 @@ dependencies = [
 
 [[package]]
 name = "ninge-runner"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ninge-core",
 ]
 
 [[package]]
 name = "ninge-tracediff"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ninge-core",
 ]
